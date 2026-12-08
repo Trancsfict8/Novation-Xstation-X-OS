@@ -77,12 +77,11 @@ render_8_voices:
         move    y:>Y_TMP0,a
         mac     x0,y0,a
 
-        ; Scale 3-osc voice sum by 0.5 -> multiply by VS_AMP_CUR -> /4 poly headroom
-        asr     a
+        ; Multiply Osc 1+2+3 mix (H8S pre-scales mixer levels to 0..0.25 Q23)
+        ; by smoothed voice amplitude and sum into stereo synth bus
         move    a,x0
         move    x:(r5+VS_AMP_CUR),y0
         mpy     x0,y0,a
-        asr     #$02,a,a
         move    y:>Y_SYNTH_BUS_L,b
         add     b,a
         nop

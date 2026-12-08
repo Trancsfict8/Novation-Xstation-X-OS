@@ -96,3 +96,13 @@ The H8S does **not** depend on these for stability; custom DSP firmware can free
 | **Debug / CPU Load Pin** | `PDRC` (`X:$FFFFBD`) bit `8` | Set high on ISR entry (`P:$03A6`), low on exit (`P:$03EA`) | Scope-probe ISR cycle budget |
 | **Preamp Relay/PGA Latch** | `X:$020000` + `HDR` (`X:$FFFFC9`) bits 14–15 | Mirrors `Y:$0046` / `Y:$0047` input gain switches (`P:$04D8`) | Preserve if using analog inputs; otherwise idle at `0` |
 | **DAX S/PDIF Channel Status** | `X:$FFFFD0..$FFFFD7` | Mirrors stereo out + 44.1/48 kHz status bit | Optional S/PDIF audio output (easy to feed with main stereo out) |
+
+### Hardware Debugging Tip: 4-LED Real-Time Logic Analyzer (`M_PRRC`)
+Because the DSP56367 has no JTAG/UART console exposed on stock hardware, the 4 front-panel Audio Input/Clip LEDs on **Port C** provide an instant, zero-overhead **4-bit real-time hardware logic analyzer** (proven during Stage 1 bring-up to isolate the reversed mixer offset order in 2 flashes!):
+- Initialize `M_PDRC = $000000` and `M_PRRC = $000FD8` (keeps ESAI + bit 8 debug pin as outputs, starts all 4 open-drain LEDs **OFF**).
+- Toggle individual LEDs from `audio_isr` via single-word `bset`/`bclr` on `x:<<M_PRRC` (`1` = LED **ON**, `0` = LED **OFF**):
+  - **Bit 0 (`#$00`):** Front-panel **Input 1 Signal** LED
+  - **Bit 1 (`#$01`):** Front-panel **Input 1 Clip** LED
+  - **Bit 2 (`#$02`):** Front-panel **Input 2 Signal** LED
+  - **Bit 5 (`#$05`):** Front-panel **Input 2 Clip** LED
+- Use these 4 bits in Stages 2–4 to verify threshold crossings, filter stability/clipping, SRAM read/write activity, or worst-case ISR flags live on real hardware without touching H8S code.

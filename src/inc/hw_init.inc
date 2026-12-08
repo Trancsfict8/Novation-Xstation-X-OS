@@ -112,7 +112,7 @@ gen_sine_end:
         movep   #>$017d00,x:<<M_RCR
         movep   #>$000040,x:<<M_SAICR
         movep   #>$000ed8,x:<<M_PCRC
-        movep   #>$000fff,x:<<M_PRRC
+        movep   #>$000fd8,x:<<M_PRRC    ; ESAI + bit8 debug out; bits 0,1,2,5 LEDs OFF
         movep   #>$000000,x:<<M_TX0
         movep   #>$000000,x:<<M_TX1
         movep   #>$000000,x:<<M_TX2

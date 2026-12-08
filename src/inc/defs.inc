@@ -139,11 +139,12 @@ VX_O3_P_AT      equ     $21
 VX_O3_P_BR      equ     $22
 VX_O3_P_LIN     equ     $23
 
-VX_MIX_O1       equ     $24
-VX_MIX_O2       equ     $26
-VX_MIX_O3       equ     $28
-VX_MIX_RING     equ     $2a
-VX_MIX_NOISE    equ     $2d
+VX_MIX_EXT      equ     $24         ; patch[0x2a] Ext/Audio In (0..$1FC000)
+VX_MIX_O3       equ     $26         ; patch[0x27] Osc 3 Level  (0..$1FC000)
+VX_MIX_O2       equ     $28         ; patch[0x26] Osc 2 Level  (0..$1FC000)
+VX_MIX_O1       equ     $2a         ; patch[0x25] Osc 1 Level  (0..$1FC000)
+VX_MIX_RING     equ     $2d         ; patch[0x28] Ring Mod     (0..$1FC000)
+VX_MIX_NOISE    equ     $2f         ; patch[0x29] Noise Level  (0..$1FC000)
 
 VX_FILT_DRIVE   equ     $31
 VX_FILT_SLOPE   equ     $32

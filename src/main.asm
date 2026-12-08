@@ -151,6 +151,23 @@ dax_write_cs:
         movep   #>$000003,x:<<M_PCRD
 dax_ready:
 
+        ; --- 8. Clean Front-Panel Activity LEDs (PRRC bits 0,1,2,5; off at idle) ---
+        ;   PRRC bit 0 (In1 Sig)  = Active synth audio (|Y_SYNTH_BUS_L| > $000400)
+        ;   PRRC bit 5 (In2 Clip) = Master bus hot/soft-clipping (|Y_SYNTH_BUS_L| > $680000)
+        bclr    #$00,x:<<M_PRRC
+        bclr    #$01,x:<<M_PRRC
+        bclr    #$02,x:<<M_PRRC
+        bclr    #$05,x:<<M_PRRC
+        move    y:>Y_SYNTH_BUS_L,a
+        abs     a
+        cmp     #>$000400,a
+        jle     >led_done
+        bset    #$00,x:<<M_PRRC
+        cmp     #>$680000,a
+        jle     >led_done
+        bset    #$05,x:<<M_PRRC
+led_done:
+
         ; --- Restore full register context and return from interrupt ---
         move    #>Y_ISR_SAVE_TOP,r0
         nop
