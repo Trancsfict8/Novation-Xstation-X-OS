@@ -155,6 +155,7 @@ vc_env1_atk:
         move    y0,a
         bclr    #$00,y:(r3)
 vc_env1_store:
+        tst     a
         clr     a ifmi
         move    a,y:(r4+VY_ENV1_LVL)    ; H8S reads Y:$0087 + v*$15 for voice stealing!
 
@@ -210,6 +211,7 @@ vc_env2_atk:
         move    y0,a
         bclr    #$01,y:(r3)
 vc_env2_store:
+        tst     a
         clr     a ifmi
         move    a,y:(r4+VY_ENV2_LVL)
 
@@ -296,14 +298,17 @@ vc_env2_store:
 
         ; --- 7. Copy Osc 1/2/3 Mixer Levels -> Hot State ---
         move    x:(r0+VX_MIX_O1),a
+        tst     a
         clr     a ifmi
         move    a,x:(r5+VS_LVL1)
 
         move    x:(r0+VX_MIX_O2),a
+        tst     a
         clr     a ifmi
         move    a,x:(r5+VS_LVL2)
 
         move    x:(r0+VX_MIX_O3),a
+        tst     a
         clr     a ifmi
         move    a,x:(r5+VS_LVL3)
 
