@@ -739,6 +739,29 @@ def assemble_instruction(
         base = 0x0C1D00 if m == "asl" else 0x0C1C00
         return [base | (s << 7) | ((sh & 0x3F) << 1) | d]
 
+    # Variable register shift: asl/asr reg, s, d  (e.g., asl a1, b, a -> 0C1E54)
+    if m in ("asl", "asr") and len(ops) == 3 and not ops[0].startswith("#"):
+        act3_map = {"x0": 0, "x1": 1, "a1": 2, "b1": 3, "y0": 4, "y1": 5}
+        r0 = ops[0].lower()
+        if r0 in act3_map and ops[1].lower() in ("a", "b") and ops[2].lower() in ("a", "b"):
+            s = 0 if ops[1].lower() == "a" else 1
+            d = 0 if ops[2].lower() == "a" else 1
+            base = 0x0C1E40 if m == "asl" else 0x0C1E60
+            return [base | (s << 4) | (act3_map[r0] << 1) | d]
+
+    # MPY by immediate power-of-2 shift: mpy s, #n, d (e.g., mpy x1, #0xa, b -> 010AF8)
+    if m == "mpy" and len(ops) == 3 and ops[1].startswith("#"):
+        s_raw = ops[0].strip().lower()
+        neg = 0
+        if s_raw.startswith("-"):
+            neg = 1
+            s_raw = s_raw[1:].strip()
+        qq2_map = {"y0": 0, "x0": 1, "y1": 2, "x1": 3}
+        if s_raw in qq2_map and ops[2].lower() in ("a", "b"):
+            _, sh = parse_imm(ops[1], symbols, pass1)
+            d = 0 if ops[2].lower() == "a" else 1
+            return [0x0100C0 | ((sh & 0x1F) << 8) | (qq2_map[s_raw] << 4) | (d << 3) | (neg << 2)]
+
     # --- MOVE (including dual X:Y, indexed (rN+disp), and single moves) ---
     if m == "move":
         # Dual X:Y move: `move x:(r0)+,x0 y:(r4)+,y0`

@@ -75,6 +75,11 @@ def main() -> None:
         ("jmp (r1)", [0x0AE180]),
         ("bclr #$07,x:(r0)", [0x0A6007]),
         ("rep #$07", [0x0607A0]),
+        # Barrel-shift MPY and variable ASL (used in exact H8S exp-LUT pitch conversion)
+        ("mpy x1,#$0a,b", [0x010AF8]),
+        ("mpy x1,#$13,a", [0x0113F0]),
+        ("mpy x0,#$0a,b", [0x010AD8]),
+        ("asl a1,b,a", [0x0C1E54]),
     ]
     check_exact(cases)
     print(f"PASS: All {len(cases)} parallel/indexed/ALU opcode encodings match stock_dsp.bin bit-for-bit!")
