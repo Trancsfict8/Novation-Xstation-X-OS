@@ -1,0 +1,17 @@
+{
+  "description": "Example safe in-place LCD overrides from docs/h8s_strings.md. Copy entries into config/lcd_overrides.json or pass --lcd-overrides config/lcd_overrides.example.json.",
+  "overrides": [
+    {
+      "rom_offset": "0x03502",
+      "max_length": 12,
+      "expected_stock": "    XStation",
+      "replacement": "  CleanRoom "
+    },
+    {
+      "rom_offset": "0x0350F",
+      "max_length": 11,
+      "expected_stock": "     3.0.03",
+      "replacement": " HelloWorld"
+    }
+  ]
+}

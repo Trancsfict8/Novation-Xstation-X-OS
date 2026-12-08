@@ -1,0 +1,4 @@
+{
+  "description": "Optional in-place H8S LCD ASCII overrides. Leave 'overrides' empty for stock LCD text. See docs/h8s_strings.md and config/lcd_overrides.example.json.",
+  "overrides": []
+}

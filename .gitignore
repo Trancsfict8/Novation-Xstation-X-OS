@@ -1,0 +1,10 @@
+# Generated build artifacts & local factory firmware binary
+build/
+dist/
+XS3003 OS.syx
+
+# Python & OS caches
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
