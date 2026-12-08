@@ -125,17 +125,20 @@ def main() -> None:
     if not stock_rom_path.exists() or not stock_meta_path.exists():
         unpack_syx.unpack_syx(args.stock_syx, stock_rom_path, stock_meta_path)
 
-    # 1. Assemble DSP56367 source
+    # 1. Assemble DSP56367 source (with recursive `include` support)
     out_dsp_bin = build_dir / "helloworld.bin"
     out_dsp_lod = build_dir / "helloworld.lod"
     out_dsp_le24 = build_dir / "helloworld_le24.bin"
 
-    mem, syms = asm56367.assemble_source(args.src.read_text(encoding="utf-8"))
+    mem, syms, mod_words = asm56367.assemble_source(src_path=args.src)
     word_count = asm56367.write_outputs(mem, out_dsp_bin, out_dsp_lod, out_dsp_le24)
+    pct = 100.0 * word_count / DSP_STAGE2_MAX_WORDS
     print(
         f"Assembled {args.src} -> {out_dsp_bin} "
-        f"({word_count} / {DSP_STAGE2_MAX_WORDS} words, {word_count * 3} bytes, {len(syms)} symbols)"
+        f"({word_count} / {DSP_STAGE2_MAX_WORDS} words [{pct:.1f}%], {word_count * 3} bytes, {len(syms)} symbols)"
     )
+    for mod, cnt in mod_words.items():
+        print(f"  P-budget {mod}: {cnt} words")
 
     if word_count > DSP_STAGE2_MAX_WORDS:
         raise SystemExit(

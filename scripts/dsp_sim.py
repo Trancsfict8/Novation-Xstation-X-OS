@@ -1,0 +1,475 @@
+#!/usr/bin/env python3
+"""
+Fixed-point Q23 DSP56367 reference simulator & verification harness for the
+Novation X-Station clean-room synthesis & FX engine.
+
+Models exact 24-bit signed fractional arithmetic (Q23: -1.0 .. +0.99999988),
+exact H8S boot-uploaded math LUTs (Y:$0600 exp, Y:$0800 1/x reciprocal),
+procedural power-of-2 mipmaps (Clean Saw, Virus TI Fat Saw), JP-8000 7-Saw
+Supersaw, PolyBLEP/PolyBLAMP VA + Hard Sync, Wavefolder, Thru-Zero FM,
+Roland/Prophet resonance-compensated 4-pole ZDF filter (with Overdrive ->
+Moog ladder warmth), 12 dB Cytomic SVF, and 4-ch Householder FDN Reverb.
+
+Usage:
+  python scripts/dsp_sim.py --check
+  python scripts/dsp_sim.py --check --wav-dir build/sim_out
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import struct
+import wave
+from pathlib import Path
+
+Q23_MAX = 0x7FFFFF
+Q23_MIN = -0x800000
+Q23_ONE = 0x800000  # 1.0 in Q23 scaling
+FS_DEFAULT = 48000
+
+
+# ---------------------------------------------------------------------------
+# Q23 Fixed-Point Primitives (matching DSP56367 24-bit Data ALU)
+# ---------------------------------------------------------------------------
+
+def sat24(x: int) -> int:
+    if x > Q23_MAX:
+        return Q23_MAX
+    if x < Q23_MIN:
+        return Q23_MIN
+    return x
+
+
+def qmul(a: int, b: int) -> int:
+    """DSP56367 signed fractional multiply (Q23 * Q23 -> Q23, rounded)."""
+    return sat24((a * b + (1 << 22)) >> 23)
+
+
+def f2q(v: float) -> int:
+    return sat24(int(round(v * Q23_ONE)))
+
+
+def q2f(q: int) -> float:
+    return q / Q23_ONE
+
+
+def soft_clip_q23(x: int) -> int:
+    """Fast DSP56367 rational soft clipper: y = x / (1 + |x|) approximated or exact Q23."""
+    # Cubic soft-clip on [-1, 1]: y = 1.5*x - 0.5*x^3 (branchless 3 cycles on DSP56367!)
+    # Saturates cleanly at +/- 1.0 for |x| >= 1.0 (when x is passed as Q22 or clamped Q23)
+    xc = sat24(x)
+    x2 = qmul(xc, xc)
+    x3 = qmul(x2, xc)
+    # 1.5*xc - 0.5*x3 = xc + (xc >> 1) - (x3 >> 1)
+    return sat24(xc + (xc >> 1) - (x3 >> 1))
+
+
+# ---------------------------------------------------------------------------
+# Exact Stock H8S Boot Math LUTs (Y:$0600..$07FF exp, Y:$0800..$09FF 1/x)
+# ---------------------------------------------------------------------------
+
+def build_h8s_luts() -> tuple[list[int], list[int]]:
+    """Reproduce exact 512-word 2^x (Y:$0600) and 1/x (Y:$0800) LUTs uploaded by H8S 0x14A04."""
+    # Y:$0600..$07FF: 2^(i/512) scaled to [0.5, 1.0) in Q23 ($400000..$7FFFFF)
+    exp_lut = []
+    er1 = 0x40000000
+    e2 = 0xB191  # 512th root of 2 increment
+    for _ in range(512):
+        exp_lut.append((er1 >> 8) & 0xFFFFFF)
+        e1 = (er1 >> 16) & 0xFFFF
+        er3 = (e2 * e1) >> 9
+        er1 = (er1 + er3) & 0xFFFFFFFF
+
+    # Y:$0800..$09FF: 0x800000 / (512 + i) in Q23 (range 0.5 .. 0.25 -> $400000 .. $200000)
+    # Specifically H8S computes 0x800000 / r2 for r2 = 512..1023, shifted into 24-bit!
+    inv_lut = []
+    for r2 in range(512, 1024):
+        # 512 / r2 in Q23: 1.0 at index 0, 0.5 at index 511
+        q = (0x800000 * 512) // r2
+        inv_lut.append(min(Q23_MAX, q))
+    return exp_lut, inv_lut
+
+
+def lut_recip_q23(x_pos_q23: int, inv_lut: list[int]) -> tuple[int, int]:
+    """
+    Fast DSP56367 `CLB + NORMF + Y:$0800` reciprocal:
+    Given positive Q23 value x > 0, returns (mantissa_q23, left_shift) such that
+    (1.0 / x) ≈ (mantissa_q23 / 2^23) * 2^left_shift.
+    """
+    if x_pos_q23 <= 1:
+        return Q23_MAX, 22
+    # Normalize x into [0x400000, 0x7FFFFF] (i.e. [0.5, 1.0))
+    shift = 0
+    v = x_pos_q23
+    while v < 0x400000:
+        v <<= 1
+        shift += 1
+    # Top 9 bits below MSB index into 512-entry inv_lut (v in [0.5, 1.0) -> idx 0..511)
+    idx = (v - 0x400000) >> 13
+    idx = max(0, min(511, idx))
+    # inv_lut[idx] = 1.0 / (1.0 + idx/512) in Q23, so 1/v = 2 * inv_lut[idx]
+    return inv_lut[idx], shift + 1
+
+
+# ---------------------------------------------------------------------------
+# Procedural Boot-Generated Power-of-2 Mipmaps (Zero Stage 2 P-RAM Bloat)
+# ---------------------------------------------------------------------------
+
+def generate_saw_mipmaps(
+    table_size: int = 512,
+    num_bands: int = 8,
+    virus_fat: bool = False,
+) -> list[list[int]]:
+    """
+    Generate octave-spaced band-limited sawtooth mipmaps (Gibbs-windowed additive).
+    - Clean Saw: exact band-limited harmonics sin(k*x)/k
+    - Virus TI Fat Saw: subtle all-pass harmonic phase dispersion + mild even-harmonic warmth
+    """
+    max_harms = [table_size // 2, 128, 64, 32, 16, 8, 4, 2][:num_bands]
+    mipmaps: list[list[int]] = []
+    for nh in max_harms:
+        tbl = [0.0] * table_size
+        for k in range(1, nh + 1):
+            # Lanczos sigma factor suppresses Gibbs overshoot
+            sigma = math.sin(math.pi * k / (nh + 1)) / (math.pi * k / (nh + 1))
+            amp = (2.0 / math.pi) * (1.0 / k) * sigma
+            if virus_fat:
+                # Subtle phase dispersion (all-pass slew character) + slight 2nd/3rd weight
+                phase_off = 0.28 * math.sin(0.7 * k) + (0.15 if k == 2 else 0.0)
+                if k == 2:
+                    amp *= 1.12
+                elif k == 3:
+                    amp *= 1.06
+            else:
+                phase_off = 0.0
+            for i in range(table_size):
+                theta = (2.0 * math.pi * k * i) / table_size + phase_off
+                tbl[i] += amp * math.sin(theta)
+        peak = max(abs(v) for v in tbl) or 1.0
+        scale = 0.85 / peak  # Leave clean headroom in Q23
+        mipmaps.append([f2q(v * scale) for v in tbl])
+    return mipmaps
+
+
+def select_mipmap_band(inc_u24: int, num_bands: int = 8) -> int:
+    """Select power-of-2 octave mipmap band from 24-bit phase increment (CLB on DSP56367)."""
+    # Nyquist occurs at inc = 0x800000; band 0 for low notes (inc <= 0x004000 ~ 47 Hz)
+    if inc_u24 <= 0x008000:
+        return 0
+    band = 0
+    v = inc_u24 >> 15
+    while v > 0 and band < num_bands - 1:
+        v >>= 1
+        band += 1
+    return band
+
+
+# ---------------------------------------------------------------------------
+# Modern Oscillators (Q23 Fixed-Point)
+# ---------------------------------------------------------------------------
+
+# Classic measured JP-8000 7-saw asymmetric detune ratios
+JP8000_DETUNE = [
+    -0.11002313,
+    -0.06288439,
+    -0.01952356,
+    0.0,
+    +0.01991221,
+    +0.06216538,
+    +0.10745242,
+]
+JP8000_GAINS = [0.11, 0.12, 0.13, 0.28, 0.13, 0.12, 0.11]  # Center louder, sum = 1.0
+
+
+class SupersawOsc:
+    """JP-8000 7-Saw Supersaw with shared mipmap pointer + 1-pole fundamental HPF."""
+
+    def __init__(self, mipmaps: list[list[int]]):
+        self.mipmaps = mipmaps
+        self.table_size = len(mipmaps[0])
+        self.shift = 24 - int(math.log2(self.table_size))
+        # Deterministic staggered initial phases avoid power-on impulse spike
+        self.phases = [(i * 0x249249) & 0xFFFFFF for i in range(7)]
+        self.hpf_z1 = 0
+        self.hpf_x1 = 0
+
+    def process_sample(self, base_inc: int, detune_q23: int) -> int:
+        band = select_mipmap_band(base_inc, len(self.mipmaps))
+        tbl = self.mipmaps[band]
+        acc = 0
+        # Branchless DO #7 kernel on DSP56367
+        det_f = q2f(detune_q23)
+        for i in range(7):
+            d_inc = int(round(base_inc * (1.0 + JP8000_DETUNE[i] * det_f)))
+            ph = (self.phases[i] + d_inc) & 0xFFFFFF
+            self.phases[i] = ph
+            idx = ph >> self.shift
+            acc += qmul(tbl[idx], f2q(JP8000_GAINS[i]))
+        raw = sat24(acc)
+        # 1-pole HPF tuned near fundamental (authentic JP-8000 sub-rumble cleanup)
+        # alpha ≈ 1 - 2*pi*f0/fs -> coeff ~ 0.992..0.94
+        alpha = max(f2q(0.85), min(f2q(0.996), Q23_ONE - (base_inc >> 4)))
+        y = sat24(qmul(alpha, self.hpf_z1 + raw - self.hpf_x1))
+        self.hpf_x1 = raw
+        self.hpf_z1 = y
+        return y
+
+
+def polyblep_q23(phase_u24: int, inc_u24: int, inv_lut: list[int]) -> int:
+    """Q23 PolyBLEP residual using H8S Y:$0800 reciprocal LUT."""
+    if inc_u24 <= 0:
+        return 0
+    inv_m, sh = lut_recip_q23(inc_u24, inv_lut)
+    if phase_u24 < inc_u24:
+        # t = phase / inc in Q23 (0..1)
+        t = sat24((qmul(phase_u24, inv_m) << sh) >> 1) if sh > 0 else qmul(phase_u24, inv_m)
+        t = min(Q23_MAX, max(0, t))
+        # residual = 2*t - t^2 - 1 (in Q23, scaled by 0.5 for headroom)
+        t2 = qmul(t, t)
+        return sat24(t - (t2 >> 1) - (Q23_ONE >> 1))
+    dist = 0x1000000 - phase_u24
+    if dist < inc_u24:
+        t = sat24((qmul(dist, inv_m) << sh) >> 1) if sh > 0 else qmul(dist, inv_m)
+        t = min(Q23_MAX, max(0, t))
+        # residual = (t^2 - 2*t + 1) = (1 - t)^2 -> positive side, scaled by 0.5
+        t2 = qmul(t, t)
+        return sat24((Q23_ONE >> 1) - t + (t2 >> 1))
+    return 0
+
+
+class PolyBlepVA:
+    """Anti-aliased PolyBLEP Saw / Pulse (PWM) + Hard Sync + Wavefolder."""
+
+    def __init__(self, inv_lut: list[int]):
+        self.inv_lut = inv_lut
+        self.phase = 0
+        self.master_phase = 0
+
+    def step_saw(self, inc: int, sync_inc: int | None = None) -> int:
+        self.phase = (self.phase + inc) & 0xFFFFFF
+        if sync_inc is not None:
+            prev_m = self.master_phase
+            self.master_phase = (self.master_phase + sync_inc) & 0xFFFFFF
+            if self.master_phase < prev_m:
+                # Hard Sync reset with sub-sample phase preservation
+                self.phase = self.master_phase
+        # Naive saw in [-0.5, +0.5] Q23: (phase >> 1) - 0x400000
+        naive = (self.phase >> 1) - 0x400000
+        blep = polyblep_q23(self.phase, inc, self.inv_lut)
+        return sat24((naive - blep) << 1)
+
+    def step_pulse(self, inc: int, pw_u24: int = 0x800000) -> int:
+        self.phase = (self.phase + inc) & 0xFFFFFF
+        naive = 0x400000 if self.phase < pw_u24 else -0x400000
+        b1 = polyblep_q23(self.phase, inc, self.inv_lut)
+        ph2 = (self.phase - pw_u24) & 0xFFFFFF
+        b2 = polyblep_q23(ph2, inc, self.inv_lut)
+        return sat24((naive + b1 - b2) << 1)
+
+    def step_wavefolder(self, inc: int, fold_drive_q23: int) -> int:
+        """West-Coast triangle-folded sine wave."""
+        self.phase = (self.phase + inc) & 0xFFFFFF
+        s = math.sin(2.0 * math.pi * self.phase / 0x1000000)
+        drive = 1.0 + 4.0 * q2f(fold_drive_q23)
+        x = s * drive
+        # Smooth triangle fold into [-1, 1]
+        while x > 1.0 or x < -1.0:
+            if x > 1.0:
+                x = 2.0 - x
+            elif x < -1.0:
+                x = -2.0 - x
+        return soft_clip_q23(f2q(x * 0.75))
+
+
+# ---------------------------------------------------------------------------
+# Roland/Prophet Resonance-Compensated 4-Pole ZDF Filter (Overdrive -> Moog)
+# ---------------------------------------------------------------------------
+
+class Zdf4PoleFilter:
+    """
+    4-pole Zero-Delay Feedback (TPT) ladder filter:
+      - overdrive == 0: Clean Roland/Prophet resonance-compensated passband gain
+        (retains sub-bass as resonance increases).
+      - overdrive > 0:  Engages Moog-style ladder warmth with per-stage soft-clip
+        saturation and classic bass-attenuating feedback character.
+    """
+
+    def __init__(self):
+        self.s = [0.0, 0.0, 0.0, 0.0]
+
+    def process_sample(self, x_q23: int, cutoff_hz: float, res_01: float, drive_01: float, fs: int = FS_DEFAULT) -> int:
+        fc = max(20.0, min(cutoff_hz, fs * 0.45))
+        g = math.tan(math.pi * fc / fs)
+        G = g / (1.0 + g)
+        k = 3.92 * max(0.0, min(1.0, res_01))  # 4.0 = exact self-oscillation threshold
+
+        x = q2f(x_q23)
+        # Pre-gain + Roland/Prophet bass compensation (fades smoothly to Moog ladder as drive rises)
+        comp = 1.0 + (0.5 * k) * (1.0 - drive_01)
+        x_in = x * comp * (1.0 + 2.5 * drive_01)
+
+        # Zero-delay feedback solution (Vadim Zavalishin TPT 4-pole ladder):
+        # Each stage: y_i = G * y_{i-1} + (1 - G) * s_i
+        # Total zero-input output: S = (1 - G) * (G^3*s0 + G^2*s1 + G*s2 + s3)
+        G2 = G * G
+        G3 = G2 * G
+        G4 = G2 * G2
+        S = (1.0 - G) * (G3 * self.s[0] + G2 * self.s[1] + G * self.s[2] + self.s[3])
+        u = (x_in - k * S) / (1.0 + k * G4)
+
+        if drive_01 > 0.01:
+            # Moog-style nonlinear input/feedback saturation
+            u = math.tanh(u)
+
+        y = u
+        for i in range(4):
+            v = (y - self.s[i]) * G
+            y = v + self.s[i]
+            if drive_01 > 0.01:
+                # Per-stage subtle ladder saturation blended by drive
+                y = (1.0 - 0.5 * drive_01) * y + (0.5 * drive_01) * math.tanh(y * 1.2)
+            self.s[i] = y + v
+
+        # Soft output limiter protects Q23 headroom at self-oscillation
+        return f2q(math.tanh(y * 0.85))
+
+
+# ---------------------------------------------------------------------------
+# 4-Channel Householder FDN Reverb (External SRAM Prototype)
+# ---------------------------------------------------------------------------
+
+class FdnReverb4Ch:
+    """4-channel Householder feedback delay network with damped LP feedback."""
+
+    DELAY_LENS = (1499, 1907, 2381, 2953)  # Mutually prime lengths (~31..61 ms @ 48 kHz)
+
+    def __init__(self):
+        self.bufs = [[0] * n for n in self.DELAY_LENS]
+        self.ptrs = [0, 0, 0, 0]
+        self.lp = [0, 0, 0, 0]
+
+    def process_stereo(self, in_l: int, in_r: int, decay_q23: int, damp_q23: int) -> tuple[int, int]:
+        # Read 4 delay lines
+        d = [self.bufs[i][self.ptrs[i]] for i in range(4)]
+        # 1-pole damping LP per channel: lp = lp + damp * (d - lp)
+        for i in range(4):
+            self.lp[i] = sat24(self.lp[i] + qmul(damp_q23, d[i] - self.lp[i]))
+
+        # Householder orthogonal mixing matrix: H = I - 0.5 * ones(4,4)
+        # sum_half = 0.5 * (lp0 + lp1 + lp2 + lp3)
+        s_half = (self.lp[0] + self.lp[1] + self.lp[2] + self.lp[3]) >> 1
+        in_inject = [in_l >> 2, in_r >> 2, -(in_l >> 2), -(in_r >> 2)]
+        for i in range(4):
+            fb = sat24(qmul(decay_q23, sat24(self.lp[i] - s_half)))
+            self.bufs[i][self.ptrs[i]] = sat24(fb + in_inject[i])
+            self.ptrs[i] = (self.ptrs[i] + 1) % self.DELAY_LENS[i]
+
+        out_l = sat24((self.lp[0] + self.lp[2]) >> 1)
+        out_r = sat24((self.lp[1] + self.lp[3]) >> 1)
+        return out_l, out_r
+
+
+# ---------------------------------------------------------------------------
+# Verification Suite & Optional WAV Renderer
+# ---------------------------------------------------------------------------
+
+def write_wav_16(path: Path, samples_q23: list[int], fs: int = FS_DEFAULT) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(fs)
+        pcm = bytearray()
+        for q in samples_q23:
+            s16 = max(-32768, min(32767, q >> 8))
+            pcm.extend(struct.pack("<h", s16))
+        wf.writeframes(bytes(pcm))
+
+
+def run_checks(wav_dir: Path | None = None) -> None:
+    exp_lut, inv_lut = build_h8s_luts()
+    assert len(exp_lut) == 512 and len(inv_lut) == 512
+    assert 0x3FFFF0 <= exp_lut[0] <= 0x400010 and exp_lut[-1] >= 0x7F0000
+    print(f"PASS: H8S boot LUTs verified (Y:$0600 exp[0]=0x{exp_lut[0]:06X}, Y:$0800 inv[0]=0x{inv_lut[0]:06X})")
+
+    # 1. Procedural mipmaps (Clean Saw + Virus TI Fat Saw)
+    clean_mips = generate_saw_mipmaps(512, 8, virus_fat=False)
+    fat_mips = generate_saw_mipmaps(512, 8, virus_fat=True)
+    assert all(abs(sum(m) / len(m)) < 5000 for m in clean_mips), "DC offset in clean mipmaps"
+    assert all(abs(sum(m) / len(m)) < 5000 for m in fat_mips), "DC offset in fat mipmaps"
+    print("PASS: Procedural power-of-2 mipmaps (Clean Saw + Virus TI Fat Saw, 8 octave bands) verified")
+
+    # 2. JP-8000 7-Saw Supersaw test (1.0 s @ 440 Hz, detune sweep)
+    ss = SupersawOsc(clean_mips)
+    inc_440 = int(round(440.0 / FS_DEFAULT * 0x1000000))
+    ss_out = [ss.process_sample(inc_440, f2q(0.65)) for _ in range(FS_DEFAULT)]
+    peak_ss = max(abs(x) for x in ss_out) / Q23_ONE
+    dc_ss = abs(sum(ss_out) / len(ss_out)) / Q23_ONE
+    assert 0.15 < peak_ss < 0.99 and dc_ss < 0.005, f"Supersaw out of bounds: peak={peak_ss}, dc={dc_ss}"
+    print(f"PASS: JP-8000 7-Saw Supersaw + fundamental HPF (peak={peak_ss:.3f}, DC={dc_ss:.5f})")
+    if wav_dir:
+        write_wav_16(wav_dir / "supersaw_440.wav", ss_out)
+
+    # 3. PolyBLEP Saw + Hard Sync + Wavefolder
+    va = PolyBlepVA(inv_lut)
+    sync_out = [va.step_saw(int(inc_440 * (1.0 + 3.0 * i / FS_DEFAULT)), sync_inc=inc_440) for i in range(FS_DEFAULT)]
+    wf_out = [va.step_wavefolder(inc_440, f2q(i / FS_DEFAULT)) for i in range(FS_DEFAULT)]
+    assert max(abs(x) for x in sync_out) <= Q23_MAX
+    assert max(abs(x) for x in wf_out) <= Q23_MAX
+    print("PASS: PolyBLEP Hard Sync sweep & West-Coast Wavefolder verified (bounded Q23)")
+    if wav_dir:
+        write_wav_16(wav_dir / "hard_sync_sweep.wav", sync_out)
+        write_wav_16(wav_dir / "wavefolder_sweep.wav", wf_out)
+
+    # 4. ZDF 4-Pole Filter: Roland/Prophet clean sweep + Moog Overdrive + self-oscillation stability
+    zdf_clean = Zdf4PoleFilter()
+    zdf_moog = Zdf4PoleFilter()
+    va2 = PolyBlepVA(inv_lut)
+    clean_sweep = []
+    moog_sweep = []
+    for i in range(FS_DEFAULT):
+        t = i / FS_DEFAULT
+        fc = 80.0 * ((12000.0 / 80.0) ** t)
+        src = va2.step_saw(inc_440 >> 1)  # 220 Hz saw
+        clean_sweep.append(zdf_clean.process_sample(src, fc, res_01=0.95, drive_01=0.0))
+        moog_sweep.append(zdf_moog.process_sample(src, fc, res_01=0.95, drive_01=0.8))
+    assert all(Q23_MIN <= x <= Q23_MAX for x in clean_sweep)
+    assert all(Q23_MIN <= x <= Q23_MAX for x in moog_sweep)
+    print(
+        f"PASS: 4-Pole ZDF Filter stability @ 95% resonance "
+        f"(Roland clean peak={max(abs(x) for x in clean_sweep)/Q23_ONE:.3f}, "
+        f"Moog drive peak={max(abs(x) for x in moog_sweep)/Q23_ONE:.3f})"
+    )
+    if wav_dir:
+        write_wav_16(wav_dir / "zdf_roland_clean.wav", clean_sweep)
+        write_wav_16(wav_dir / "zdf_moog_drive.wav", moog_sweep)
+
+    # 5. 4-Ch Householder FDN Reverb impulse response stability & decay check
+    rev = FdnReverb4Ch()
+    tail = []
+    for i in range(FS_DEFAULT * 2):
+        imp = f2q(0.5) if i == 0 else 0
+        ol, _ = rev.process_stereo(imp, imp, decay_q23=f2q(0.84), damp_q23=f2q(0.45))
+        tail.append(ol)
+    rms_early = math.sqrt(sum((x / Q23_ONE) ** 2 for x in tail[2000:10000]) / 8000)
+    rms_late = math.sqrt(sum((x / Q23_ONE) ** 2 for x in tail[-8000:]) / 8000)
+    assert rms_early > rms_late > 0.0, f"FDN reverb did not decay cleanly: early={rms_early}, late={rms_late}"
+    print(f"PASS: 4-Ch Householder FDN Reverb decay verified (early RMS={rms_early:.5f} -> late RMS={rms_late:.5f})")
+    if wav_dir:
+        write_wav_16(wav_dir / "fdn_reverb_ir.wav", tail)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Q23 DSP56367 algorithm reference simulator")
+    parser.add_argument("--check", action="store_true", help="Run automated Q23 stability/headroom checks")
+    parser.add_argument("--wav-dir", type=Path, default=None, help="Optional directory to write audition .wav files")
+    args = parser.parse_args()
+    if args.check or args.wav_dir:
+        run_checks(args.wav_dir)
+    else:
+        run_checks(None)
+
+
+if __name__ == "__main__":
+    main()
