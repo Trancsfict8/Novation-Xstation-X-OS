@@ -316,7 +316,7 @@ vc_env2_store:
 
 ; -----------------------------------------------------------------------------
 ; Shared Oscillator Control Helper (Osc 1, 2, or 3)
-; Inputs:  r1 = X-RAM Osc block (+0=Wave, +1=PW, +2=PW_LFO1, +3=PW_Env2,
+; Inputs:  r1 = X-RAM Osc block (+0=Wave, +1=PW, +2=PW_Env2, +3=PW_LFO2,
 ;               +4=Pitch, +5=P_Env2, +6=P_LFO1, +7=P_MW, +8=P_AT, +9=P_BR, +$A=P_Lin)
 ;          r6 = X-RAM hot osc state (+0=PH, +1=INC, +2=WAVE, +3=LVL)
 ;          r7 = X-RAM PW destination (auto-incremented: VS_PW1 -> VS_PW2 -> VS_PW3)
@@ -333,14 +333,18 @@ vc_calc_osc:
         nop
         move    a1,x:(r6+$02)           ; VS_WAVE*
 
-        ; Compute modulated PW = PW + PW_LFO1*LFO1 + PW_Env2*Env2
+        ; Compute modulated PW = sat(2 * (PW + PW_Env2*Env2 + PW_LFO2*LFO2)) * 0.90
         move    x:(r1+$01),a
         move    x:(r1+$02),x0
-        move    y:(r4+VY_LFO1_OUT),y0
-        mac     x0,y0,a
-        move    x:(r1+$03),x0
         move    y:(r4+VY_ENV2_LVL),y0
         mac     x0,y0,a
+        move    x:(r1+$03),x0
+        move    y:(r4+VY_LFO2_OUT),y0
+        mac     x0,y0,a
+        asl     a
+        move    a,x0                    ; Saturate to [-1.0, +1.0)
+        move    #>$733333,y0            ; 0.90 Q23 -> 5%..95% PWM (never vanishes to DC)
+        mpy     x0,y0,a
         nop
         move    a,x:(r7)+               ; Store to VS_PW1/2/3
 

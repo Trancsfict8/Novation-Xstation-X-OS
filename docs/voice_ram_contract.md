@@ -17,8 +17,8 @@ The H8S manages **8 polyphonic voices** (`v = 0..7`):
 | `+$02` | `X:$0030` | **Hard Sync Mode (Osc 2 -> 1)** | `$000003` = Sync OFF, `$000006` = Sync ON |
 | `+$03` | `X:$0031` | **Osc 1 Waveform Index** | `$000400 + wave_idx * 9` (`wave_idx` = `0..16`) |
 | `+$04` | `X:$0032` | **Osc 1 PW / Shape** | Signed Q23 (`-$800000..+$7FFFFF`) |
-| `+$05` | `X:$0033` | Osc 1 PW Mod (LFO 1) | Signed Q23 |
-| `+$06` | `X:$0034` | Osc 1 PW Mod (Mod Env) | Signed Q23 |
+| `+$05` | `X:$0033` | Osc 1 PW Mod (Mod Env) | Signed Q23 (`patch[0x0E]` -> `VY_ENV2_LVL`) |
+| `+$06` | `X:$0034` | Osc 1 PW Mod (LFO 2) | Signed Q23 (`patch[0x0D]` -> `VY_LFO2_OUT`) |
 | `+$07` | `X:$0035` | **Osc 1 Base Pitch** | 16-octave Q23 (`$080000` = 1 octave; H8S pre-compensates 44.1 vs 48 kHz!) |
 | `+$08` | `X:$0036` | Osc 1 Pitch Mod (Mod Env) | Signed Q23 |
 | `+$09` | `X:$0037` | Osc 1 Pitch Mod (LFO 1) | Signed Q23 |

@@ -105,8 +105,8 @@ VX_SYNC_MODE    equ     $02         ; $03 = sync off, $06 = sync on (Osc2->1)
 
 VX_O1_WAVE      equ     $03         ; $0400 + wave_idx * 9
 VX_O1_PW        equ     $04
-VX_O1_PW_LFO1   equ     $05
-VX_O1_PW_ENV2   equ     $06
+VX_O1_PW_ENV2   equ     $05
+VX_O1_PW_LFO2   equ     $06
 VX_O1_PITCH     equ     $07         ; 16-octave Q23 ($080000/oct, SR-compensated)
 VX_O1_P_ENV2    equ     $08
 VX_O1_P_LFO1    equ     $09
@@ -117,8 +117,8 @@ VX_O1_P_LIN     equ     $0d
 
 VX_O2_WAVE      equ     $0e
 VX_O2_PW        equ     $0f
-VX_O2_PW_LFO1   equ     $10
-VX_O2_PW_ENV2   equ     $11
+VX_O2_PW_ENV2   equ     $10
+VX_O2_PW_LFO2   equ     $11
 VX_O2_PITCH     equ     $12
 VX_O2_P_ENV2    equ     $13
 VX_O2_P_LFO1    equ     $14
@@ -129,8 +129,8 @@ VX_O2_P_LIN     equ     $18
 
 VX_O3_WAVE      equ     $19
 VX_O3_PW        equ     $1a
-VX_O3_PW_LFO1   equ     $1b
-VX_O3_PW_ENV2   equ     $1c
+VX_O3_PW_ENV2   equ     $1b
+VX_O3_PW_LFO2   equ     $1c
 VX_O3_PITCH     equ     $1d
 VX_O3_P_ENV2    equ     $1e
 VX_O3_P_LFO1    equ     $1f
