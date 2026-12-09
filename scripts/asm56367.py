@@ -496,12 +496,13 @@ def assemble_instruction(
         d = 0 if ops[1].lower() == "a" else 1
         return [0x0C1E00 | (s << 1) | d]
     if m == "normf" and len(ops) == 2:
-        r_map = {"x0": 4, "x1": 5, "y0": 6, "y1": 7, "a1": 12, "b1": 13}
-        if ops[0].lower() in r_map and ops[1].lower() in ("a", "b"):
-            # Verified P:$04AE: normf b1, a -> 0C1E26 (b1=0xD -> wait: 0C1E20 | (sss<<1) | d where b1=3 -> 0C1E26!)
-            sss_map = {"x0": 0, "x1": 1, "y0": 2, "b1": 3, "y1": 4, "a1": 5}
+        # Verified against Ghidra dsp56300.sinc ACT3 & stock_dsp.bin:
+        #   P:$04AE: normf b1,a -> 0C1E26 (b1=3, d=0)
+        #   P:$0CF0: normf a1,b -> 0C1E25 (a1=2, d=1)
+        act3_map = {"a1": 2, "b1": 3, "x0": 4, "y0": 5, "x1": 6, "y1": 7}
+        if ops[0].lower() in act3_map and ops[1].lower() in ("a", "b"):
             d = 0 if ops[1].lower() == "a" else 1
-            return [0x0C1E20 | (sss_map[ops[0].lower()] << 1) | d]
+            return [0x0C1E20 | (act3_map[ops[0].lower()] << 1) | d]
 
     # --- ANDI / ORI #xx, mr/ccr/omr ---
     if m in ("andi", "ori") and len(ops) == 2:
@@ -741,7 +742,7 @@ def assemble_instruction(
 
     # Variable register shift: asl/asr reg, s, d  (e.g., asl a1, b, a -> 0C1E54)
     if m in ("asl", "asr") and len(ops) == 3 and not ops[0].startswith("#"):
-        act3_map = {"x0": 0, "x1": 1, "a1": 2, "b1": 3, "y0": 4, "y1": 5}
+        act3_map = {"a1": 2, "b1": 3, "x0": 4, "y0": 5, "x1": 6, "y1": 7}
         r0 = ops[0].lower()
         if r0 in act3_map and ops[1].lower() in ("a", "b") and ops[2].lower() in ("a", "b"):
             s = 0 if ops[1].lower() == "a" else 1

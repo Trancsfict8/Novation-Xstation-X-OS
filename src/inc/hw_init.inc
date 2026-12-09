@@ -68,31 +68,35 @@ gen_sine_end:
         movep   #>$00c000,x:<<M_HDDR
         movep   #>$000000,x:<<M_HDR
 
-        ; --- DMA Channels 0..4 (ESAI Stereo Audio I/O) & DMA5 ---
+        ; --- DMA Channels 0..4 (16-Sample Ping-Pong ESAI Audio I/O) & DMA5 ---
+        ; Hardware starts on Half 0 (Y:$1000..$111F); audio_isr swaps halves every 16 frames.
         movep   #>$285ac4,x:<<M_DCR0
         movep   #>$000002,x:<<M_DCO0
         movep   #>$ffffa8,x:<<M_DSR0
-        movep   #>$000054,x:<<M_DDR0
+        movep   #>Y_DMA_RX0_H0,x:<<M_DDR0
 
         movep   #>$285ac4,x:<<M_DCR4
         movep   #>$000002,x:<<M_DCO4
         movep   #>$ffffa9,x:<<M_DSR4
-        movep   #>$000056,x:<<M_DDR4
+        movep   #>Y_DMA_RX1_H0,x:<<M_DDR4
 
         movep   #>$286251,x:<<M_DCR1
         movep   #>$000002,x:<<M_DCO1
         movep   #>$ffffa0,x:<<M_DDR1
-        movep   #>$000058,x:<<M_DSR1
+        movep   #>Y_DMA_TX0_H0,x:<<M_DSR1
 
         movep   #>$286251,x:<<M_DCR2
         movep   #>$000002,x:<<M_DCO2
         movep   #>$ffffa1,x:<<M_DDR2
-        movep   #>$00005a,x:<<M_DSR2
+        movep   #>Y_DMA_TX1_H0,x:<<M_DSR2
 
         movep   #>$286251,x:<<M_DCR3
         movep   #>$000002,x:<<M_DCO3
         movep   #>$ffffa2,x:<<M_DDR3
-        movep   #>$00005c,x:<<M_DSR3
+        movep   #>Y_DMA_TX2_H0,x:<<M_DSR3
+
+        move    #>Y_DMA_TX1_H0,x0
+        move    x0,y:<Y_DAX_PTR
 
         bset    #$17,x:<<M_DCR0
         bset    #$17,x:<<M_DCR1

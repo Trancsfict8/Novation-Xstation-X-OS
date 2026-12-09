@@ -32,8 +32,8 @@ The H8S manages **8 polyphonic voices** (`v = 0..7`):
 | `+$26` | `X:$0054` | **Mixer: Osc 3 Level** | Unsigned Q23 (`$000000..$1FC000`, max `0.25`); `+$27` = Mod depth (`patch[0x27]`) |
 | `+$28` | `X:$0056` | **Mixer: Osc 2 Level** | Unsigned Q23 (`$000000..$1FC000`, max `0.25`); `+$29` = Mod depth (`patch[0x26]`) |
 | `+$2A` | `X:$0058` | **Mixer: Osc 1 Level** | Unsigned Q23 (`$000000..$1FC000`, max `0.25`); `+$2B`, `+$2C` = Mod depths (`patch[0x25]`) |
-| `+$2D` | `X:$005B` | **Mixer: Ring Mod Level** | Unsigned Q23 (`$000000..$1FC000`, max `0.25`); `+$2E` = Mod depth (`patch[0x28]`) |
-| `+$2F` | `X:$005D` | **Mixer: Noise Level** | Unsigned Q23 (`$000000..$1FC000`, max `0.25`); `+$30` = Mod depth (`patch[0x29]`) |
+| `+$2D` | `X:$005B` | **Mixer: Noise Level** | Unsigned Q23 (`$000000..$1FC000`, max `0.25`); `+$2E` = Mod depth (`patch[0x28]`, verified `P:$0C4A..$0C4C`) |
+| `+$2F` | `X:$005D` | **Mixer: Ring Mod (1×2) / X-Mod** | Unsigned Q23 (`$000000..$1FC000`, max `0.25`); `+$30` = Mod depth (`patch[0x29]`, verified `P:$0C4C..$0C4D`) |
 | `+$31` | `X:$005F` | **Filter Overdrive** | Unsigned Q23 (`$000000..$7FFFFF`) |
 | `+$32` | `X:$0060` | **Filter Slope / Mode** | Mode selector (`12 dB` vs `24 dB`) |
 | `+$33` | `X:$0061` | **Filter Resonance (Q)** | Unsigned Q23 |

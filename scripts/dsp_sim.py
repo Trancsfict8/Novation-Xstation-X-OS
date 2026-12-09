@@ -81,35 +81,44 @@ def build_h8s_luts() -> tuple[list[int], list[int]]:
         er3 = (e2 * e1) >> 9
         er1 = (er1 + er3) & 0xFFFFFFFF
 
-    # Y:$0800..$09FF: 0x800000 / (512 + i) in Q23 (range 0.5 .. 0.25 -> $400000 .. $200000)
-    # Specifically H8S computes 0x800000 / r2 for r2 = 512..1023, shifted into 24-bit!
+    # Y:$0800..$09FF: exact H8S 0x14A27..0x14A47 reciprocal LUT
+    # For r2 = 512..1023: writes (0x800000 << 8) // r2 = (0x400000 * 512) // r2
+    # Range: $400000 (0.500) at i=0 .. $200802 (0.25024) at i=511 = 0.25 / x for x in [0.5, 1.0)
     inv_lut = []
     for r2 in range(512, 1024):
-        # 512 / r2 in Q23: 1.0 at index 0, 0.5 at index 511
-        q = (0x800000 * 512) // r2
+        q = (0x400000 * 512) // r2
         inv_lut.append(min(Q23_MAX, q))
     return exp_lut, inv_lut
 
 
-def lut_recip_q23(x_pos_q23: int, inv_lut: list[int]) -> tuple[int, int]:
-    """
-    Fast DSP56367 `CLB + NORMF + Y:$0800` reciprocal:
-    Given positive Q23 value x > 0, returns (mantissa_q23, left_shift) such that
-    (1.0 / x) ≈ (mantissa_q23 / 2^23) * 2^left_shift.
-    """
-    if x_pos_q23 <= 1:
-        return Q23_MAX, 22
-    # Normalize x into [0x400000, 0x7FFFFF] (i.e. [0.5, 1.0))
-    shift = 0
+def clb_q23(x_pos_q23: int) -> int:
+    """Exact DSP56367 `clb a, b` for positive 24-bit Q23 value x in [1..$7FFFFF].
+    Returns shift <= 0 (0 for [$400000..$7FFFFF], -1 for [$200000..$3FFFFF], ..., -22 for 1)."""
+    if x_pos_q23 <= 0:
+        return -22
+    sh = 0
     v = x_pos_q23
-    while v < 0x400000:
+    while v < 0x400000 and sh > -22:
         v <<= 1
-        shift += 1
-    # Top 9 bits below MSB index into 512-entry inv_lut (v in [0.5, 1.0) -> idx 0..511)
-    idx = (v - 0x400000) >> 13
-    idx = max(0, min(511, idx))
-    # inv_lut[idx] = 1.0 / (1.0 + idx/512) in Q23, so 1/v = 2 * inv_lut[idx]
-    return inv_lut[idx], shift + 1
+        sh -= 1
+    return sh
+
+
+def precompute_inv_inc(inc_u24: int, inv_lut: list[int]) -> tuple[int, int]:
+    """Exact control-rate `clb` + `normf` + `Y:$0800` precomputation for PolyBLEP/ZDF.
+    Returns (clb_shift <= 0, inv_mantissa = 0.25 / inc_norm in [$200802..$400000])."""
+    inc = max(1, min(Q23_MAX, inc_u24))
+    clb_sh = clb_q23(inc)
+    norm_inc = inc << (-clb_sh)  # [$400000..$7FFFFF]
+    idx = (norm_inc >> 13) & 0x1FF
+    return clb_sh, inv_lut[idx]
+
+
+def div_by_precomp_q23(num_pos: int, clb_sh: int, inv_m: int) -> int:
+    """Exact 5-cycle DSP56367 `normf` + `mpy` + `asl #2` quotient: num_pos / inc in [0, 1) Q23."""
+    num_norm = sat24(num_pos << (-clb_sh))
+    q_quarter = qmul(num_norm, inv_m)
+    return sat24(q_quarter << 2)
 
 
 # ---------------------------------------------------------------------------
@@ -217,25 +226,77 @@ class SupersawOsc:
 
 
 def polyblep_q23(phase_u24: int, inc_u24: int, inv_lut: list[int]) -> int:
-    """Q23 PolyBLEP residual using H8S Y:$0800 reciprocal LUT."""
+    """Exact Q23 PolyBLEP residual (in [-0.5, +0.5] Q23) using hardware Y:$0800 LUT."""
     if inc_u24 <= 0:
         return 0
-    inv_m, sh = lut_recip_q23(inc_u24, inv_lut)
+    clb_sh, inv_m = precompute_inv_inc(inc_u24, inv_lut)
     if phase_u24 < inc_u24:
-        # t = phase / inc in Q23 (0..1)
-        t = sat24((qmul(phase_u24, inv_m) << sh) >> 1) if sh > 0 else qmul(phase_u24, inv_m)
+        t = div_by_precomp_q23(phase_u24, clb_sh, inv_m)
         t = min(Q23_MAX, max(0, t))
-        # residual = 2*t - t^2 - 1 (in Q23, scaled by 0.5 for headroom)
+        # residual = t - 0.5*t^2 - 0.5  in [-0.5, 0.0]
         t2 = qmul(t, t)
         return sat24(t - (t2 >> 1) - (Q23_ONE >> 1))
     dist = 0x1000000 - phase_u24
     if dist < inc_u24:
-        t = sat24((qmul(dist, inv_m) << sh) >> 1) if sh > 0 else qmul(dist, inv_m)
+        t = div_by_precomp_q23(dist, clb_sh, inv_m)
         t = min(Q23_MAX, max(0, t))
-        # residual = (t^2 - 2*t + 1) = (1 - t)^2 -> positive side, scaled by 0.5
+        # residual = 0.5 - t + 0.5*t^2  in [0.0, +0.5]
         t2 = qmul(t, t)
         return sat24((Q23_ONE >> 1) - t + (t2 >> 1))
     return 0
+
+
+def galois_lfsr24_step(state: int) -> int:
+    """24-bit maximal-length Galois LFSR (x^24 + x^23 + x^22 + x^17 + 1, mask 0xE10000)."""
+    carry = state & 1
+    state >>= 1
+    if carry:
+        state ^= 0xE10000
+    return state & 0xFFFFFF
+
+
+def generate_morph_wavetables(table_size: int = 256) -> list[list[list[int]]]:
+    """Generate 5 spectral wavetable banks x 4 morph frames x 256 samples (peak +/-0.5 Q23)."""
+    recipes = [
+        # Wave 12: Digital Glass / EP Bell
+        [[(1, 1.0), (2, 0.25)],
+         [(1, 0.9), (3, 0.45), (7, 0.25)],
+         [(1, 0.7), (4, 0.4), (7, 0.35), (11, 0.25)],
+         [(1, 0.5), (5, 0.4), (9, 0.35), (13, 0.3), (17, 0.2)]],
+        # Wave 13: Vocal Formant (OO -> OH -> AH -> EE)
+        [[(1, 1.0), (2, 0.6), (3, 0.25)],
+         [(1, 0.9), (2, 0.4), (4, 0.65), (5, 0.45)],
+         [(1, 0.7), (3, 0.4), (5, 0.6), (6, 0.7), (7, 0.5), (8, 0.3)],
+         [(1, 0.75), (2, 0.35), (9, 0.5), (10, 0.65), (11, 0.55), (12, 0.35)]],
+        # Wave 14: Drawbar Organ -> Hollow Reed -> Brass
+        [[(1, 1.0), (2, 0.7), (3, 0.5), (4, 0.35)],
+         [(1, 1.0), (3, 0.65), (5, 0.45), (7, 0.3)],
+         [(1, 0.8), (2, 0.5), (3, 0.6), (5, 0.5), (6, 0.4), (8, 0.35)],
+         [(k, 1.0 / (k ** 0.75)) for k in range(1, 13)]],
+        # Wave 15: Clavinet / Metallic Comb
+        [[(1, 0.9), (2, 0.6), (4, 0.5), (6, 0.4), (8, 0.3)],
+         [(1, 0.8), (3, 0.65), (6, 0.55), (9, 0.45), (12, 0.35)],
+         [(1, 0.7), (5, 0.6), (8, 0.5), (11, 0.45), (14, 0.35)],
+         [(1, 0.6), (4, 0.5), (7, 0.55), (10, 0.5), (13, 0.4), (16, 0.3)]],
+        # Wave 16: Analog Acid / Sub-Harmonic
+        [[(1, 1.0), (2, 0.45)],
+         [(1, 0.85), (2, 0.65), (4, 0.55), (8, 0.4)],
+         [(1, 0.7), (2, 0.45), (5, 0.65), (6, 0.7), (7, 0.5)],
+         [(1, 0.6), (2, 0.4), (3, 0.35), (8, 0.55), (9, 0.65), (10, 0.55), (11, 0.4)]],
+    ]
+    banks = []
+    for bank in recipes:
+        frames = []
+        for harms in bank:
+            tbl = [0.0] * table_size
+            for k, amp in harms:
+                for i in range(table_size):
+                    tbl[i] += amp * math.sin(2.0 * math.pi * k * i / table_size)
+            peak = max(abs(v) for v in tbl) or 1.0
+            scale = 0.5 / peak  # Nominal +/-0.5 Q23 matching all Stage 2 oscs
+            frames.append([f2q(v * scale) for v in tbl])
+        banks.append(frames)
+    return banks
 
 
 class PolyBlepVA:
@@ -391,7 +452,25 @@ def run_checks(wav_dir: Path | None = None) -> None:
     exp_lut, inv_lut = build_h8s_luts()
     assert len(exp_lut) == 512 and len(inv_lut) == 512
     assert 0x3FFFF0 <= exp_lut[0] <= 0x400010 and exp_lut[-1] >= 0x7F0000
-    print(f"PASS: H8S boot LUTs verified (Y:$0600 exp[0]=0x{exp_lut[0]:06X}, Y:$0800 inv[0]=0x{inv_lut[0]:06X})")
+    assert inv_lut[0] == 0x400000 and 0x200000 <= inv_lut[-1] <= 0x201000
+    print(f"PASS: H8S boot LUTs verified (Y:$0600 exp[0]=0x{exp_lut[0]:06X}, Y:$0800 inv[0]=0x{inv_lut[0]:06X}, inv[511]=0x{inv_lut[-1]:06X})")
+
+    # 0b. Verify exact hardware 5-cycle PolyBLEP quotient accuracy & 24-bit LFSR non-degeneracy
+    clb_sh, inv_m = precompute_inv_inc(0x0258AF, inv_lut)  # 440 Hz @ 48k
+    q_half = div_by_precomp_q23(0x0258AF >> 1, clb_sh, inv_m) / Q23_ONE
+    assert abs(q_half - 0.5) < 0.005, f"Reciprocal quotient accuracy error: {q_half}"
+    lfsr = 0xACE123
+    seen = set()
+    for _ in range(10000):
+        lfsr = galois_lfsr24_step(lfsr)
+        assert lfsr != 0 and lfsr not in seen
+        seen.add(lfsr)
+    wt_banks = generate_morph_wavetables(256)
+    assert len(wt_banks) == 5 and all(len(b) == 4 for b in wt_banks)
+    for bi, bank in enumerate(wt_banks):
+        for fi, fr in enumerate(bank):
+            assert abs(sum(fr) / len(fr)) < 2000, f"DC in wavetable bank {bi} frame {fi}"
+    print(f"PASS: Hardware Y:$0800 PolyBLEP division (0.5 -> {q_half:.4f}), 24-bit LFSR, & 5x4 Morph Wavetables verified")
 
     # 1. Procedural mipmaps (Clean Saw + Virus TI Fat Saw)
     clean_mips = generate_saw_mipmaps(512, 8, virus_fat=False)

@@ -71,10 +71,23 @@ Scanned from `build/stock_rom.bin` (`XS3003 OS.syx`, 95,872 bytes) with ROM poin
 | `0x09514` | 6 | `0x00` terminated | `S-Hall` | Reverb Type 3 |
 | `0x0951B` | 6 | `0x00` terminated | `L-Hall` | Reverb Type 4 |
 | `0x09522` | 6 | `0x00` terminated | `G-Hall` | Reverb Type 5 |
-| `0x095A2` | 4 | `0x00` terminated | `SINE` | Osc Waveform 0 |
-| `0x095A7` | 8 | `0x00` terminated | `TRIANGLE` | Osc Waveform 1 |
-| `0x095B0` | 8 | `0x00` terminated | `SAWTOOTH` | Osc Waveform 2 |
-| `0x095B9` | 9 | `0x00` terminated | `SQR/PULSE` | Osc Waveform 3 |
+| `0x095A2` | 4 | `0x00` terminated | `SINE` | Osc Waveform 0 (`SINE`) |
+| `0x095A7` | 8 | `0x00` terminated | `TRIANGLE` | Osc Waveform 1 (`TRIANGLE` / PolyBLAMP Tilt Tri) |
+| `0x095B0` | 8 | `0x00` terminated | `SAWTOOTH` | Osc Waveform 2 (`SAWTOOTH` / PolyBLEP Saw) |
+| `0x095B9` | 9 | `0x00` terminated | `SQR/PULSE` | Osc Waveform 3 (`SQR/PULSE` / PolyBLEP PWM) |
+| `0x095C3` | 9 | `0x00` terminated | `WHT/NOISE` | Osc Waveform 4 (LFSR White Noise) |
+| `0x095CD` | 8 | `0x00` terminated | `HP NOISE` | Osc Waveform 5 (HP Colored Noise) |
+| `0x095D6` | 8 | `0x00` terminated | `BP NOISE` | Osc Waveform 6 (BP Colored Noise) |
+| `0x095DF` | 9 | `0x00` terminated | `HBP NOISE` | Osc Waveform 7 (HBP / Air Noise) |
+| `0x095E9` | 5 | `0x00` terminated | `ORGAN` | Osc Waveform 8 -> **`SSAW7`** (JP-8000 7-Saw Supersaw) |
+| `0x095EF` | 10 | `0x00` terminated | `HARPSICORD` | Osc Waveform 9 -> **`VIRUS SAW`** (Virus TI Fat Saw) |
+| `0x095FA` | 9 | `0x00` terminated | `ELECPIANO` | Osc Waveform 10 -> **`WAVEFOLD`** (West-Coast Wavefolder) |
+| `0x09604` | 9 | `0x00` terminated | `SLAP BASS` | Osc Waveform 11 -> **`THRU-Z FM`** (2-Op Thru-Zero FM) |
+| `0x0960E` | 9 | `0x00` terminated | `RHODPIANO` | Osc Waveform 12 -> **`WT:GLASS`** (Morph Wavetable 0) |
+| `0x09618` | 9 | `0x00` terminated | `RHOD TINE` | Osc Waveform 13 -> **`WT:VOCAL`** (Morph Wavetable 1) |
+| `0x09622` | 9 | `0x00` terminated | `WHURLY EP` | Osc Waveform 14 -> **`WT:BRASS`** (Morph Wavetable 2) |
+| `0x0962C` | 8 | `0x00` terminated | `CLAVINET` | Osc Waveform 15 -> **`WT:METAL`** (Morph Wavetable 3) |
+| `0x09635` | 8 | `0x00` terminated | `ANA BASS` | Osc Waveform 16 -> **`WT:ACID`** (Morph Wavetable 4) |
 | `0x098B0` | 9 | `0x00` terminated, `0x20` padded | `LOW-PASS ` | Filter Type 0 |
 | `0x098BA` | 9 | `0x00` terminated | `BAND-PASS` | Filter Type 1 |
 | `0x098C4` | 9 | `0x00` terminated | `HIGH-PASS` | Filter Type 2 |

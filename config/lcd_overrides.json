@@ -1,4 +1,59 @@
 {
-  "description": "Optional in-place H8S LCD ASCII overrides. Leave 'overrides' empty for stock LCD text. See docs/h8s_strings.md and config/lcd_overrides.example.json.",
-  "overrides": []
+  "description": "In-place H8S LCD ASCII overrides for clean-room Stage 2 modern oscillator waveform names (Waves 8..16). Strictly length-checked against stock ROM null terminators by scripts/build_and_pack.py.",
+  "overrides": [
+    {
+      "rom_offset": "0x095E9",
+      "max_length": 5,
+      "expected_stock": "ORGAN",
+      "replacement": "SSAW7"
+    },
+    {
+      "rom_offset": "0x095EF",
+      "max_length": 10,
+      "expected_stock": "HARPSICORD",
+      "replacement": "VIRUS SAW"
+    },
+    {
+      "rom_offset": "0x095FA",
+      "max_length": 9,
+      "expected_stock": "ELECPIANO",
+      "replacement": "WAVEFOLD"
+    },
+    {
+      "rom_offset": "0x09604",
+      "max_length": 9,
+      "expected_stock": "SLAP BASS",
+      "replacement": "THRU-Z FM"
+    },
+    {
+      "rom_offset": "0x0960E",
+      "max_length": 9,
+      "expected_stock": "RHODPIANO",
+      "replacement": "WT:GLASS"
+    },
+    {
+      "rom_offset": "0x09618",
+      "max_length": 9,
+      "expected_stock": "RHOD TINE",
+      "replacement": "WT:VOCAL"
+    },
+    {
+      "rom_offset": "0x09622",
+      "max_length": 9,
+      "expected_stock": "WHURLY EP",
+      "replacement": "WT:BRASS"
+    },
+    {
+      "rom_offset": "0x0962C",
+      "max_length": 8,
+      "expected_stock": "CLAVINET",
+      "replacement": "WT:METAL"
+    },
+    {
+      "rom_offset": "0x09635",
+      "max_length": 8,
+      "expected_stock": "ANA BASS",
+      "replacement": "WT:ACID"
+    }
+  ]
 }
