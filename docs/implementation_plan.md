@@ -127,38 +127,88 @@ flowchart LR
 
 ---
 
-### Stage 2: Custom Modern Oscillator & Synthesis Engine
-- #### [NEW] `src/inc/osc_engine.inc`
-  - Shared single-kernel 3-oscillator architecture (Osc 1, Osc 2, Osc 3 per voice) dispatching on the H8S waveform index (`0..16`):
-    - **PolyBLEP Saw & Variable-Width Pulse (PWM)** with sub-sample discontinuity correction using `Y:$0800` `1/dt` LUT.
-    - **PolyBLAMP Triangle** with waveshaper tilt via PW/Shape knob.
-    - **5-Oscillator Supersaw Swarm** (detuned phase accumulators with stereo spread / detune control via PW/Shape knob).
-    - **West-Coast Wavefolder** (multi-fold sine/tri with smooth saturation driven by PW/Shape knob).
-    - **Thru-Zero Linear Phase Modulation (TZFM)** (Osc 2 -> Osc 1 and Osc 3 -> Osc 2 using the stock FM knob, preserving pitch stability at deep modulation).
-    - **Hard Sync** (Osc 2 master -> Osc 1 slave with PolyBLEP step correction).
-    - **Morphing Wavetable** (reading harmonic frames in external SRAM `X:$040000+` populated from H8S wavetables or procedural boot generator).
-    - **Ring Modulator (Osc 1 x Osc 2)** + **LFSR White / HP / BP / HBP Noise** + **3-Osc Mixer**.
+### Stage 2: Custom Modern Oscillator & Synthesis Engine — BUILT & GHIDRA-VERIFIED (READY FOR HARDWARE TEST)
+- #### [DONE] `src/inc/osc_engine.inc`, `src/inc/defs.inc`, `src/inc/hi08.inc`, `src/inc/voice_ctrl.inc`, `src/inc/voice_audio.inc`, `src/main.asm`
+  - **17-Slot O(1) Jump-Table Oscillator Kernel (`0..16`, all scaled to nominal `±0.5` Q23):**
+    - `0`: Linear-interpolated Pure Sine (`X_SINE_LUT` 1024-word, hardware modulo `m2=$03FF`).
+    - `1`: **PolyBLAMP Phase-Tilt Triangle** (PW -> strictly monotonic saw-tri phase tilt + 2-corner cubic PolyBLAMP rounding).
+    - `2`: **PolyBLEP Clean Digisaw** (5-cycle hardware `Y:$0800` precomputed `1/inc` residual, discontinuity aligned at `phase=0`).
+    - `3`: **PolyBLEP Variable-Width Pulse (PWM)** (5%–95% alias-free dual-edge PolyBLEP).
+    - `4..7`: **24-bit Galois LFSR White / HP / BP / HBP Colored Noise** (maximal-period `$E10000` tap, PW sweeps filter color).
+    - `8`: **JP-8000 7-Saw Supersaw** (enabled on Osc 1 & Osc 2; branchless `DO #7` kernel reading 0-wait internal Clean Saw mipmap `X:$1400..$1BFF` + control-rate precomputed asymmetric detuned increments `Y:$0400..$047F` + 2× center weight + 1-pole fundamental HPF; PW -> detune spread; Osc 3 maps cleanly to Wave 9 Fat Saw).
+    - `9`: **Virus TI-Style Fat Saw** (0-wait internal 8-band all-pass phase-dispersed mipmap `X:$2200..$29FF` + linear interpolation + PW twin-tap thickness).
+    - `10`: **West-Coast Wavefolder** (3-pass triangle fold driven up to 5× by PW + cubic Buchla warmth).
+    - `11`: **Thru-Zero Linear FM (2-op TZFM)** (self-contained 2:1 harmonic modulator, PW -> bidirectional thru-zero index with 0 Hz drift).
+    - `12..16`: **5 Morphing Spectral Wavetables** (Glass/EP, Vocal Formant, Organ/Brass, Clav/Metallic, Acid/Sub — 20 frames × 256 samples procedurally generated at boot into External SRAM `X:$040000..$0413FF`, PW -> continuous linear frame morph).
+  - **Cross-Oscillator Synthesis (`voice_audio.inc`, render order Osc 2 -> Osc 1 -> Osc 3 -> Noise):**
+    - **Hard Sync** (`VX_SYNC_MODE == $06`): Osc 2 master -> Osc 1 slave with 5-cycle sub-sample phase reset (`t_m * inc1`).
+    - **Ring Modulator** (`VX_MIX_RING`): `(Osc 1 * Osc 2) << 1`.
+    - **Thru-Zero Linear FM** (`VX_FM_BASE/ENV2/LFO2`): Osc 2 -> Osc 3 bidirectional phase modulation (`±4*pi` rad wrap, 0 Hz pitch drift).
+    - **Dedicated LFSR Noise Mixer** (`VX_MIX_NOISE`).
+- #### Stage 2 Build & Verification Telemetry (`dist/xstation_stage2_osc.syx`)
+  - **Assembler & Ghidra Gate Passed:** `2,200 / 3,660` total P-words (**60.1%**; **1,460 P-words remaining** for Stages 3–4); **0** undecoded executable words in `DSP56300:LE:24:default` Ghidra round-trip disassembly.
+    - `main.asm`: 172w | `hw_init.inc`: 206w | `hi08.inc`: 47w | `voice_ctrl.inc`: 474w | `osc_engine.inc`: 848w | `voice_audio.inc`: 201w (plus 252w IVT padding).
+  - **Static ISR Cycle Audit:**
+    - Typical 8-voice VA (PolyBLEP Saw + Pulse + Sine): **~2,056 cyc/sample** (**56.7%** @ 48 kHz / **52.1%** @ 44.1 kHz -> **~1,569 cycles remaining** @ 48 kHz).
+    - Extreme 8-voice Dual-Supersaw Stress (all 8 voices × [2× 7-Saw Supersaw + Fat Saw + Sync + Ring + Noise + TZFM]): **~3,170 cyc/sample** (**87.4%** @ 48 kHz / **80.4%** @ 44.1 kHz).
+  - **Key Fixes Discovered During Stage 2 Bring-Up:**
+    1. **Exact H8S `Y:$0800` LUT Scaling:** Verified from `stock_rom.bin` (`0x14A27..0x14A47`) that H8S uploads `$400000 .. $200802` (`0.25 / x` for `x in [0.5, 1.0)`), matching stock `P:$0C58..$0C62` (`clb` + `normf` + `mpy` + `asl #2`). Updated `dsp_sim.py` to match hardware bit-for-bit.
+    2. **`ACT3` Register Field in `asm56367.py`:** Fixed `normf` and variable `asl/asr` register encoding to match Ghidra `dsp56300.sinc` (`a1=2, b1=3, x0=4, y0=5, x1=6, y1=7`).
+    3. **Zero-Page Y-RAM Scratch (`Y:$0010..$001E`) & Unified 8-Word Osc Struct:** Verified `Y:$0010..$002A` untouched in `stock_rom.bin`, saving ~225 P-words and ~600 cycles/sample across 8 voices.
 
 ---
 
-### Stage 3: Modern Zero-Delay Feedback (ZDF) Nonlinear Filter
+### Stage 2.5: 16-Sample Ping-Pong DMA Block Refactor — IMPLEMENTED & EMULATOR/GHIDRA VERIFIED (PENDING HARDWARE TEST)
+Hardware `M_TCR1` LED profiling during Stage 2 bring-up revealed that real DSP56367 silicon runs at **~1.36×** our sample-by-sample emulator cycle count (from 2-cycle indexed struct moves and `fs/16` control-slot spikes), pushing 8-voice multi-oscillator patches to 75–103% before Stage 3/4. Pivoted cleanly to a **16-sample ping-pong ESAI DMA block architecture (`0.33 ms` latency @ 48 kHz)** to reclaim ~40–50% CPU headroom structurally.
+
+- #### [DONE] `src/inc/audio_io.inc`, `src/main.asm`, `src/inc/defs.inc`, `src/inc/hw_init.inc`, `src/inc/hi08.inc`, `src/inc/voice_ctrl.inc`, `src/inc/osc_engine.inc`, `src/inc/voice_audio.inc` (Commit `20ece01`)
+  - **Ping-Pong ESAI DMA & Minimal ISR (`audio_io.inc`, `main.asm`):**
+    - `audio_isr` saves only 7 zero-page registers (`Y:$0022..$0028`), feeds DAX S/PDIF from active TX1 half, toggles `Y_DMA_HALF` every 16 frames, computes exact 1-sample `Y_TMR_PERIOD = (dt >> 4)` (`0x0714` @ 48 kHz), reloads DMA0..4, and raises `Y_BLOCK_READY = 1` (**`57.0` cyc/samp avg = `1.57%` emu / `~2.1%` est. silicon @ 48 kHz**).
+    - `main_block_loop` polls `hi08_poll()` continuously while idle (plus once per voice during block render = 24 kHz floor), measures full 16-sample wall-clock block `M_TCR1` load against `16 × $0714 = $7140` (`PRRC` bit 1 > `$5A00` [80%], bit 2 > `$6C00` [95% / overrun], 85 ms sticky hold), and runs `audio_write_block` (cubic soft-clip + 16-sample linear-ramped Main/Phones TX0/1/2 -> inactive half).
+  - **Block Control Rate (`voice_ctrl.inc`):**
+    - Single once-per-block (`fs/16` = 3 kHz) `ctrl_update_block` with pot smoothing + Main/Phones 16-sample ramp deltas, fast idle-voice early exit, click-free **envelope pickup** on retrigger/steal (preserving H8S `Y:$7E/$85/$87` readbacks and free-running phases), `VS_FLAGS` bitmask, and optional `vc_cpu_guard` hook (`> 88%` softly fades quietest releasing voice).
+  - **Inverted `DO #$10` Block Oscillators (`osc_engine.inc`, `voice_audio.inc`):**
+    - All 17 waveforms (`0..16`) run as `DO #$10` block kernels with hoisted `m2`/PW/frame setup, shared `va_gen_phases` + dual-move 3-cyc/sample `va_mix_osc_block`, and an inverted 5-saw Supersaw (`for saw = 0..4` outer / pipelined `DO #$0F` inner with `tfr b,a x:(r2+n2),x0` + `DO #$10` HPF).
+- #### Stage 2.5 Verified Baseline Telemetry (`dist/xstation_stage2_osc.syx`, Commit `20ece01`)
+  - **P-RAM Footprint:** **`2,625 / 3,660` P-words (`71.7%`; `1,035` P-words remaining)**, `.syx` grand checksum **`0x0370DAFF6`**, **0 undecoded executable words** in Ghidra `DSP56300:LE:24:default`.
+    - `main.asm`: 18w | `hw_init.inc`: 209w | `hi08.inc`: 49w | `audio_io.inc`: 249w | `voice_ctrl.inc`: 581w | `osc_engine.inc`: 989w | `voice_audio.inc`: 278w (+ 252w IVT padding).
+    - **Reclaimable P-RAM Note:** ~120–150 P-words can be reclaimed via deduplicating `vc_env1/2`, `LFO1/2`, and `audio_write_block` TX1/TX2 scaling loops if needed before Stage 4.
+  - **Confirmed Block Memory Layout (0-Wait Internal RAM):**
+    - **Ping-Pong ESAI DMA (Y-RAM):** `Y:$1000..$113F` (`RX0/1`, `TX0/1/2` × 2 halves × 32 words; 0 H8S collisions).
+    - **0-Wait Block Scratch Buffers:** `Y:$1140..$117F` (`Y_MIX_BUF_L/R`, `Y_VOICE_MIX`, `Y_SS_ACC`), `X:$1C00..$1C3F` (`X_OSC_BUF`, `X_OSC2_BUF`, `X_SYNC_TM`, `X_PH_BUF`).
+    - **Zero-Page ISR Context:** 7-word save area at `Y:$0022..$0028` (`x0, y0, a0..a2, r0, m0`).
+    - **Stage 3 Filter Placeholders:** `VS_FILT_CUR` (`+$31`) and `VS_FILT_STEP` (`+$32`) allocated in `X_VSTATE`.
+  - **Block CPU Benchmarks (`DSP56300Emu` × `1.36` est. real silicon @ 48 kHz = `3,625` cyc/sample):**
+    - `audio_isr` overhead: **`57.0` cyc/s (`2.1%` est. silicon)** | True Idle (0 voices): **`135.8` cyc/s (`5.1%`)**
+    - Case 1 (`8v O1=SSAW5`): **`824.8` cyc/s (`30.9%`)**
+    - Case 2 (`8v O1=SSAW5 + O2=SINE`): **`1,108.1` cyc/s (`41.6%`)**
+    - Case 3 (`8v O1+O2=SSAW5`): **`1,326.6` cyc/s (`49.8%`)**
+    - Case 4 (`8v O1=SSAW5 + O2=VIRUS`): **`1,290.2` cyc/s (`48.4%`)**
+    - Case 5 (`8v O1+O2=VIRUS`): **`1,253.6` cyc/s (`47.0%`)**
+    - Case 6 (`8v O1+O2=VIRUS + O3=SAW`): **`1,656.4` cyc/s (`62.1%`)**
+    - Case 7 (All maxed: `Dual-SSAW5 + O3 + Sync + Ring + Noise + TZFM`): **`2,112.7` cyc/s (`79.3%`)**
+
+---
+
+### Stage 3: Modern Zero-Delay Feedback (ZDF) Nonlinear Filter (Block-Mode `DO #$10`)
 - #### [NEW] `src/inc/filter_zdf.inc`
-  - **24 dB Mode:** 4-pole ZDF Transistor Ladder with rational soft-clip saturation `x / (1 + |x|)` (or cubic `x - x^3/3`) on input drive and feedback loop, solved directly per sample using the `Y:$0800` reciprocal LUT (`g` pre-warped at `fs/8` control rate).
+  - Executes as an in-place **`DO #$10` block pass on `Y_VOICE_MIX[16]`** inside `render_block_8_voices` (right before the 16-sample linear amp ramp), with cutoff parameter `g` computed at block rate (`fs/16`) in `ctrl_update_block` and linearly interpolated per sample via **`VS_FILT_CUR` / `VS_FILT_STEP`**.
+  - **24 dB Mode:** 4-pole ZDF Transistor Ladder with rational/cubic soft-clip saturation on input drive and feedback loop, solved directly per sample using the `Y:$0800` reciprocal LUT (`g` pre-warped at `fs/16` block rate).
   - **12 dB Mode:** Cytomic / TPT ZDF State-Variable Filter with simultaneous LP / BP / HP outputs and smooth resonance limiting (clean self-oscillation across the keyboard without blow-up).
-  - Wired directly to H8S Filter Cutoff (`X:$006B`), Resonance (`X:$006C`), Overdrive, Filter Type (LP/BP/HP), Slope (12/24 dB), Filter Env depth, LFO mod, and Keytrack.
+  - Wired directly to H8S Filter Cutoff (`+$34`), Resonance (`+$33`), Overdrive (`+$31`), Filter Type (`+$3B..$3C` LP/BP/HP), Slope (`+$32` 12/24 dB), Filter Env depth, LFO mod, and Keytrack (`+$35..$3A`).
 
 ---
 
-### Stage 4: Audio I/O Matrix & Modern Stereo FX Bus
-- #### [NEW] `src/inc/audio_io.inc`
-  - Full stereo ADC capture (`Y:$0054..$0057`), digital input gain (`X:$0006/$0007`), preamp relay/PGA latch mirror (`Y:$0046/$0047` -> `X:$020000` + `HDR` bits 14–15), routing switches (`Y:$0045`), Direct Monitor / USB crossfade (`X:$0023/$0024`), Main/Phones Volume (`X:$0021/$0022`) with zipper-free smoothing, DAX S/PDIF, and Port C open-drain Input Signal/Clip LEDs (`PRRC` bits `0,1,2,5`).
+### Stage 4: Audio I/O Matrix & Modern Stereo FX Bus (Block-Mode `DO #$10`)
+- #### [EXTEND] `src/inc/audio_io.inc`
+  - Expand the existing ping-pong `audio_io.inc` block pass to mix stereo ADC inputs from the inactive `Y_DMA_RX0/1` ping-pong half (`Y:$1000..$107F`) with digital input gain (`X:$0006/$0007`), preamp relay/PGA latch mirror (`Y:$0046/$0047` -> `X:$020000` + `HDR` bits 14–15), routing switches (`Y:$0045`), and Direct Monitor / USB crossfade (`X:$0023/$0024`).
 - #### [NEW] `src/inc/fx_bus.inc`
-  - Stereo FX chain mapped directly to stock H8S FX RAM (`X:$04A6..$04E1`) and backed by 256K external SRAM (`X:$040000..$07FFFF`):
+  - Executes as sequential **`DO #$10` stereo block passes on `Y_MIX_BUF_L/R[16]`** inside `main_block_loop` (between `render_block_8_voices` and `audio_write_block`), mapped directly to stock H8S FX RAM (`X:$04A6..$04E1`) and backed by 256K external SRAM (`X:$040000..$07FFFF`):
     1. **Analog Saturation / Tube Overdrive + 3-Band EQ** (`X:$04AF`, `X:$04B6..$04B8`)
     2. **3-Tap Stereo BBD Chorus/Ensemble & 6-Stage Stereo Phaser** (`X:$04B9..$04BF`)
     3. **Tempo-Synced Stereo Ping-Pong Tape Delay** with feedback LP damping & L/R ratio (`X:$04D6..$04DD`)
     4. **4-Channel Modulated Householder FDN Reverb** with 6 modes mapped to `Rev Type` (Room / Plate / Mod Hall / Cathedral / **+12st Shimmer** / **Freeze Pad**) (`X:$04C2..$04D5`)
-    5. **Master Bus Soft-Clip Peak Limiter** preventing DAC digital clipping.
+    5. **Master Bus Soft-Clip Peak Limiter** (already live in `audio_write_block`!).
 
 ---
 
