@@ -126,103 +126,134 @@ def div_by_precomp_q23(num_pos: int, clb_sh: int, inv_m: int) -> int:
 # ---------------------------------------------------------------------------
 
 def generate_saw_mipmaps(
-    table_size: int = 512,
+    table_size: int = 256,
     num_bands: int = 8,
     virus_fat: bool = False,
 ) -> list[list[int]]:
     """
-    Generate octave-spaced band-limited sawtooth mipmaps (Gibbs-windowed additive).
-    - Clean Saw: exact band-limited harmonics sin(k*x)/k
-    - Virus TI Fat Saw: subtle all-pass harmonic phase dispersion + mild even-harmonic warmth
+    Generate 8 octave-spaced band-limited sawtooth mipmaps (rising polarity,
+    H1 = 1/pi = 0.3183 matching +/-0.5 naive/PolyBLEP saws) using a Flat-Top
+    (Top-20%) taper:
+      - w = 1.0 (completely flat) for u = (k-1)/nh <= 0.80
+      - w = 1 - (5*(u - 0.80))^2 smooth C1 roll-off on top 20% down to 0 at nh.
+    Matches hardware `boot_gen_saw_8bands` (`X_MIP_CLEAN`).
     """
-    max_harms = [table_size // 2, 128, 64, 32, 16, 8, 4, 2][:num_bands]
+    max_harms = [min(table_size // 2 - 1, 128 >> b) or 1 for b in range(num_bands)]
+    nh_nom = [128 >> b for b in range(num_bands)]
     mipmaps: list[list[int]] = []
-    for nh in max_harms:
+    for nh, denom in zip(max_harms, nh_nom):
         tbl = [0.0] * table_size
         for k in range(1, nh + 1):
-            # Lanczos sigma factor suppresses Gibbs overshoot
-            sigma = math.sin(math.pi * k / (nh + 1)) / (math.pi * k / (nh + 1))
-            amp = (2.0 / math.pi) * (1.0 / k) * sigma
-            if virus_fat:
-                # Subtle phase dispersion (all-pass slew character) + slight 2nd/3rd weight
-                phase_off = 0.28 * math.sin(0.7 * k) + (0.15 if k == 2 else 0.0)
-                if k == 2:
-                    amp *= 1.12
-                elif k == 3:
-                    amp *= 1.06
+            u = (k - 1) / float(denom)
+            if u <= 0.80:
+                w = 1.0
             else:
-                phase_off = 0.0
+                t = min(1.0, 5.0 * (u - 0.80))
+                w = 1.0 - t * t
+            # Rising sawtooth Fourier series: -(1/pi) * sum sin(k*theta)/k (peak ~ +/-0.5)
+            amp = -(1.0 / math.pi) * (1.0 / k) * w
+            phase_off = 0.0
             for i in range(table_size):
                 theta = (2.0 * math.pi * k * i) / table_size + phase_off
                 tbl[i] += amp * math.sin(theta)
-        peak = max(abs(v) for v in tbl) or 1.0
-        scale = 0.85 / peak  # Leave clean headroom in Q23
-        mipmaps.append([f2q(v * scale) for v in tbl])
+        mipmaps.append([f2q(v) for v in tbl])
     return mipmaps
 
 
 def select_mipmap_band(inc_u24: int, num_bands: int = 8) -> int:
-    """Select power-of-2 octave mipmap band from 24-bit phase increment (CLB on DSP56367)."""
-    # Nyquist occurs at inc = 0x800000; band 0 for low notes (inc <= 0x004000 ~ 47 Hz)
-    if inc_u24 <= 0x008000:
-        return 0
-    band = 0
-    v = inc_u24 >> 15
-    while v > 0 and band < num_bands - 1:
-        v >>= 1
-        band += 1
-    return band
+    """Tightened hardware mipmap selector: band = clamp(clb(1.5 * inc) + 6, 0, 7).
+    Keeps Band 0 (127 harms) active across 187.5..250 Hz (G3..B3 -> flat to 20..24 kHz)
+    and keeps every higher band's cutoff in 16..24 kHz."""
+    inc_1p5 = min(Q23_MAX, max(1, inc_u24 + (inc_u24 >> 1)))
+    band = clb_q23(inc_1p5) + 6
+    return max(0, min(num_bands - 1, band))
 
 
 # ---------------------------------------------------------------------------
 # Modern Oscillators (Q23 Fixed-Point)
 # ---------------------------------------------------------------------------
 
-# Classic measured JP-8000 7-saw asymmetric detune ratios
+# Hardware 5-Saw Supersaw asymmetric detune ratios (center + 2 inner + 2 outer)
 JP8000_DETUNE = [
-    -0.11002313,
-    -0.06288439,
-    -0.01952356,
     0.0,
+    -0.01952356,
     +0.01991221,
+    -0.06288439,
     +0.06216538,
-    +0.10745242,
 ]
-JP8000_GAINS = [0.11, 0.12, 0.13, 0.28, 0.13, 0.12, 0.11]  # Center louder, sum = 1.0
 
 
 class SupersawOsc:
-    """JP-8000 7-Saw Supersaw with shared mipmap pointer + 1-pole fundamental HPF."""
+    """5-Saw JP-8000 Supersaw matching hardware `osc_w8_supersaw`:
+      - Low-register naive-saw bypass for inc < $010000 (< 187.5 Hz @ 48 kHz)
+      - Flat-top (top-20%) tapered mipmap tables for inc >= $010000
+      - JP-8000 mix law: center attenuates (0.73 -> 0.32) as 4 side saws rise (0.07 -> 0.28)
+      - Gentle 1-pole fundamental HPF (alpha = 1 - base_inc/4).
+    """
 
     def __init__(self, mipmaps: list[list[int]]):
         self.mipmaps = mipmaps
         self.table_size = len(mipmaps[0])
         self.shift = 24 - int(math.log2(self.table_size))
-        # Deterministic staggered initial phases avoid power-on impulse spike
-        self.phases = [(i * 0x249249) & 0xFFFFFF for i in range(7)]
+        self.phases = [(i * 0x333333) & 0xFFFFFF for i in range(5)]
         self.hpf_z1 = 0
         self.hpf_x1 = 0
 
     def process_sample(self, base_inc: int, detune_q23: int) -> int:
-        band = select_mipmap_band(base_inc, len(self.mipmaps))
-        tbl = self.mipmaps[band]
+        # u in [0.05..0.95] from PW/detune control
+        u = max(0.05, min(0.95, q2f(detune_q23)))
+        center_g = f2q(0.75 - 0.45 * u)
+        side_g = f2q(0.06 + 0.23 * u)
+        use_naive = base_inc < 0x010000
+        tbl = self.mipmaps[select_mipmap_band(base_inc, len(self.mipmaps))]
         acc = 0
-        # Branchless DO #7 kernel on DSP56367
-        det_f = q2f(detune_q23)
-        for i in range(7):
+        det_f = u
+        for i in range(5):
             d_inc = int(round(base_inc * (1.0 + JP8000_DETUNE[i] * det_f)))
             ph = (self.phases[i] + d_inc) & 0xFFFFFF
             self.phases[i] = ph
-            idx = ph >> self.shift
-            acc += qmul(tbl[idx], f2q(JP8000_GAINS[i]))
+            if use_naive:
+                # Raw signed 24-bit phase in [-1, +1) with halved gains -> matches +/-0.5 mipmap
+                raw_s = ph - 0x1000000 if ph >= 0x800000 else ph
+                g = (center_g >> 1) if i == 0 else (side_g >> 1)
+                acc += qmul(raw_s, g)
+            else:
+                idx = ph >> self.shift
+                g = center_g if i == 0 else side_g
+                acc += qmul(tbl[idx], g)
         raw = sat24(acc)
-        # 1-pole HPF tuned near fundamental (authentic JP-8000 sub-rumble cleanup)
-        # alpha ≈ 1 - 2*pi*f0/fs -> coeff ~ 0.992..0.94
-        alpha = max(f2q(0.85), min(f2q(0.996), Q23_ONE - (base_inc >> 4)))
+        # Gentle 1-pole fundamental HPF (matches hardware `osc_w8_supersaw` oss_hpf)
+        alpha = max(f2q(0.85), min(f2q(0.9999), Q23_ONE - (base_inc >> 2)))
         y = sat24(qmul(alpha, self.hpf_z1 + raw - self.hpf_x1))
         self.hpf_x1 = raw
         self.hpf_z1 = y
         return y
+
+
+def _band_energy_db(samples_q23: list[int], f_lo: float, f_hi: float, fs: int = FS_DEFAULT) -> float:
+    """Compute Hann-windowed RMS spectral energy (dBFS) in [f_lo, f_hi] via DFT."""
+    n = len(samples_q23)
+    # Apply Hann window
+    x = [(samples_q23[i] / Q23_ONE) * 0.5 * (1.0 - math.cos(2.0 * math.pi * i / n)) for i in range(n)]
+    bin_hz = fs / n
+    k_lo = max(1, int(math.ceil(f_lo / bin_hz)))
+    k_hi = min(n // 2 - 1, int(math.floor(f_hi / bin_hz)))
+    # Fast recursive FFT (power of 2)
+    def fft_radix2(buf: list[complex]) -> list[complex]:
+        m = len(buf)
+        if m <= 1:
+            return buf
+        even = fft_radix2(buf[0::2])
+        odd = fft_radix2(buf[1::2])
+        out = [0j] * m
+        for k in range(m // 2):
+            tw = complex(math.cos(-2.0 * math.pi * k / m), math.sin(-2.0 * math.pi * k / m)) * odd[k]
+            out[k] = even[k] + tw
+            out[k + m // 2] = even[k] - tw
+        return out
+    spec = fft_radix2([complex(v, 0.0) for v in x])
+    pwr = sum((abs(spec[k]) / (n * 0.25)) ** 2 for k in range(k_lo, k_hi + 1))
+    return 10.0 * math.log10(pwr + 1e-18)
 
 
 def polyblep_q23(phase_u24: int, inc_u24: int, inv_lut: list[int]) -> int:
@@ -472,21 +503,38 @@ def run_checks(wav_dir: Path | None = None) -> None:
             assert abs(sum(fr) / len(fr)) < 2000, f"DC in wavetable bank {bi} frame {fi}"
     print(f"PASS: Hardware Y:$0800 PolyBLEP division (0.5 -> {q_half:.4f}), 24-bit LFSR, & 5x4 Morph Wavetables verified")
 
-    # 1. Procedural mipmaps (Clean Saw + Virus TI Fat Saw)
-    clean_mips = generate_saw_mipmaps(512, 8, virus_fat=False)
-    fat_mips = generate_saw_mipmaps(512, 8, virus_fat=True)
+    # 1. Procedural Flat-Top (Top-20%) mipmaps (256 samples x 8 octave bands)
+    clean_mips = generate_saw_mipmaps(256, 8)
     assert all(abs(sum(m) / len(m)) < 5000 for m in clean_mips), "DC offset in clean mipmaps"
-    assert all(abs(sum(m) / len(m)) < 5000 for m in fat_mips), "DC offset in fat mipmaps"
-    print("PASS: Procedural power-of-2 mipmaps (Clean Saw + Virus TI Fat Saw, 8 octave bands) verified")
+    assert all(max(abs(x) for x in m) / Q23_ONE < 0.62 for m in clean_mips), "Gibbs overshoot in flat-top mipmaps"
+    print(f"PASS: Flat-Top (Top-20%) 8-band mipmaps verified (Band 0 peak={max(abs(x) for x in clean_mips[0])/Q23_ONE:.3f}, DC=0)")
 
-    # 2. JP-8000 7-Saw Supersaw test (1.0 s @ 440 Hz, detune sweep)
+    # 2. JP-8000 5-Saw Supersaw test + F3 (174.6 Hz naive) vs G3 (196.0 Hz Band 0 flat-top) crossover FFT!
     ss = SupersawOsc(clean_mips)
     inc_440 = int(round(440.0 / FS_DEFAULT * 0x1000000))
     ss_out = [ss.process_sample(inc_440, f2q(0.65)) for _ in range(FS_DEFAULT)]
     peak_ss = max(abs(x) for x in ss_out) / Q23_ONE
     dc_ss = abs(sum(ss_out) / len(ss_out)) / Q23_ONE
-    assert 0.15 < peak_ss < 0.99 and dc_ss < 0.005, f"Supersaw out of bounds: peak={peak_ss}, dc={dc_ss}"
-    print(f"PASS: JP-8000 7-Saw Supersaw + fundamental HPF (peak={peak_ss:.3f}, DC={dc_ss:.5f})")
+    assert 0.15 < peak_ss < 0.95 and dc_ss < 0.005, f"Supersaw out of bounds: peak={peak_ss}, dc={dc_ss}"
+
+    inc_f3 = int(round(174.614 / FS_DEFAULT * 0x1000000))  # < $010000 (NAIVE)
+    inc_g3 = int(round(195.998 / FS_DEFAULT * 0x1000000))  # >= $010000 (Band 0 flat-top!)
+    assert inc_f3 < 0x010000 and inc_g3 >= 0x010000 and select_mipmap_band(inc_g3) == 0
+    ss_f3 = SupersawOsc(clean_mips)
+    ss_g3 = SupersawOsc(clean_mips)
+    for _ in range(512):
+        ss_f3.process_sample(inc_f3, f2q(0.5))
+        ss_g3.process_sample(inc_g3, f2q(0.5))
+    buf_f3 = [ss_f3.process_sample(inc_f3, f2q(0.5)) for _ in range(4096)]
+    buf_g3 = [ss_g3.process_sample(inc_g3, f2q(0.5)) for _ in range(4096)]
+    e_f3 = _band_energy_db(buf_f3, 6000.0, 20000.0)
+    e_g3 = _band_energy_db(buf_g3, 6000.0, 20000.0)
+    delta_db = e_g3 - e_f3
+    assert abs(delta_db) < 2.5, f"Audible 188 Hz crossover seam! F3={e_f3:.2f}dB vs G3={e_g3:.2f}dB (delta={delta_db:+.2f}dB)"
+    print(
+        f"PASS: JP-8000 5-Saw Supersaw + ~188 Hz crossover continuity "
+        f"(F3 naive 6-20kHz={e_f3:+.2f}dB vs G3 Band0={e_g3:+.2f}dB, delta={delta_db:+.2f}dB; 440Hz peak={peak_ss:.3f})"
+    )
     if wav_dir:
         write_wav_16(wav_dir / "supersaw_440.wav", ss_out)
 

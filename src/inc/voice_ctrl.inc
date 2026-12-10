@@ -593,12 +593,13 @@ vco_idx_ok:
         clr     a ifmi
         move    a,x:(r6+$01)
 
-        ; Precompute exact 1/inc (clb + Y:$0800 LUT) & Mipmap band base ptr
+        ; Precompute exact 1/inc (clb + Y:$0800 LUT) & tightened Mipmap band ptr
         move    x:(r6+$01),a
         tst     a
         jne     <vc_inc_nz
         move    #>$000001,a
 vc_inc_nz:
+        move    a,y:<Y_TMP9             ; Save raw inc for tightened mipmap selector
         clb     a,b
         move    b1,x:(r6+OSC_CLB)
         normf   b1,a
@@ -606,12 +607,21 @@ vc_inc_nz:
         and     #>$0001ff,a
         move    #>Y_INV_LUT,r2
         move    a1,n2
-        add     #$07,b
-        clr     b ifmi
+        nop
+        nop
         move    y:(r2+n2),x0
         move    x0,x:(r6+OSC_INV)
 
-        ; Clamp band index to 0..7 and compute shared X_MIP_CLEAN band ptr
+        ; Tighten octave-switch thresholds: band = clamp(clb(1.5 * inc) + 6, 0, 7)
+        ; Keeps Band 0 (127 harms) active across 187.5..250 Hz (G3..B3 -> 20..24 kHz!)
+        ; and keeps every higher band's cutoff in 16..24 kHz (eliminates 188 Hz seam!)
+        move    y:<Y_TMP9,a
+        move    a,b
+        asr     b
+        add     b,a                     ; a = 1.5 * inc
+        clb     a,b
+        add     #$06,b
+        clr     b ifmi
         cmp     #$07,b
         jle     <vc_mip_ok
         move    #>$000007,b

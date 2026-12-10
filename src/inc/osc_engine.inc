@@ -424,16 +424,33 @@ osc_w8_supersaw:
         move    a1,r0
         move    #>Y_SS_ACC,r1
 
+        ; Hoisted JP-8000 Mix Law (computed ONCE per 16-sample block from PW y1!):
+        ;   u = (y1 >> 1) + 0.5 in [0.05..0.95]
+        ;   center_gain = 0.75 - 0.45*u  (0.73 @ min -> 0.525 @ ctr -> 0.32 @ max)
+        ;   side_gain   = 0.06 + 0.23*u  (0.07 @ min -> 0.175 @ ctr -> 0.28 @ max)
+        move    y1,a
+        asr     a
+        add     #>$400000,a
+        move    a,x0
+        move    #>$600000,a                ; 0.75 Q23
+        move    #>$399999,y0               ; 0.45 Q23
+        mac     -x0,y0,a
+        move    a,y:<Y_TMP7                ; Y_TMP7 = center_gain (±0.5 mipmap scale)
+        move    #>$07ae14,a                ; 0.06 Q23
+        move    #>$1d70a4,y0               ; 0.23 Q23
+        mac     x0,y0,a
+        move    a,y:<Y_TMP8                ; Y_TMP8 = side_gain (±0.5 mipmap scale)
+
         ; Low-register (< 187.5 Hz @ 48k / < 172 Hz @ 44.1k) naive-saw bypass!
         move    x:(r6+OSC_INC),a
         cmp     #>$010000,a
         jlt     <oss_naive_path
 
-        ; --- Mipmap Path (inc >= $010000): Shared Band-Limited X_MIP_CLEAN ---
+        ; --- Mipmap Path (inc >= $010000): Shared Flat-Top X_MIP_CLEAN ---
         move    x:(r6+OSC_MIP),r2
-        move    #>$400000,x1            ; Center saw weight = 0.5 (2x / 4)
+        move    y:<Y_TMP7,x1               ; JP-8000 center saw gain
 
-        ; Saw 0 (Center, 0.5 weight -> initializes Y_SS_ACC[0..15])
+        ; Saw 0 (Center -> initializes Y_SS_ACC[0..15])
         move    x:(r0),b        y:(r4)+,y0 ; b = PH0, y0 = INC0
         add     y0,b                       ; b = ph[0]
         tfr     b,a
@@ -447,7 +464,7 @@ osc_w8_supersaw:
         tfr     b,a     x:(r2+n2),x0       ; 1: a = ph[k+1], x0 = tbl[idx[k]]
         lsr     #$10,a                     ; 1: a1 = idx[k+1]
         move    a1,n2                      ; 1: n2 = idx[k+1]
-        mpy     x0,x1,a                    ; 1: (AGU slot 1) 0.5 * tbl[idx[k]]
+        mpy     x0,x1,a                    ; 1: (AGU slot 1) center_gain * tbl[idx[k]]
         move    a,y:(r1)+                  ; 1: (AGU slot 2) store Y_SS_ACC[k]
 oss_s0_end:
         ; Epilogue sample 15 (b is ALREADY exact ph[15], n2 is ALREADY idx[15]!)
@@ -457,8 +474,8 @@ oss_s0_end:
         nop
         move    a,y:(r1)+
 
-        ; Saws 1..4 (0.25 weight each -> accumulate into Y_SS_ACC[0..15])
-        move    #>$200000,x1               ; Detuned saw weight = 0.25 (1x / 4)
+        ; Saws 1..4 (JP-8000 side gain -> accumulate into Y_SS_ACC[0..15])
+        move    y:<Y_TMP8,x1               ; JP-8000 detuned side saw gain
         move    #>$000004,a
         move    a1,y:<Y_TMP6               ; Remaining saws = 4
 
@@ -478,7 +495,7 @@ oss_det_loop:
         lsr     #$10,a                     ; 1: a1 = idx[k+1]
         move    a1,n2                      ; 1: n2 = idx[k+1]
         move    y:(r1),a                   ; 1: (AGU slot 1) Y_SS_ACC[k]
-        mac     x0,x1,a                    ; 1: (AGU slot 2) += 0.25 * tbl[idx[k]]
+        mac     x0,x1,a                    ; 1: (AGU slot 2) += side_gain * tbl[idx[k]]
         move    a,y:(r1)+                  ; 1: (AGU slot 3) store Y_SS_ACC[k]
 oss_sN_end:
         move    b1,x:(r0)+                 ; Store exact ph[15] (after saw 4: r0 -> HPF!)
@@ -497,21 +514,25 @@ oss_sN_end:
         jmp     <oss_hpf
 
         ; --- Low-Register Naive-Saw Bypass (inc < $010000: full 24 kHz bite!) ---
-        ; Raw 24-bit phase b1 is a [-1, +1) rising naive saw; scale by 0.25 (center)
-        ; and 0.125 (detuned) to match 0.5 / 0.25 of ±0.5 X_MIP_CLEAN identically!
+        ; Raw 24-bit phase b1 is a [-1, +1) rising naive saw; halve JP-8000 gains
+        ; (>> 1) to match ±0.5 X_MIP_CLEAN amplitude & mix law identically!
 oss_naive_path:
-        move    #>$200000,x1               ; Center saw weight = 0.25 of ±1.0 (±0.25)
+        move    y:<Y_TMP7,a
+        asr     a
+        move    a,x1                       ; JP-8000 center_gain / 2 (for ±1.0 naive)
         move    x:(r0),b        y:(r4)+,y0 ; b = PH0, y0 = INC0
         nop
         do      #$10,oss_ns0_end
         add     y0,b                       ; Advance 24-bit phase (wraps mod 2^24)
         move    b1,x0                      ; Raw rising naive saw in [-1.0, +1.0)
-        mpy     x0,x1,a                    ; 0.25 * naive (±0.25)
+        mpy     x0,x1,a                    ; (center_gain/2) * naive
         move    a,y:(r1)+
 oss_ns0_end:
         move    b1,x:(r0)+                 ; Commit ph0, r0 -> PH1
 
-        move    #>$100000,x1               ; Detuned saw weight = 0.125 of ±1.0 (±0.125)
+        move    y:<Y_TMP8,a
+        asr     a
+        move    a,x1                       ; JP-8000 side_gain / 2 (for ±1.0 naive)
         move    #>$000004,a
         move    a1,y:<Y_TMP6               ; Remaining saws = 4
 oss_ndet_loop:
@@ -963,8 +984,9 @@ bio_wt_frame_end:
 ; -----------------------------------------------------------------------------
 ; Procedural 8-Band Octave Sawtooth Mipmap Generator (256 samples/band)
 ; Rising polarity (-sum sin(k*x)/k), H1 = 1/pi = 0.3183 (exact match to ±0.5
-; PolyBLEP & low-register naive saws!), Welch parabolic taper w = 1 - u^2
-; (bright mid/high bands, smooth Gibbs suppression, peak strictly <= ±0.56).
+; PolyBLEP & low-register naive saws!), Flat-Top (Top-20%) taper:
+;   - w = 1.0 (completely flat!) for k <= 0.80 * nh (full 6..20 kHz shimmer!)
+;   - w = 1 - (5*(u - 0.80))^2 smooth C1 roll-off on top 20% down to 0 at nh.
 ; -----------------------------------------------------------------------------
 boot_gen_saw_8bands:
         move    #>$000080,x0
@@ -1014,20 +1036,26 @@ bgs_k_loop:
         move    #>$22f983,y0               ; 0.27324 Q23 -> a * 1.27324 = (2/pi)/k
         mac     x0,y0,a
 
-        ; Welch parabolic window: w = 1 - ((k - 1) / nh)^2
-        move    a,x0
+        ; Flat-Top (Top-20%) taper: w = 1.0 for u <= 0.80 ($666666),
+        ; smooth C1 roll-off w = 1 - (5*(u - 0.80))^2 on top 20% (0.80 < u < 1.0)!
+        move    a,x0                       ; x0 = (2/pi) / k (preserved if flat!)
         clr     b
-        move    y:<Y_TMP8,b1
-        sub     #$01,b
-        move    y:<Y_TMP6,a
+        move    y:<Y_TMP8,b1               ; k
+        sub     #$01,b                     ; k - 1
+        move    y:<Y_TMP6,a                ; shift (16..23)
         asl     a1,b,b                     ; u = (k - 1) / nh in [0, 1)
-        move    b,y0
-        mpy     -y0,y0,a                   ; -u^2
-        add     #>$7fffff,a                ; w = 1 - u^2
+        sub     #>$666666,b                ; b = u - 0.80
+        jle     <bgs_flat_top              ; k <= 0.80*nh -> flat weight = 1.0!
+        asl     #$02,b,a                   ; a = 4 * (u - 0.80)
+        add     b,a                        ; a = t = 5 * (u - 0.80) in (0, 1]
+        move    a,y0                       ; Hardware saturation clamps t <= 1.0
+        mpy     -y0,y0,a                   ; -t^2
+        add     #>$7fffff,a                ; w = 1 - t^2 (smooth taper -> 0 at nh)
         move    a,y0
         mpy     x0,y0,a
         nop
-        move    a,x0                       ; x0 = final harmonic weight
+        move    a,x0                       ; x0 = tapered harmonic weight
+bgs_flat_top:
 
         move    #>X_SINE_LUT,r2
         clr     a
