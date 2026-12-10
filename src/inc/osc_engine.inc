@@ -398,15 +398,18 @@ ow7_end:
         rts
 
 ; =============================================================================
-; Wave 8: Inverted 5-Saw Supersaw (Outer saw 0..4, Pipelined DO #15 + Epilogue!)
-; Phase & increment stay in registers for ALL 16 samples; zero nested DO loops;
-; >= 3 instructions between EVERY `move a1,n2` and `x:(r2+n2)` lookup (~43 cyc/samp!)
+; Wave 8: Inverted 5-Saw Supersaw (Low-Register Naive Bypass + Mipmap + HPF)
+; Phase & increment stay in registers for ALL 16 samples; zero nested DO loops.
+;   - inc < $010000 (< 187.5 Hz @ 48k): 5-saw naive-saw bypass (full 24 kHz
+;     bass bite, 0 extra RAM, even faster than mipmap!).
+;   - inc >= $010000: pipelined DO #15 + epilogue reading Welch-windowed rising
+;     X_MIP_CLEAN (exact polarity & amplitude match across 187.5 Hz crossover!).
 ; =============================================================================
 osc_w8_supersaw:
         ; Pointer setup (ONCE per 16-sample block!):
         ;   r4 = Y_SS_INC_BASE + v*$10 + (r6 - r5)   [5 detuned increments]
         ;   r0 = r6 + VS_SS1_PH0                     [5 phases, +5 = VS_SS*_HPF]
-        ;   r2 = x:(r6+OSC_MIP)                      [Clean Saw band ptr]
+        ;   r1 = Y_SS_ACC                            [16-sample accumulator]
         move    r6,b
         move    r5,x0
         sub     x0,b                    ; b1 = 0 (Osc 1) or 8 (Osc 2)
@@ -419,11 +422,18 @@ osc_w8_supersaw:
         move    r6,a
         add     #>VS_SS1_PH0,a
         move    a1,r0
-        move    x:(r6+OSC_MIP),r2
         move    #>Y_SS_ACC,r1
+
+        ; Low-register (< 187.5 Hz @ 48k / < 172 Hz @ 44.1k) naive-saw bypass!
+        move    x:(r6+OSC_INC),a
+        cmp     #>$010000,a
+        jlt     <oss_naive_path
+
+        ; --- Mipmap Path (inc >= $010000): Shared Band-Limited X_MIP_CLEAN ---
+        move    x:(r6+OSC_MIP),r2
         move    #>$400000,x1            ; Center saw weight = 0.5 (2x / 4)
 
-        ; --- Saw 0 (Center, 0.5 weight -> initializes Y_SS_ACC[0..15]) ---
+        ; Saw 0 (Center, 0.5 weight -> initializes Y_SS_ACC[0..15])
         move    x:(r0),b        y:(r4)+,y0 ; b = PH0, y0 = INC0
         add     y0,b                       ; b = ph[0]
         tfr     b,a
@@ -447,7 +457,7 @@ oss_s0_end:
         nop
         move    a,y:(r1)+
 
-        ; --- Saws 1..4 (0.25 weight each -> accumulate into Y_SS_ACC[0..15]) ---
+        ; Saws 1..4 (0.25 weight each -> accumulate into Y_SS_ACC[0..15])
         move    #>$200000,x1               ; Detuned saw weight = 0.25 (1x / 4)
         move    #>$000004,a
         move    a1,y:<Y_TMP6               ; Remaining saws = 4
@@ -484,12 +494,51 @@ oss_sN_end:
         move    a1,y:<Y_TMP6
         tst     a
         jne     <oss_det_loop
+        jmp     <oss_hpf
 
-        ; --- 1-Pole Fundamental HPF (DO #16, c & lp_z1 register-resident!) ---
+        ; --- Low-Register Naive-Saw Bypass (inc < $010000: full 24 kHz bite!) ---
+        ; Raw 24-bit phase b1 is a [-1, +1) rising naive saw; scale by 0.25 (center)
+        ; and 0.125 (detuned) to match 0.5 / 0.25 of ±0.5 X_MIP_CLEAN identically!
+oss_naive_path:
+        move    #>$200000,x1               ; Center saw weight = 0.25 of ±1.0 (±0.25)
+        move    x:(r0),b        y:(r4)+,y0 ; b = PH0, y0 = INC0
+        nop
+        do      #$10,oss_ns0_end
+        add     y0,b                       ; Advance 24-bit phase (wraps mod 2^24)
+        move    b1,x0                      ; Raw rising naive saw in [-1.0, +1.0)
+        mpy     x0,x1,a                    ; 0.25 * naive (±0.25)
+        move    a,y:(r1)+
+oss_ns0_end:
+        move    b1,x:(r0)+                 ; Commit ph0, r0 -> PH1
+
+        move    #>$100000,x1               ; Detuned saw weight = 0.125 of ±1.0 (±0.125)
+        move    #>$000004,a
+        move    a1,y:<Y_TMP6               ; Remaining saws = 4
+oss_ndet_loop:
+        move    #>Y_SS_ACC,r1
+        move    x:(r0),b        y:(r4)+,y0
+        nop
+        do      #$10,oss_nsN_end
+        add     y0,b
+        move    b1,x0
+        move    y:(r1),a
+        mac     x0,x1,a
+        move    a,y:(r1)+
+oss_nsN_end:
+        move    b1,x:(r0)+                 ; After saw 4: r0 -> VS_SS*_HPF!
+        clr     a
+        move    y:<Y_TMP6,a1
+        sub     #$01,a
+        move    a1,y:<Y_TMP6
+        tst     a
+        jne     <oss_ndet_loop
+
+        ; --- Gentle 1-Pole Sub-Fundamental HPF (DO #16, c & lp_z1 in registers) ---
         ; r0 ALREADY points to VS_SS1_HPF (+$25) or VS_SS2_HPF (+$2D)!
+oss_hpf:
         move    #>Y_SS_ACC,r1
         move    x:(r6+OSC_INC),a
-        asr     a                          ; c = base_inc >> 1 (< 0.5, stable)
+        asr     #$02,a,a                   ; c = base_inc >> 2 (fc = f0/12.6, clean sub-HPF)
         move    a,x1                       ; x1 = c
         move    x:(r0),a                   ; a = lp_z1
         nop
@@ -504,102 +553,138 @@ oss_hpf_end:
         rts
 
 ; =============================================================================
-; Wave 9: Virus TI-Style Fat Saw (DO #16, hoisted m2=$00FF & PW twin-tap check!)
+; Wave 9: Virus TI-Style Fat Saw (Always-On 2-Saw Slow Beat + Low-Reg Bypass)
+; Reuses 2 Supersaw phase slots (VS_SS1_PH0..1 / VS_SS2_PH0..1 / VS_FS3_PH0..1)
+; with constant slow beat offset inc_b = inc_a + ($000030 + (u >> 16)):
+;   ~0.15 Hz (PW min) -> ~0.32 Hz (PW center) -> ~0.48 Hz (PW max) @ 48 kHz.
+; Rendered via low-register naive-saw bypass (< 187.5 Hz) or linear-interp
+; shared X_MIP_CLEAN (>= 187.5 Hz), plus subtle DC-compensated parabolic warmth
+; y = x + 0.14*(x^2 - 1/24) for authentic analog 2nd-harmonic ramp curvature!
 ; =============================================================================
 osc_w9_fatsaw:
-        move    x:(r6+OSC_MIP),x0
-        move    x0,y:<Y_TMP7               ; Save 256-aligned Fat Saw band base
+        ; Resolve 2-saw phase pointer r0 (Osc1=$20, Osc2=$28, Osc3=$26)
+        move    r6,b
+        move    r5,x0
+        sub     x0,b
+        cmp     #$10,b
+        jne     <ow9_ph_12
+        move    r5,a
+        add     #>VS_FS3_PH0,a
+        jmp     <ow9_ph_set
+ow9_ph_12:
+        move    r6,a
+        add     #>VS_SS1_PH0,a
+ow9_ph_set:
+        move    a1,r0                      ; r0 -> phase_a, r0+1 -> phase_b
+
+        ; Compute always-on slow beat increment inc_b = inc_a + ($000030 + (u>>16))
+        move    y1,a
+        asr     a
+        add     #>$400000,a                ; u in [0.05..0.95] Q23
+        lsr     #$10,a                     ; [$06..$79]
+        add     #>$000030,a                ; [$000036..$0000A9] (~0.15..0.48 Hz @ 48k)
+        clr     b
+        move    x:(r6+OSC_INC),b1          ; b = inc_a
+        move    b1,y:<Y_TMP9               ; Y_TMP9 = inc_a (pass 0)
+        add     b,a
+        move    a1,y:<Y_TMP8               ; Y_TMP8 = inc_b (pass 1)
+
+        ; Clear 16-sample accumulator Y_SS_ACC[0..15]
+        move    #>Y_SS_ACC,r1
+        move    #<0,x0
+        nop
+        nop
+        do      #$10,ow9_clr_end
+        move    x0,y:(r1)+
+ow9_clr_end:
+
+        move    #>$000002,a
+        move    a1,y:<Y_TMP6               ; 2 saws: pass 2 = Saw A, pass 1 = Saw B
+        cmp     #>$010000,b                ; inc_a < 187.5 Hz @ 48k?
+        jlt     <ow9_naive_loop
+
+        ; --- High-Register Path (inc >= $010000): Shared X_MIP_CLEAN Linear Interp ---
+        move    x:(r6+OSC_MIP),r4          ; 256-aligned X_MIP_CLEAN band base in r4
         movec   #>$0000ff,m2               ; Hardware modulo 256 (set ONCE per block!)
 
-        ; Check PW twin-tap thickness ONCE per 16-sample block!
-        move    y1,b
-        abs     b
-        cmp     #>$020000,b
-        jlt     <ow9_single_blk
-
-        ; Precompute twin-tap blend & phase shift ONCE per block!
-        move    #>$399999,x0               ; 0.45 Q23
-        move    b,x1
-        mpy     x1,x0,b
-        move    b,y:<Y_TMP8                ; blend in [0..0.405]
-        move    y1,b
-        asr     b
-        add     #>$600000,b
-        move    b1,y:<Y_TMP9               ; ph_shift = $600000 + pw/2
-
-        do      #$10,ow9_twin_end
-        clr     a
-        move    x:(r0)+,a1                 ; 24-bit phase
-        move    a1,x1
-        move    y:<Y_TMP7,r2               ; Band base
-        lsr     #$10,a
+ow9_mip_loop:
+        move    #>Y_SS_ACC,r1
+        move    x:(r0),b                   ; b = ph_a or ph_b
+        nop
+        do      #$10,ow9_mip_end
+        move    y:<Y_TMP9,x0               ; Current saw increment
+        add     x0,b                       ; b = ph[k]
+        tfr     b,a
+        lsr     #$10,a                     ; 8-bit table idx (0..255)
+        move    r4,r2                      ; Band base
         move    a1,n2
-        clr     b
-        move    x1,b1
-        and     #>$00ffff,b
-        lsl     #$07,b                     ; Q23 frac [0..1)
-        move    b1,y0
-        move    (r2)+n2
-        nop
-        nop
-        move    x:(r2)+,x0                 ; s0
+        tfr     b,a                        ; AGU slot 1
+        and     #>$00ffff,a                ; AGU slots 2-3 (16-bit frac)
+        move    (r2)+n2                    ; r2 = band + idx
+        lsl     #$07,a                     ; AGU slot 1 (Q23 frac [0..1))
+        move    a1,y0                      ; AGU slot 2
+        move    x:(r2)+,x0                 ; s0 (hw mod 256!)
         move    x:(r2),a                   ; s1
         sub     x0,a
-        move    a,y1
-        move    x0,a
-        mac     y1,y0,a                    ; primary Fat Saw
-        move    a,y:<Y_TMP6                ; Save primary
-
-        clr     a
-        move    x1,a1
-        clr     b
-        move    y:<Y_TMP9,b1
-        add     b,a
-        lsr     #$10,a
-        move    y:<Y_TMP7,r2
-        move    a1,n2
-        nop
-        nop
-        move    x:(r2+n2),x1               ; tap2
-        move    y:<Y_TMP6,x0               ; primary
-        move    y:<Y_TMP8,y0               ; blend
-        move    x1,a
-        sub     x0,a
         move    a,x1
         move    x0,a
-        mac     x1,y0,a
-        nop
-        move    a,x:(r3)+
-ow9_twin_end:
-        movec   #>$00ffff,m2
-        rts
-
-ow9_single_blk:
-        do      #$10,ow9_sgl_end
+        mac     x1,y0,a                    ; Linear-interp saw (±0.5)
+        asr     a                          ; 0.5 weight (±0.25)
+        move    y:(r1),x0
+        add     x0,a
+        move    a,y:(r1)+
+ow9_mip_end:
+        move    b1,x:(r0)+                 ; Commit phase, advance r0 -> ph_b
+        move    y:<Y_TMP8,x0
+        move    x0,y:<Y_TMP9               ; Load inc_b for pass 1
         clr     a
-        move    x:(r0)+,a1
-        move    a1,x1
-        move    y:<Y_TMP7,r2
-        lsr     #$10,a
-        move    a1,n2
-        clr     b
-        move    x1,b1
-        and     #>$00ffff,b
-        lsl     #$07,b
-        move    b1,y0
-        move    (r2)+n2
+        move    y:<Y_TMP6,a1
+        sub     #$01,a
+        move    a1,y:<Y_TMP6
+        tst     a
+        jne     <ow9_mip_loop
+        movec   #>$00ffff,m2               ; Restore linear addressing
+        jmp     <ow9_tilt
+
+        ; --- Low-Register Naive-Saw Bypass (inc < $010000: full 24 kHz bite!) ---
+ow9_naive_loop:
+        move    #>Y_SS_ACC,r1
+        move    x:(r0),b                   ; b = ph_a or ph_b
+        move    y:<Y_TMP9,y0               ; Current saw increment
+        move    #>$200000,x1               ; 0.25 of ±1.0 = 0.5 of ±0.5 (±0.25)
+        do      #$10,ow9_nv_end
+        add     y0,b
+        move    b1,x0                      ; Rising naive saw in [-1.0, +1.0)
+        move    y:(r1),a
+        mac     x0,x1,a                    ; += 0.25 * naive
+        move    a,y:(r1)+
+ow9_nv_end:
+        move    b1,x:(r0)+                 ; Commit phase, advance r0 -> ph_b
+        move    y:<Y_TMP8,x0
+        move    x0,y:<Y_TMP9               ; Load inc_b for pass 1
+        clr     a
+        move    y:<Y_TMP6,a1
+        sub     #$01,a
+        move    a1,y:<Y_TMP6
+        tst     a
+        jne     <ow9_naive_loop
+
+        ; --- Shared DC-Compensated Parabolic Ramp Tilt: y = x + 0.14*(x^2 - 1/24) ---
+ow9_tilt:
+        move    #>Y_SS_ACC,r1
+        move    #>$11eb85,y0               ; k = 0.14 Q23
+        move    #>$055555,y1               ; E[x^2] = 1/24 Q23 (zero DC bias!)
         nop
-        nop
-        move    x:(r2)+,x0
-        move    x:(r2),a
-        sub     x0,a
+        do      #$10,ow9_tilt_end
+        move    y:(r1)+,x0                 ; Dual-saw sum x in [-0.5, +0.5]
+        mpy     x0,x0,a                    ; x^2 in [0, 0.25]
+        sub     y1,a                       ; x^2 - 1/24
         move    a,x1
         move    x0,a
-        mac     x1,y0,a
+        mac     x1,y0,a                    ; y = x + 0.14 * (x^2 - 1/24)
         nop
         move    a,x:(r3)+
-ow9_sgl_end:
-        movec   #>$00ffff,m2
+ow9_tilt_end:
         rts
 
 ; =============================================================================
@@ -813,20 +898,18 @@ bio_ss_rat_end:
         move    a1,x:(r1)+
         add     x1,a
 bio_ss_ph_s_end:
+        ; Stagger Osc 3 Fat Saw phases (0 & 180 deg)
+        move    #<0,x0
+        move    x0,x:(r5+VS_FS3_PH0)
+        move    #>$800000,x0
+        move    x0,x:(r5+VS_FS3_PH1)
         move    (r5)+n5
         nop
 bio_ss_ph_v_end:
 
-        ; 4. Procedurally generate 8-band Clean Saw Mipmap (X:$1400..$1BFF)
+        ; 4. Procedurally generate shared 8-band Clean Saw Mipmap (X:$1400..$1BFF)
+        ;    Shared by Wave 8 (Supersaw5) & Wave 9 (Virus Fat Saw) -> frees X:$2200..$29FF!
         move    #>X_MIP_CLEAN,r6
-        move    #<0,x0
-        move    x0,y:<Y_TMP4               ; Mode 0 = Clean Saw
-        jsr     <boot_gen_saw_8bands
-
-        ; 5. Procedurally generate 8-band Virus TI Fat Saw Mipmap (X:$2200..$29FF)
-        move    #>X_MIP_FAT,r6
-        move    #>$000001,x0
-        move    x0,y:<Y_TMP4               ; Mode 1 = Virus TI Fat Saw
         jsr     <boot_gen_saw_8bands
 
         ; 6. Procedurally generate 5x4 Morphing Spectral Wavetables in External SRAM
@@ -879,12 +962,15 @@ bio_wt_frame_end:
 
 ; -----------------------------------------------------------------------------
 ; Procedural 8-Band Octave Sawtooth Mipmap Generator (256 samples/band)
+; Rising polarity (-sum sin(k*x)/k), H1 = 1/pi = 0.3183 (exact match to ±0.5
+; PolyBLEP & low-register naive saws!), Welch parabolic taper w = 1 - u^2
+; (bright mid/high bands, smooth Gibbs suppression, peak strictly <= ±0.56).
 ; -----------------------------------------------------------------------------
 boot_gen_saw_8bands:
         move    #>$000080,x0
-        move    x0,y:<Y_TMP5
-        move    #>$00000f,x0
-        move    x0,y:<Y_TMP6
+        move    x0,y:<Y_TMP5               ; Band harmonics: 127, 64, 32, 16, 8, 4, 2, 1
+        move    #>$000010,x0
+        move    x0,y:<Y_TMP6               ; Window shift: 16..23 -> exact 1/nh taper!
         movec   #>$0003ff,m2
 
         do      #$08,bgs_band_end
@@ -911,6 +997,7 @@ bgs_k_loop:
         cmp     b,a
         jgt     <bgs_band_done
 
+        ; a = 0.5 / k via clb + normf + Y_INV_LUT
         clb     a,b
         normf   b1,a
         asr     #$0d,a,a
@@ -922,57 +1009,27 @@ bgs_k_loop:
         move    y:(r4+n4),a
         asr     b1,a,a
 
+        ; Scale 0.5/k by 4/pi = 1.27324 -> (2/pi)/k (x 0.5 Sine LUT = (1/pi)/k!)
         move    a,x0
-        move    #>$733333,y0
+        move    #>$22f983,y0               ; 0.27324 Q23 -> a * 1.27324 = (2/pi)/k
         mac     x0,y0,a
 
+        ; Welch parabolic window: w = 1 - ((k - 1) / nh)^2
         move    a,x0
         clr     b
         move    y:<Y_TMP8,b1
         sub     #$01,b
         move    y:<Y_TMP6,a
-        asl     a1,b,b
-        move    #>$7fffff,a
-        sub     b,a
+        asl     a1,b,b                     ; u = (k - 1) / nh in [0, 1)
+        move    b,y0
+        mpy     -y0,y0,a                   ; -u^2
+        add     #>$7fffff,a                ; w = 1 - u^2
         move    a,y0
         mpy     x0,y0,a
+        nop
+        move    a,x0                       ; x0 = final harmonic weight
 
-        move    y:<Y_TMP4,b
-        tst     b
-        jeq     <bgs_clean_ph
-        move    y:<Y_TMP8,b
-        cmp     #$01,b
-        jeq     <bgs_clean_ph
-        cmp     #$02,b
-        jne     <bgs_chk_k3
-        move    a,x0
-        move    #>$100000,y0
-        mac     x0,y0,a
-        jmp     <bgs_fat_ph
-bgs_chk_k3:
-        cmp     #$03,b
-        jne     <bgs_fat_ph
-        move    a,x0
-        move    #>$080000,y0
-        mac     x0,y0,a
-bgs_fat_ph:
-        move    a,x0
-        move    y:<Y_TMP8,x1
-        move    #>$000049,y0
-        mpy     x1,y0,b
-        asr     b
-        clr     a
-        move    b0,a1
-        and     #>$0001ff,a
-        add     #>X_SINE_LUT,a
-        move    a1,r2
-        jmp     <bgs_add_harm
-
-bgs_clean_ph:
-        move    a,x0
         move    #>X_SINE_LUT,r2
-
-bgs_add_harm:
         clr     a
         move    y:<Y_TMP8,a1
         lsl     #$02,a
@@ -983,7 +1040,7 @@ bgs_add_harm:
         do      #$100,bgs_inner_end
         move    x:(r0),a
         move    x:(r2)+n2,y0
-        mac     x0,y0,a
+        mac     -x0,y0,a                   ; Rising saw polarity (-sin(k*x)/k)!
         nop
         move    a,x:(r0)+
 bgs_inner_end:

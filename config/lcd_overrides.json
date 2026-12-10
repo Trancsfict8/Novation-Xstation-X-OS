@@ -5,7 +5,7 @@
       "rom_offset": "0x095E9",
       "max_length": 5,
       "expected_stock": "ORGAN",
-      "replacement": "SSAW7"
+      "replacement": "SSAW5"
     },
     {
       "rom_offset": "0x095EF",

@@ -337,7 +337,7 @@ vc_f_noise:
 
 vc_f_sync:
         move    x:(r0+VX_SYNC_MODE),a
-        cmp     #$06,a
+        cmp     #$03,a                  ; Stock H8S 0x12228: $03 = Sync ON, $06 = Sync OFF!
         jne     <vc_f_fm
         bset    #$05,b1
 
@@ -425,14 +425,12 @@ vc_osc3:
         jsr     <vc_calc_osc
 
         ; Osc 3 budget optimization: map Wave 8 (Supersaw) -> Wave 9 (Virus TI Fat Saw)
+        ; Both Wave 8 and Wave 9 share X_MIP_CLEAN directly (zero pointer remap needed!)
         move    y:<Y_TMP8,a
         cmp     #$08,a
         jne     <cub_next_voice
         move    #>osc_w9_fatsaw,x0
         move    x0,x:(r5+VS_WAVE3)
-        move    x:(r5+VS_MIP_PTR3),a
-        add     #>(X_MIP_FAT-X_MIP_CLEAN),a
-        move    a1,x:(r5+VS_MIP_PTR3)
 
 cub_next_voice:
         clr     a
@@ -613,14 +611,12 @@ vc_inc_nz:
         move    y:(r2+n2),x0
         move    x0,x:(r6+OSC_INV)
 
+        ; Clamp band index to 0..7 and compute shared X_MIP_CLEAN band ptr
+        cmp     #$07,b
+        jle     <vc_mip_ok
+        move    #>$000007,b
+vc_mip_ok:
         lsl     #$08,b
-        move    y:<Y_TMP8,a
-        cmp     #$09,a
-        jeq     <vc_mip_fat
         add     #>X_MIP_CLEAN,b
-        jmp     <vc_mip_store
-vc_mip_fat:
-        add     #>X_MIP_FAT,b
-vc_mip_store:
         move    b1,x:(r6+OSC_MIP)
         rts

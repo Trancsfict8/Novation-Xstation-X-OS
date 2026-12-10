@@ -490,8 +490,19 @@ def run_checks(wav_dir: Path | None = None) -> None:
     if wav_dir:
         write_wav_16(wav_dir / "supersaw_440.wav", ss_out)
 
-    # 3. PolyBLEP Saw + Hard Sync + Wavefolder
+    # 3. PolyBLEP Saw & Square (bipolar symmetry, 0 DC, harmonic accuracy) + Hard Sync + Wavefolder
     va = PolyBlepVA(inv_lut)
+    va_saw = PolyBlepVA(inv_lut)
+    va_sqr = PolyBlepVA(inv_lut)
+    saw_c3 = [va_saw.step_saw(int(round(130.813 / FS_DEFAULT * 0x1000000))) for _ in range(4096)]
+    sqr_c3 = [va_sqr.step_pulse(int(round(130.813 / FS_DEFAULT * 0x1000000)), 0x800000) for _ in range(4096)]
+    saw_min, saw_max = min(saw_c3) / Q23_ONE, max(saw_c3) / Q23_ONE
+    sqr_min, sqr_max = min(sqr_c3) / Q23_ONE, max(sqr_c3) / Q23_ONE
+    saw_dc = abs(sum(saw_c3) / len(saw_c3)) / Q23_ONE
+    sqr_dc = abs(sum(sqr_c3) / len(sqr_c3)) / Q23_ONE
+    assert saw_min < -0.95 and saw_max > 0.95 and saw_dc < 0.02, f"PolyBLEP Saw asymmetric/DC: {saw_min}, {saw_max}, {saw_dc}"
+    assert sqr_min < -0.95 and sqr_max > 0.95 and sqr_dc < 0.02, f"PolyBLEP Square asymmetric/DC: {sqr_min}, {sqr_max}, {sqr_dc}"
+    print(f"PASS: PolyBLEP Saw ({saw_min:+.3f}..{saw_max:+.3f}, DC={saw_dc:.4f}) & Square ({sqr_min:+.3f}..{sqr_max:+.3f}, DC={sqr_dc:.4f}) clean & bipolar")
     sync_out = [va.step_saw(int(inc_440 * (1.0 + 3.0 * i / FS_DEFAULT)), sync_inc=inc_440) for i in range(FS_DEFAULT)]
     wf_out = [va.step_wavefolder(inc_440, f2q(i / FS_DEFAULT)) for i in range(FS_DEFAULT)]
     assert max(abs(x) for x in sync_out) <= Q23_MAX

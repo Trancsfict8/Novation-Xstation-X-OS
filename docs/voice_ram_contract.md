@@ -14,7 +14,7 @@ The H8S manages **8 polyphonic voices** (`v = 0..7`):
 |---:|---|---|---|
 | `+$00` | `X:$002E` | **Trigger / Gate / Mode Flags** | Bit 7 (`$80`): `NOTE_TRIG` (DSP clears after latching into `Y:(r4+$07)`); Bit 6 (`$40`): load portamento start note `+$63`; Bit 4: Mod Env gate; Bit 3: Amp Env gate; Bits 2..0: Env3/Env2/Env1 attack flags; Bits 15..8: osc phase reset; Bits 23..16: LFO sync/retrig flags |
 | `+$01` | `X:$002F` | Mod Controller Base Ptr | `$000066` (points to smoothed `Y:$66..$68` Mod Wheel / AT / Breath) |
-| `+$02` | `X:$0030` | **Hard Sync Mode (Osc 2 -> 1)** | `$000003` = Sync OFF, `$000006` = Sync ON |
+| `+$02` | `X:$0030` | **Hard Sync Mode (Osc 1/2 Sync)** | `$000006` = Sync OFF (stock dummy slot), `$000003` = Sync ON (verified H8S `0x12228` & DSP `P:$0C0E..$0C20`) |
 | `+$03` | `X:$0031` | **Osc 1 Waveform Index** | `$000400 + wave_idx * 9` (`wave_idx` = `0..16`) |
 | `+$04` | `X:$0032` | **Osc 1 PW / Shape** | Signed Q23 (`-$800000..+$7FFFFF`) |
 | `+$05` | `X:$0033` | Osc 1 PW Mod (Mod Env) | Signed Q23 (`patch[0x0E]` -> `VY_ENV2_LVL`) |

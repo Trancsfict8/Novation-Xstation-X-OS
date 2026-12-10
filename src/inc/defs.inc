@@ -101,7 +101,7 @@ X_VOICE_STRIDE  equ     $0064
 ; Per-voice X-RAM field offsets relative to (X_VOICE_BASE + v * $64)
 VX_FLAGS        equ     $00         ; Bit7=TRIG, Bit6=GLIDE_START, Bit4/3=Gates, Bit2..0=Atk
 VX_MOD_PTR      equ     $01         ; Pointer to smoothed controllers ($66)
-VX_SYNC_MODE    equ     $02         ; $03 = sync off, $06 = sync on (Osc2->1)
+VX_SYNC_MODE    equ     $02         ; $06 = sync off, $03 = sync on (verified H8S 0x12228)
 
 VX_O1_WAVE      equ     $03         ; $0400 + wave_idx * 9
 VX_O1_PW        equ     $04
@@ -307,17 +307,18 @@ VS_FM_LVL       equ     $1d         ; Modulated TZFM depth (Osc 2 -> Osc 3, 0..$
 VS_FLAGS        equ     $1e         ; Active bitmask: b0=O1,b1=O2,b2=O3,b3=Ring,b4=Noise,b5=Sync,b6=FM
 VS_NOISE_Z1     equ     $1f         ; Colored noise 1-pole state z1
 
-VS_SS1_PH0      equ     $20         ; Osc 1 5-Saw Supersaw phases ($20..$24)
+VS_SS1_PH0      equ     $20         ; Osc 1 5-Saw Supersaw / FatSaw phases ($20..$24)
 VS_SS1_HPF      equ     $25         ; Osc 1 Supersaw 1-pole fundamental HPF state
-VS_SS2_PH0      equ     $28         ; Osc 2 5-Saw Supersaw phases ($28..$2C)
+VS_FS3_PH0      equ     $26         ; Osc 3 Virus FatSaw phase A ($26) & phase B ($27)
+VS_FS3_PH1      equ     $27
+VS_SS2_PH0      equ     $28         ; Osc 2 5-Saw Supersaw / FatSaw phases ($28..$2C)
 VS_SS2_HPF      equ     $2d         ; Osc 2 Supersaw 1-pole fundamental HPF state
 VS_NOISE_Z2     equ     $30         ; Colored noise 2nd-pole state z2
 VS_FILT_CUR     equ     $31         ; Stage 3 ZDF smoothed cutoff g (current)
 VS_FILT_STEP    equ     $32         ; Stage 3 ZDF smoothed cutoff g step ((tgt-cur)>>4)
 ; $33..$3F (13 words/voice) reserved for Stage 3 ZDF nonlinear filter state & coeffs!
 
-X_MIP_FAT       equ     $2200       ; 8-band Virus TI Fat Saw mipmap (8x256 = $0800: X:$2200..$29FF)
-; X:$2A00..$2BFF (512 words) free internal X-RAM
+; X:$2200..$2BFF (2,560 words) free internal X-RAM (X_MIP_CLEAN shared by Waves 8 & 9!)
 
 ; External 256K SRAM (X:$040000..$07FFFF):
 X_WT_BASE       equ     $040000     ; 5 Morphing Spectral Wavetables x 4 frames x 256 ($040000..$0413FF)

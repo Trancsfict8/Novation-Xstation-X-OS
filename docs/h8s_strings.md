@@ -79,7 +79,7 @@ Scanned from `build/stock_rom.bin` (`XS3003 OS.syx`, 95,872 bytes) with ROM poin
 | `0x095CD` | 8 | `0x00` terminated | `HP NOISE` | Osc Waveform 5 (HP Colored Noise) |
 | `0x095D6` | 8 | `0x00` terminated | `BP NOISE` | Osc Waveform 6 (BP Colored Noise) |
 | `0x095DF` | 9 | `0x00` terminated | `HBP NOISE` | Osc Waveform 7 (HBP / Air Noise) |
-| `0x095E9` | 5 | `0x00` terminated | `ORGAN` | Osc Waveform 8 -> **`SSAW7`** (JP-8000 7-Saw Supersaw) |
+| `0x095E9` | 5 | `0x00` terminated | `ORGAN` | Osc Waveform 8 -> **`SSAW5`** (JP-8000 5-Saw Supersaw) |
 | `0x095EF` | 10 | `0x00` terminated | `HARPSICORD` | Osc Waveform 9 -> **`VIRUS SAW`** (Virus TI Fat Saw) |
 | `0x095FA` | 9 | `0x00` terminated | `ELECPIANO` | Osc Waveform 10 -> **`WAVEFOLD`** (West-Coast Wavefolder) |
 | `0x09604` | 9 | `0x00` terminated | `SLAP BASS` | Osc Waveform 11 -> **`THRU-Z FM`** (2-Op Thru-Zero FM) |
