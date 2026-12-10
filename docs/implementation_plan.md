@@ -158,35 +158,38 @@ flowchart LR
 
 ---
 
-### Stage 2.5: 16-Sample Ping-Pong DMA Block Refactor — IMPLEMENTED & EMULATOR/GHIDRA VERIFIED (PENDING HARDWARE TEST)
+### Stage 2.5: 16-Sample Ping-Pong DMA Block Refactor — DMA/POLYPHONY HARDWARE-VERIFIED; OSCILLATOR FIXES BUILT & VERIFIED (PENDING HARDWARE TEST)
 Hardware `M_TCR1` LED profiling during Stage 2 bring-up revealed that real DSP56367 silicon runs at **~1.36×** our sample-by-sample emulator cycle count (from 2-cycle indexed struct moves and `fs/16` control-slot spikes), pushing 8-voice multi-oscillator patches to 75–103% before Stage 3/4. Pivoted cleanly to a **16-sample ping-pong ESAI DMA block architecture (`0.33 ms` latency @ 48 kHz)** to reclaim ~40–50% CPU headroom structurally.
 
-- #### [DONE] `src/inc/audio_io.inc`, `src/main.asm`, `src/inc/defs.inc`, `src/inc/hw_init.inc`, `src/inc/hi08.inc`, `src/inc/voice_ctrl.inc`, `src/inc/osc_engine.inc`, `src/inc/voice_audio.inc` (Commit `20ece01`)
-  - **Ping-Pong ESAI DMA & Minimal ISR (`audio_io.inc`, `main.asm`):**
-    - `audio_isr` saves only 7 zero-page registers (`Y:$0022..$0028`), feeds DAX S/PDIF from active TX1 half, toggles `Y_DMA_HALF` every 16 frames, computes exact 1-sample `Y_TMR_PERIOD = (dt >> 4)` (`0x0714` @ 48 kHz), reloads DMA0..4, and raises `Y_BLOCK_READY = 1` (**`57.0` cyc/samp avg = `1.57%` emu / `~2.1%` est. silicon @ 48 kHz**).
-    - `main_block_loop` polls `hi08_poll()` continuously while idle (plus once per voice during block render = 24 kHz floor), measures full 16-sample wall-clock block `M_TCR1` load against `16 × $0714 = $7140` (`PRRC` bit 1 > `$5A00` [80%], bit 2 > `$6C00` [95% / overrun], 85 ms sticky hold), and runs `audio_write_block` (cubic soft-clip + 16-sample linear-ramped Main/Phones TX0/1/2 -> inactive half).
-  - **Block Control Rate (`voice_ctrl.inc`):**
-    - Single once-per-block (`fs/16` = 3 kHz) `ctrl_update_block` with pot smoothing + Main/Phones 16-sample ramp deltas, fast idle-voice early exit, click-free **envelope pickup** on retrigger/steal (preserving H8S `Y:$7E/$85/$87` readbacks and free-running phases), `VS_FLAGS` bitmask, and optional `vc_cpu_guard` hook (`> 88%` softly fades quietest releasing voice).
-  - **Inverted `DO #$10` Block Oscillators (`osc_engine.inc`, `voice_audio.inc`):**
-    - All 17 waveforms (`0..16`) run as `DO #$10` block kernels with hoisted `m2`/PW/frame setup, shared `va_gen_phases` + dual-move 3-cyc/sample `va_mix_osc_block`, and an inverted 5-saw Supersaw (`for saw = 0..4` outer / pipelined `DO #$0F` inner with `tfr b,a x:(r2+n2),x0` + `DO #$10` HPF).
-- #### Stage 2.5 Verified Baseline Telemetry (`dist/xstation_stage2_osc.syx`, Commit `20ece01`)
-  - **P-RAM Footprint:** **`2,625 / 3,660` P-words (`71.7%`; `1,035` P-words remaining)**, `.syx` grand checksum **`0x0370DAFF6`**, **0 undecoded executable words** in Ghidra `DSP56300:LE:24:default`.
-    - `main.asm`: 18w | `hw_init.inc`: 209w | `hi08.inc`: 49w | `audio_io.inc`: 249w | `voice_ctrl.inc`: 581w | `osc_engine.inc`: 989w | `voice_audio.inc`: 278w (+ 252w IVT padding).
-    - **Reclaimable P-RAM Note:** ~120–150 P-words can be reclaimed via deduplicating `vc_env1/2`, `LFO1/2`, and `audio_write_block` TX1/TX2 scaling loops if needed before Stage 4.
+- #### [HARDWARE-VERIFIED] Stage 2.5 Ping-Pong DMA & Polyphony Stability (Commit `20ece01`)
+  - **Passed on real X-Station hardware:** Zero voice corruption, smooth click-free voice stealing and envelope pickup on rapid staccato long-release Supersaw chords, zero 3 kHz spectral bands.
+  - **Ping-Pong ESAI DMA & Minimal ISR (`audio_io.inc`, `main.asm`):** `audio_isr` saves only 7 zero-page registers (`Y:$0022..$0028`), feeds DAX S/PDIF, toggles `Y_DMA_HALF` every 16 frames, computes exact 1-sample `Y_TMR_PERIOD = (dt >> 4)` (`0x0714` @ 48 kHz), reloads DMA0..4, and raises `Y_BLOCK_READY = 1` (**`57.0` cyc/samp avg = `1.57%` emu / `~2.1%` est. silicon @ 48 kHz**).
+  - **Block Control Rate (`voice_ctrl.inc`):** Single once-per-block (`fs/16` = 3 kHz) `ctrl_update_block` with pot smoothing + Main/Phones 16-sample ramp deltas, fast idle-voice early exit, click-free envelope pickup on retrigger/steal (preserving H8S `Y:$7E/$85/$87` readbacks), `VS_FLAGS` bitmask, and `vc_cpu_guard` hook.
+- #### [DONE — PENDING HARDWARE VERIFICATION] Stage 2.5 Oscillator & Parameter Fixes (Commit `bc40015`)
+  - **Fixed Inverted Hard Sync Polarity (`voice_ctrl.inc`, `defs.inc`, `voice_ram_contract.md`):** Verified from stock H8S `0x12228..0x12240` & stock DSP `P:$0C0E..$0C20` that `$000006` = Sync OFF and `$000003` = Sync ON. Fixed `cmp #$06, a` $\rightarrow$ `cmp #$03, a`, resolving the Detune knob waveform-spike / locked-pitch bug on Sine and all VA waves.
+  - **Fixed Mipmap Generator & Shared `X_MIP_CLEAN` (`osc_engine.inc`, `voice_ctrl.inc`):** Removed the clipped, phase-flipping `X_MIP_FAT` table (reclaiming **2,048 words** of 0-wait internal X-RAM at `X:$2200..$29FF`!), fixed the window shift (`15` $\rightarrow$ `16`), upgraded to a Welch parabolic window (`1 - u²`), and aligned `X_MIP_CLEAN` to exact rising sawtooth polarity with `H1 = 1/π = 0.3183` (matching `±0.5` PolyBLEP and naive saws seamlessly). Added upper-band clamping (`0..7`) in `vc_calc_osc`.
+  - **Low-Register Naive-Saw Bypass (`< 187.5 Hz` @ 48 kHz):** Added `inc < $010000` naive-saw bypass paths to both `osc_w8_supersaw` and `osc_w9_fatsaw` for full 24 kHz bass bite on C1–F#3 at zero extra RAM cost (and softened `osc_w8_supersaw` HPF to `base_inc >> 2` = `f0 / 12.6`).
+  - **Always-On Moving Virus Fat Saw (`osc_w9_fatsaw`):** Reuses 2 Supersaw phase slots (`VS_SS1_PH0..1`, `VS_SS2_PH0..1`, plus dedicated `VS_FS3_PH0..1` at `+$26..$27` for Osc 3) with constant slow beat offset (`$000030 + (u >> 16)` $\rightarrow$ `0.15 / 0.32 / 0.48 Hz` across PW), rendered via low-register naive-saw bypass or linear-interpolated `X_MIP_CLEAN`, plus DC-compensated subtle parabolic ramp tilt (`y = x + 0.14*(x² - 1/24)`).
+  - **LCD Label Override (`config/lcd_overrides.json`, `docs/h8s_strings.md`):** Renamed Wave 8 from `'SSAW7'` $\rightarrow$ `'SSAW5'`.
+- #### Stage 2.5 Updated Verified Telemetry (`dist/xstation_stage2_osc.syx`, Commit `bc40015`)
+  - **P-RAM Footprint:** **`2,653 / 3,660` P-words (`72.5%`; `1,007` P-words remaining)**, `.syx` grand checksum **`0x0372021D4`**, **0 undecoded executable words** in Ghidra `DSP56300:LE:24:default`.
+    - `main.asm`: 18w | `hw_init.inc`: 209w | `hi08.inc`: 49w | `audio_io.inc`: 249w | `voice_ctrl.inc`: 575w | `osc_engine.inc`: 1,023w | `voice_audio.inc`: 278w (+ 252w IVT padding).
+    - **Reclaimable P-RAM Note:** ~120–150 P-words can be reclaimed via deduplicating `vc_env1/2`, `LFO1/2`, and `audio_write_block` TX1/TX2 scaling loops before Stage 4.
   - **Confirmed Block Memory Layout (0-Wait Internal RAM):**
     - **Ping-Pong ESAI DMA (Y-RAM):** `Y:$1000..$113F` (`RX0/1`, `TX0/1/2` × 2 halves × 32 words; 0 H8S collisions).
     - **0-Wait Block Scratch Buffers:** `Y:$1140..$117F` (`Y_MIX_BUF_L/R`, `Y_VOICE_MIX`, `Y_SS_ACC`), `X:$1C00..$1C3F` (`X_OSC_BUF`, `X_OSC2_BUF`, `X_SYNC_TM`, `X_PH_BUF`).
+    - **Free Internal X-RAM Reclaimed:** `X:$2200..$2BFF` (**2,560 words** free after removing `X_MIP_FAT`!).
     - **Zero-Page ISR Context:** 7-word save area at `Y:$0022..$0028` (`x0, y0, a0..a2, r0, m0`).
-    - **Stage 3 Filter Placeholders:** `VS_FILT_CUR` (`+$31`) and `VS_FILT_STEP` (`+$32`) allocated in `X_VSTATE`.
+    - **Stage 3 Filter Placeholders:** `VS_FILT_CUR` (`+$31`), `VS_FILT_STEP` (`+$32`), and `+$33..+$3F` (13 words/voice) reserved in `X_VSTATE`.
   - **Block CPU Benchmarks (`DSP56300Emu` × `1.36` est. real silicon @ 48 kHz = `3,625` cyc/sample):**
-    - `audio_isr` overhead: **`57.0` cyc/s (`2.1%` est. silicon)** | True Idle (0 voices): **`135.8` cyc/s (`5.1%`)**
-    - Case 1 (`8v O1=SSAW5`): **`824.8` cyc/s (`30.9%`)**
-    - Case 2 (`8v O1=SSAW5 + O2=SINE`): **`1,108.1` cyc/s (`41.6%`)**
-    - Case 3 (`8v O1+O2=SSAW5`): **`1,326.6` cyc/s (`49.8%`)**
-    - Case 4 (`8v O1=SSAW5 + O2=VIRUS`): **`1,290.2` cyc/s (`48.4%`)**
-    - Case 5 (`8v O1+O2=VIRUS`): **`1,253.6` cyc/s (`47.0%`)**
-    - Case 6 (`8v O1+O2=VIRUS + O3=SAW`): **`1,656.4` cyc/s (`62.1%`)**
-    - Case 7 (All maxed: `Dual-SSAW5 + O3 + Sync + Ring + Noise + TZFM`): **`2,112.7` cyc/s (`79.3%`)**
+    - `audio_isr` overhead: **`57.0` cyc/s (`2.1%` est. silicon)** | True Idle (0 voices): **`135.9` cyc/s (`5.1%`)**
+    - Case 1 (`8v O1=SSAW5`): **`825.6` cyc/s (`31.0%`)** @ C4 mip | **`736.6` cyc/s (`27.6%`)** @ C2 naive
+    - Case 2 (`8v O1=SSAW5 + O2=SINE`): **`1,107.0` cyc/s (`41.5%`)**
+    - Case 3 (`8v O1+O2=SSAW5`): **`1,328.6` cyc/s (`49.8%`)**
+    - Case 4 (`8v O1=SSAW5 + O2=VIRUS`): **`1,400.0` cyc/s (`52.5%`)**
+    - Case 5 (`8v O1+O2=VIRUS`): **`1,471.5` cyc/s (`55.2%`)** @ C4 mip | **`956.5` cyc/s (`35.9%`)** @ C2 naive
+    - Case 6 (`8v O1+O2=VIRUS + O3=SAW`): **`1,871.6` cyc/s (`70.2%`)**
+    - Case 7 (All maxed: `Dual-SSAW5 + O3 + Sync + Ring + Noise + TZFM`): **`2,092.9` cyc/s (`78.5%`)**
 
 ---
 
