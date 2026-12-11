@@ -935,15 +935,15 @@ vcf_coeff_go:
         ; Smooth musical peaking 0..100 (k<=3.65), clean self-osc starting ~108-115!
         move    y:<Y_TMP2,x0            ; res_lin = 1 - (1-r)^2
         mpy     x0,x0,a                 ; res_sq = res_lin^2
-        ; High-frequency resonance taming above ~10 kHz (G > $3C0000) to prevent
-        ; 1x-rate Nyquist foldback aliasing & high-cutoff blow-up!
+        ; Gentle high-frequency resonance taper above ~12 kHz (G > $440000) so
+        ; fc=127 + Res=127 stays pure and never swamps the sawtooth near Nyquist.
         move    y:<Y_TMP0,b             ; G
-        sub     #>$3c0000,b
+        sub     #>$440000,b
         jle     <vcf_24_k_ok
-        asl     b                       ; excess = 2*(G - 0.47) in (0, 0.49]
+        asr     b                       ; gentle excess = 0.5*(G - 0.53) in (0, 0.09]
         move    b,x0
         move    a,y0
-        mac     -x0,y0,a                ; Taper k_q21 smoothly above 10 kHz
+        mac     -x0,y0,a
 vcf_24_k_ok:
         move    a,x:(r5+VS_FILT_K)
         ; Hoist moderate Overdrive + Roland/Prophet resonance comp + Q-Normalize into VS_FILT_COMP!

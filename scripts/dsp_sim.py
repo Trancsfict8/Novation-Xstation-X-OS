@@ -669,6 +669,47 @@ def run_checks(wav_dir: Path | None = None) -> None:
     assert cur > 0.68 and max_step < 0.025
     print(f"PASS: 10.7 ms cutoff smoother verified (max block delta={max_step:.4f}, settled={cur:.4f}/0.7000)")
 
+    # 3D Stress Test: fc = 0 -> 127 -> 0 sweep @ Res = 127, Overdrive = 0 and 127
+    # Verifies exact S_exact = (1 - G) * (G^3*s1 + G^2*s2 + G*s3 + s4) stability!
+    for drv_val in (0.0, 1.0):
+        s1 = s2 = s3 = s4 = 0.0
+        ph = 0.0
+        inc_440_f = 440.0 / FS_DEFAULT
+        max_state = 0.0
+        ret_samps = []
+        sweep_cuts = list(range(0, 128, 4)) + list(range(127, -1, -4)) + [64] * 16
+        for c_step in sweep_cuts:
+            fc_hz, _ = h8s_cutoff_to_fc(c_step)
+            g = min(2.50, math.tan(math.pi * fc_hz / FS_DEFAULT))
+            G = g / (1.0 + g)
+            k = 4.0 * (1.0 - max(0.0, 0.5 * (G - 0.53125)))  # Res=127 + gentle >12kHz taper
+            inv_den = 1.0 / (1.0 + k * (G ** 4))
+            for _ in range(32):
+                ph = (ph + inc_440_f) % 1.0
+                x_in = (2.0 * ph - 1.0) * 0.125 * (1.0 + 2.0 * drv_val)
+                S_exact = (1.0 - G) * (G * (G * (G * s1 + s2) + s3) + s4)
+                u = max(-1.0, min(1.0, 4.0 * (0.25 * x_in - 0.25 * k * S_exact) * inv_den))
+                u = u - 0.25 * (u ** 3)  # Single-point unity-gain soft-clip
+                for st_idx in range(4):
+                    sv = (s1, s2, s3, s4)[st_idx]
+                    v = (u - sv) * G
+                    lp = v + sv
+                    s_new = 2.0 * lp - sv
+                    if st_idx == 0: s1 = s_new
+                    elif st_idx == 1: s2 = s_new
+                    elif st_idx == 2: s3 = s_new
+                    else: s4 = s_new
+                    u = lp
+                max_state = max(max_state, abs(s1), abs(s2), abs(s3), abs(s4))
+                if c_step == 64:
+                    ret_samps.append(u)
+        ret_rms = math.sqrt(sum(v * v for v in ret_samps[-256:]) / 256.0)
+        ret_dc = abs(sum(ret_samps[-256:]) / 256.0)
+        assert max_state < 0.95 and ret_rms > 0.01 and ret_dc < 0.05, (
+            f"FAIL 3D sweep drv={drv_val}: max_s={max_state}, ret_rms={ret_rms}, ret_dc={ret_dc}"
+        )
+    print(f"PASS: 24dB ZDF fc=0->127->0 @ Res=127 (Overdrive=0 & 127) verified (max|s|={max_state:.3f}, zero limit-cycle/latch)")
+
     # Spread Mode continuous L/R voice panning check (depth 0=center, 0.5=half, 1.0=hard L/R)
     for depth, exp_l0, exp_r0, exp_l1, exp_r1 in [
         (0.0, 1.0, 1.0, 1.0, 1.0),

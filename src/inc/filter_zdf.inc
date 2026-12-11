@@ -50,7 +50,9 @@ fz_ld_s:
         asl     a
         move    a,y:<Y_TMP1             ; Save driven input x_in
 
-        ; 3. ZDF 4-pole feedback sum S = G*(G*(G*s1 + s2) + s3) + s4 (3 MACs!)
+        ; 3. Exact ZDF 4-pole feedback sum:
+        ;    lp4 = G^4*u + (1 - G) * (G^3*s1 + G^2*s2 + G*s3 + s4)
+        ;    The (1 - G) factor is ESSENTIAL for unconditional TPT stability when G >= 0.5 (>12 kHz)!
         move    y:<Y_TMP6,x0            ; s1
         move    y:<Y_TMP7,a             ; s2
         mac     x0,y1,a
@@ -59,21 +61,27 @@ fz_ld_s:
         mac     x0,y1,a
         move    a,x0
         move    y:<Y_TMP9,a             ; s4
-        mac     x0,y1,a                 ; S
-
-        ; u = (x_in - 4 * k_q21 * S) * inv_den
+        mac     x0,y1,a                 ; raw S = G^3*s1 + G^2*s2 + G*s3 + s4
         move    a,x0
+        move    #>$7fffff,b             ; 1.0
+        sub     y1,b                    ; 1 - G
+        move    b,y0
+        mpy     x0,y0,a                 ; S_exact = (1 - G) * S
+
+        ; Solve u = (x_in - 4*k_q21*S_exact) * inv_den with 2-bit Q21 headroom so
+        ; (x_in - k*S_exact) NEVER clips before multiplying by inv_den!
+        ;   u = 4 * (0.25*x_in - k_q21*S_exact) * inv_den
+        move    a,x0                    ; S_exact
         move    x:(r5+VS_FILT_K),y0     ; k / 4
-        mpy     x0,y0,b
-        asl     #$02,b,b                ; k * S
         move    y:<Y_TMP1,a             ; x_in
-        sub     b,a
+        asr     #$02,a,a                ; 0.25 * x_in (2 bits headroom!)
+        mac     -x0,y0,a                ; 0.25*x_in - (k/4)*S_exact (never clips!)
         move    a,x0
         move    x:(r5+VS_FILT_DEN),y0   ; Hoisted 1 / (1 + k * G^4)
-        mpy     x0,y0,a                 ; u0
+        mpy     x0,y0,a
+        asl     #$02,a,a                ; u0 = (x_in - k*S_exact) * inv_den!
         ; Single-point inlined unity-gain soft-clipper on feedback node u:
-        ;   u = u - 0.25*u^3  (slope=1.0 at small signal -> ZERO premature self-osc
-        ;   or fc=127 blow-up, smooth analog warmth & rock-solid self-osc limiting!)
+        ;   u = u - 0.25*u^3  (slope=1.0 at small signal -> unconditional stability!)
         jclr    #$03,y:<Y_TMP3,fz_24_st1
         move    a,x0
         mpy     x0,x0,b
