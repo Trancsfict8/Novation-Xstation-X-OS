@@ -193,13 +193,32 @@ vc_lfo2_zero:
         move    x0,y:(r4+VY_LFO2_PH)
 
 vc_chk_phrst:
-        ; Bits 15..8: oscillator phase start (0 = free-run, non-zero = reset phases)
+        ; Bits 15..8: oscillator phase start (0 = free-run, non-zero = reset phases
+        ; + filter states, matching stock DSP P:$09BB..$09C9 — extended to SSAW5 & Virus Saw!)
         and     #>$00ff00,a
         jeq     <vc_no_trig
         lsl     #$08,a
         move    a1,x:(r5+VS_PH1)
         move    a1,x:(r5+VS_PH2)
         move    a1,x:(r5+VS_PH3)
+        ; Also phase-lock Supersaw 1/2 & Virus Fat Saw 3 phases to a1
+        move    a1,x0
+        move    r5,b
+        add     #>VS_SS1_PH0,b
+        move    b1,r2
+        nop
+        nop
+        do      #$0d,vc_ss_phrst_end    ; +$20..+$2C (SS1_PH0..4, FS3_PH0..1, SS2_PH0..4)
+        move    x0,x:(r2)+
+vc_ss_phrst_end:
+        ; Match stock P:$09C5..$09C9: zero filter & Supersaw HPF states on phase-locked start
+        clr     a
+        move    a,x:(r5+VS_SS1_HPF)
+        move    a,x:(r5+VS_SS2_HPF)
+        move    a,x:(r5+VS_FILT_S1)
+        move    a,x:(r5+VS_FILT_S2)
+        move    a,x:(r5+VS_FILT_S3)
+        move    a,x:(r5+VS_FILT_S4)
 vc_no_trig:
 
         ; --- 4b. Portamento Update (Exact Stock Linear + Exp Glide) ---

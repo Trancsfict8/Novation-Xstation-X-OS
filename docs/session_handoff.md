@@ -2,13 +2,13 @@
 
 **Date:** 2026-12-10  
 **Branch:** `feat/cleanroom-engine`  
-**Target Flash Artifact:** `dist/xstation_stage3_filt.syx` (Grand Checksum **`0x0385700F6`**, `test_asm56367.py` / `dsp_sim.py` / `DSP56300Emu` / H8S LCD hook emulator / Ghidra `DSP56300:LE:24:default` verified)
+**Target Flash Artifact:** `dist/xstation_stage3_filt.syx` (Grand Checksum **`0x03840816C`**, `test_asm56367.py` / `dsp_sim.py` / `DSP56300Emu` / H8S LCD hook emulator / Ghidra `DSP56300:LE:24:default` verified)
 
 ---
 
 ## 1. Current Baseline & Per-File P-Word Breakdown
 
-- **Total P-RAM Footprint:** **`3,405 / 3,660` P-words (`93.0%`)** — **`255` P-words remaining at the end + `238` unused flash-backed IVT words (`P:$0010..$003D`, `P:$0040..$00FF`) = `493` P-words available** for Stage 4 Synth Stereo FX.
+- **Total P-RAM Footprint:** **`3,422 / 3,660` P-words (`93.5%`)** — **`238` P-words remaining at the end + `238` unused flash-backed IVT words (`P:$0010..$003D`, `P:$0040..$00FF`) = `476` P-words available** for Stage 4 Synth Stereo FX.
   - **0** undecoded executable words in `build/ghidra_out/helloworld_verified.asm` (`DSP56300:LE:24:default`).
   - **2,560 words** of 0-wait internal X-RAM free (`X:$2200..$2BFF`) + **2,688 words** of 0-wait internal Y-RAM free (`Y:$1180..$1BFF`).
 
@@ -19,11 +19,11 @@
 | `src/inc/hw_init.inc` | 209 | PLL, AAR0/1, ping-pong DMA0..4, ESAI, CODEC SPI, 1K Sine LUT |
 | `src/inc/hi08.inc` | 49 | Boot handshake, `Y_BOOT_READY`, polled HI08 bridge |
 | `src/inc/audio_io.inc` | 243 | Minimal `audio_isr` (~2.1% est. sil), true stereo soft-clip TX0/1/2, LEDs |
-| `src/inc/voice_ctrl.inc` | 1,078 | `fs/16` control, shared ADSR, Factory LFO shapes, Two-Tier CPU Guard (78%/87%), Part 1 Spread/Pan Mod, ZDF filter control (`Y_FILT_BASE_SM` 10.7 ms knob smoother + instant Note-On keytrack snap, `res_lin^2` curve, HF res taming, hoisted `G`/`inv_den`/`a1..a3`) |
+| `src/inc/voice_ctrl.inc` | 1,095 | `fs/16` control, shared ADSR, Factory LFO shapes, Osc Start Phase (incl. SSAW5/Virus + filter/HPF clear), Two-Tier CPU Guard (78%/87%), Part 1 Spread/Pan Mod, ZDF filter control |
 | `src/inc/osc_engine.inc` | 1,045 | 17 `DO #$10` block oscillator kernels + Flat-Top mipmaps + JP-8000 mix law |
 | `src/inc/filter_zdf.inc` | 221 | 24 dB Roland/Prophet 4-Pole ZDF Ladder (`S_exact=(1-G)*S` + Q21 pre-div headroom) + 12 dB Cytomic TPT SVF (LP/BP/HP, single-point unity soft-clip `u - 0.25*u^3`) |
 | `src/inc/voice_audio.inc` | 290 | 8-voice `DO #$10` render, ZDF filter hook, stereo L/R amp ramp mix |
-| **Total** | **3,405** | **`255`w tail + `238`w IVT pocket = `493`w available for Stage 4** |
+| **Total** | **3,422** | **`238`w tail + `238`w IVT pocket = `476`w available for Stage 4** |
 
 ---
 
@@ -50,7 +50,7 @@
 ---
 
 ## 3. Next Thread Starting Point -> Stage 4 (Synth Stereo FX + Audio I/O)
-Once `dist/xstation_stage3_filt.syx` (`0x0385700F6`) passes hardware verification, proceed into **Stage 4** using Part 1 Synth FX (`X:$04E2..$051D`) and the `493` available P-words (reclaiming `P:$0010..$00FF` IVT pocket as needed):
+Once `dist/xstation_stage3_filt.syx` (`0x03840816C`) passes hardware verification, proceed into **Stage 4** using Part 1 Synth FX (`X:$04E2..$051D`) and the `476` available P-words (reclaiming `P:$0010..$00FF` IVT pocket as needed):
 1. Pre-FX Drive + 3-Band EQ (mono-summed where appropriate, skip when bypassed).
 2. Half-rate (`fs/2` = 24 kHz, `DO #$08`) 4-ch Householder FDN Reverb (+ Shimmer/Freeze) and optional half-rate 3-tap Stereo Chorus / 6-stage Phaser.
 3. Tempo-synced Stereo Ping-Pong Tape Delay (external SRAM `X:$041400..$07FFFF` for delay lines only, all pointers/coeffs in internal Y-RAM).
