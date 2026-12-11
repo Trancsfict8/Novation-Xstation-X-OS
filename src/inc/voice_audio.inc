@@ -16,12 +16,12 @@
 ; =============================================================================
 
 render_block_8_voices:
-        ; Clear 16-sample stereo synth bus accumulator L
+        ; Clear 16-sample stereo synth bus accumulators Y_MIX_BUF_L & Y_MIX_BUF_R ($1140..$115F)
         move    #>Y_MIX_BUF_L,r4
         move    #<0,x0
         nop
         nop
-        do      #$10,rb_clr_bus_end
+        do      #$20,rb_clr_bus_end
         move    x0,y:(r4)+
 rb_clr_bus_end:
 
@@ -35,6 +35,8 @@ rb_voice_loop:
 
         ; --- Fast skip for completely silent voices ---
         move    x:(r5+VS_AMP_CUR),a
+        move    x:(r5+VS_AMP_R_CUR),x0
+        or      x0,a
         move    x:(r5+VS_AMP_TGT),x0
         or      x0,a
         jeq     <rb_next_voice
@@ -259,25 +261,23 @@ rb_noise:
         jsr     <va_mix_osc_block
 
         ; =====================================================================
-        ; 5. [Stage 3 ZDF Nonlinear Filter inserts right here on Y_VOICE_MIX[16]!]
-        ;    Linear-Ramped Voice Amplitude -> Accumulate into Y_MIX_BUF_L[16]
+        ; 5. Stage 3 Block-Based ZDF Nonlinear Filter on Y_VOICE_MIX[16]
         ; =====================================================================
 rb_voice_amp:
-        move    #>Y_VOICE_MIX,r0
+        jsr     <filter_zdf_block
+
+        ; 6. Linear-Ramped Stereo Voice Amplitude -> Y_MIX_BUF_L/R[16]
         move    #>Y_MIX_BUF_L,r4
         move    x:(r5+VS_AMP_CUR),b
         move    x:(r5+VS_AMP_STEP),y1
-        nop
-        do      #$10,rb_amp_end
-        add     y1,b                    ; Click-free 16-sample linear amp ramp!
-        clr     b ifmi
-        move    b,y0
-        move    y:(r0)+,x0
-        move    y:(r4),a
-        mac     x0,y0,a
-        move    a,y:(r4)+
-rb_amp_end:
-        move    b,x:(r5+VS_AMP_CUR)     ; Commit final ramped amp
+        jsr     <va_amp_mix_ch
+        move    b,x:(r5+VS_AMP_CUR)
+
+        move    #>Y_MIX_BUF_R,r4
+        move    x:(r5+VS_AMP_R_CUR),b
+        move    x:(r5+VS_AMP_R_STEP),y1
+        jsr     <va_amp_mix_ch
+        move    b,x:(r5+VS_AMP_R_CUR)
 
 rb_next_voice:
         clr     a
@@ -322,4 +322,24 @@ va_mix_osc_block:
         mac     x0,y0,a
         move    a,y:(r4)+
 vmo_end:
+        rts
+
+; -----------------------------------------------------------------------------
+; Shared 16-Sample Linear-Ramped Voice Channel Accumulator (L or R)
+; Inputs: r4 = Y_MIX_BUF_L or Y_MIX_BUF_R, b = amp_cur, y1 = amp_step
+; Output: b  = updated amp_cur after 16 samples
+; -----------------------------------------------------------------------------
+va_amp_mix_ch:
+        move    #>Y_VOICE_MIX,r0
+        nop
+        nop
+        do      #$10,vam_end
+        add     y1,b
+        clr     b ifmi
+        move    b,y0
+        move    y:(r0)+,x0
+        move    y:(r4),a
+        mac     x0,y0,a
+        move    a,y:(r4)+
+vam_end:
         rts

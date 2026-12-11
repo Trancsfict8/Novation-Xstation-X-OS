@@ -146,10 +146,18 @@ VX_MIX_O1       equ     $2a         ; patch[0x25] Osc 1 Level  (0..$1FC000)
 VX_MIX_NOISE    equ     $2d         ; patch[0x28] Noise Level  (0..$1FC000) — verified P:$0C4A..$0C4C
 VX_MIX_RING     equ     $2f         ; patch[0x29] Ring / X-Mod (0..$1FC000) — verified P:$0C4C..$0C4D
 
-VX_FILT_DRIVE   equ     $31
-VX_FILT_SLOPE   equ     $32
-VX_FILT_RES     equ     $33
-VX_FILT_CUTOFF  equ     $34
+VX_FILT_DRIVE   equ     $31         ; Filter Overdrive (0..$7FFFFF)
+VX_FILT_QNORM   equ     $32         ; Filter Q-Normalized input gain (1 - QNorm*Res)
+VX_FILT_RES     equ     $33         ; Filter Resonance inverted damping ((127-Res)^2; 0=max Q)
+VX_FILT_CUTOFF  equ     $34         ; Filter Cutoff base (log $080000/oct + base Keytrack)
+VX_FILT_ENV2    equ     $35         ; Filter Cutoff Mod: Mod Env (Env 2, w/ Filter Velocity)
+VX_FILT_LFO2    equ     $36         ; Filter Cutoff Mod: LFO 2
+VX_FILT_MW      equ     $37         ; Filter Cutoff Mod: Mod Wheel
+VX_FILT_AT      equ     $38         ; Filter Cutoff Mod: Aftertouch
+VX_FILT_BR      equ     $39         ; Filter Cutoff Mod: Breath
+VX_FILT_KEYTRK  equ     $3a         ; Filter Cutoff Mod: Portamento Keytrack (VY_PORTA_DELTA)
+VX_FILT_TYPE    equ     $3b         ; Filter Type: 0=LP, 1=BP, 2=HP
+VX_FILT_SLOPE   equ     $3c         ; Filter Slope: $03=12 dB/oct SVF, $00..$02=24 dB/oct Ladder
 
 VX_FM_BASE      equ     $3d         ; FM Level Osc 2 -> Osc 3 base (Q23)
 VX_FM_ENV2      equ     $3e         ; FM Level Mod Env (Env 2) depth
@@ -168,16 +176,29 @@ VX_ENV2_DEC     equ     $4d
 VX_ENV2_REL     equ     $4e
 VX_ENV2_SUS     equ     $4f
 
-VX_LFO1_WAVE    equ     $50
+VX_LFO1_WAVE    equ     $50         ; $0499 + shape_idx * 4 (shape_idx = 0..31)
 VX_LFO1_PHOFF   equ     $51
 VX_LFO1_RATE    equ     $52
 VX_LFO1_SYNC    equ     $53
+VX_LFO1_MODE    equ     $54
+VX_LFO1_DELAY   equ     $55
+VX_LFO1_DSYNC   equ     $56
 VX_LFO1_SCALE   equ     $57
 VX_LFO2_WAVE    equ     $58
 VX_LFO2_PHOFF   equ     $59
 VX_LFO2_RATE    equ     $5a
 VX_LFO2_SYNC    equ     $5b
+VX_LFO2_MODE    equ     $5c
+VX_LFO2_DELAY   equ     $5d
+VX_LFO2_DSYNC   equ     $5e
 VX_LFO2_SCALE   equ     $5f
+
+; Stock Part 1 Synth FX Pan Mod & Balance (X:$051A..$051D = $04DE+$3C)
+; Verified from stock DSP P:$0BF5 / V12 pan_ctrl_hook (Part 0=$04A6 Audio In, Part 1=$04E2 Synth!)
+X_PAN_RATE      equ     $051a       ; Synth Pan Mod Rate (free; 0 when Rate==0 or Sync!=Off)
+X_PAN_SYNC      equ     $051b       ; Synth Pan Mod Sync Rate mult (0 when Sync==Off)
+X_PAN_DEPTH     equ     $051c       ; Synth Pan Mod Depth / Spread Width (0..$7FFF9C)
+X_PAN_BAL       equ     $051d       ; Synth Pan / Balance (signed Q23)
 
 VX_PORTA_TGT    equ     $60         ; Target note (midi - 60) << 16
 VX_PORTA_LIN    equ     $61         ; Linear glide step
@@ -313,10 +334,24 @@ VS_FS3_PH0      equ     $26         ; Osc 3 Virus FatSaw phase A ($26) & phase B
 VS_FS3_PH1      equ     $27
 VS_SS2_PH0      equ     $28         ; Osc 2 5-Saw Supersaw / FatSaw phases ($28..$2C)
 VS_SS2_HPF      equ     $2d         ; Osc 2 Supersaw 1-pole fundamental HPF state
+VS_AMP_R_CUR    equ     $2e         ; Right-ch smoothed voice amplitude (VS_AMP_CUR = Left)
+VS_AMP_R_STEP   equ     $2f         ; Right-ch 16-sample amplitude ramp step
 VS_NOISE_Z2     equ     $30         ; Colored noise 2nd-pole state z2
 VS_FILT_CUR     equ     $31         ; Stage 3 ZDF smoothed cutoff g (current)
 VS_FILT_STEP    equ     $32         ; Stage 3 ZDF smoothed cutoff g step ((tgt-cur)>>4)
-; $33..$3F (13 words/voice) reserved for Stage 3 ZDF nonlinear filter state & coeffs!
+VS_FILT_S1      equ     $33         ; ZDF integrator state 1 (LP1 / SVF ic1eq)
+VS_FILT_S2      equ     $34         ; ZDF integrator state 2 (LP2 / SVF ic2eq)
+VS_FILT_S3      equ     $35         ; ZDF integrator state 3 (24 dB Ladder pole 3)
+VS_FILT_S4      equ     $36         ; ZDF integrator state 4 (24 dB Ladder pole 4)
+VS_FILT_K       equ     $37         ; ZDF resonance: 24dB k/4 [0..0.995] or 12dB R [0.02..1.0]
+VS_FILT_GAIN    equ     $38         ; Pre-filter input gain (Q-Normalize x Drive)
+VS_FILT_DRIVE   equ     $39         ; Nonlinear overdrive curve amount (0..$7FFFFF)
+VS_FILT_COMP    equ     $3a         ; Roland/Prophet resonance passband makeup / comp
+VS_FILT_MODE    equ     $3b         ; Bits: b0..1=Type(0LP/1BP/2HP), b2=12dB, b3=NL, b4=Move
+VS_FILT_G1      equ     $3c         ; Hoisted G=g/(1+g) [24dB] or a1=1/(1+g*(g+2R)) [12dB]
+VS_FILT_DEN     equ     $3d         ; Hoisted 1/(1+k*G^4) [24dB] or a2=g*a1 [12dB]
+VS_LFO1_SH      equ     $3e         ; Per-voice LFO 1 latched S&H value
+VS_LFO2_SH      equ     $3f         ; Per-voice LFO 2 latched S&H value
 
 ; X:$2200..$2BFF (2,560 words) free internal X-RAM (X_MIP_CLEAN shared by Waves 8 & 9!)
 
@@ -368,8 +403,12 @@ Y_VOL_MAIN_STEP equ     $0539       ; Main Vol per-sample delta ((Y_SM_MAIN_VOL 
 Y_VOL_PH_CUR    equ     $053a       ; Phones Vol current ramp value for 16-sample block
 Y_VOL_PH_STEP   equ     $053b       ; Phones Vol per-sample delta ((Y_SM_PHONES_VOL - cur) >> 4)
 Y_CPU_LOAD_LAST equ     $053c       ; Last measured 16-sample block TCR1 ticks (for CPU guard!)
+Y_PAN_LFO_PH    equ     $053d       ; Global Pan Mod LFO 24-bit phase
+Y_PAN_MODE      equ     $053e       ; 0 = Standard Pan Mod, 1 = Spread Mode (Rate==0 && Sync==0)
+Y_PAN_VAL       equ     $053f       ; Global Pan LFO value (signed Q23) or Spread Depth (0..1)
 
 SR_THRESHOLD    equ     $000763     ; Timer 1 midpoint between 48k ($0714) and 44.1k ($07B4)
 BLK_CPU80_THR   equ     $005a00     ; ~80% of 16-sample 48kHz budget (16 * $0714 = $7140)
 BLK_CPU95_THR   equ     $006c00     ; ~95% of 16-sample 48kHz budget (overrun threshold)
-BLK_GUARD_THR   equ     $006400     ; ~88% threshold for optional voice-stealing CPU guard
+BLK_GUARD_T1    equ     $005e00     ; ~83% Tier 1 CPU guard: fast-fade quietest releasing voice
+BLK_GUARD_T2    equ     $006780     ; ~91% Tier 2 emergency guard: fast-fade quietest held voice

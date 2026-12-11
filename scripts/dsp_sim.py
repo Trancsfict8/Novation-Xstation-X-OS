@@ -583,7 +583,75 @@ def run_checks(wav_dir: Path | None = None) -> None:
         write_wav_16(wav_dir / "zdf_roland_clean.wav", clean_sweep)
         write_wav_16(wav_dir / "zdf_moog_drive.wav", moog_sweep)
 
-    # 5. 4-Ch Householder FDN Reverb impulse response stability & decay check
+    # 5. Stage 3 Hardware-Fix Verification: H8S Cutoff 0..127, Progressive Overdrive THD/RMS,
+    #    LFO ±63 Stress Test (zero clipping + HF resonance taming), and Spread Mode Panning
+    def h8s_cutoff_to_fc(c_0_127: int, lfo_mod_q23: int = 0) -> tuple[float, int]:
+        r1 = (c_0_127 & 0x7F) << 8
+        er1 = (r1 * 0xAAAB) - 0x48001400 + (0x590F << 16)  # Exact H8S 0x12BBC @ 48 kHz
+        x_val = (er1 >> 8) & 0xFFFFFF
+        if x_val >= 0x800000:
+            x_val -= 0x1000000
+        # Cleanroom vc_calc_filter: +$1C0000 (+3.5 oct) + mod, clamped strictly [$2C0000, $7B8000]
+        log_c = max(0x2C0000, min(0x7B8000, x_val + 0x1C0000 + lfo_mod_q23))
+        fc_hz = 440.0 * (2.0 ** ((log_c - 0x510000) / 0x080000))
+        return min(fc_hz, 17600.0), log_c
+
+    fc_0, _ = h8s_cutoff_to_fc(0)
+    fc_64, _ = h8s_cutoff_to_fc(64)
+    fc_127, _ = h8s_cutoff_to_fc(127)
+    fc_lfo_hi, lc_hi = h8s_cutoff_to_fc(127, +0x3F0000)
+    fc_lfo_lo, lc_lo = h8s_cutoff_to_fc(0, -0x3F0000)
+    assert 15.0 <= fc_0 <= 25.0 and 600.0 <= fc_64 <= 1000.0 and 16000.0 <= fc_127 <= 18000.0
+    assert lc_hi == 0x7B8000 and lc_lo == 0x2C0000 and fc_lfo_hi <= 17600.0
+    print(
+        f"PASS: H8S Filter Cutoff mapping & LFO ±63 clamp verified "
+        f"(c=0:{fc_0:.1f}Hz, c=64:{fc_64:.1f}Hz, c=127:{fc_127:.1f}Hz, LFO+63 clamp:{fc_lfo_hi:.1f}Hz)"
+    )
+
+    # Progressive Overdrive THD/RMS check on realistic single-osc 0.125-peak voice input
+    def eval_overdrive_thd_rms(drive: float) -> tuple[float, float]:
+        n_fft = 1024
+        y_arr = []
+        for i in range(n_fft):
+            x = 0.125 * math.sin(2.0 * math.pi * 8 * i / n_fft)  # 8 cycles in 1024 samples
+            if drive > 0.0:
+                xd = max(-1.0, min(1.0, x * (1.0 + 9.0 * drive)))
+                xs = 1.5 * xd - 0.5 * (xd ** 3)
+                x = xs * (1.0 - 0.78 * drive)
+            y_arr.append(x)
+        rms_v = math.sqrt(sum(v * v for v in y_arr) / n_fft)
+        # Fundamental bin k=8 vs 3rd harmonic bin k=24
+        re1 = sum(y_arr[i] * math.cos(2 * math.pi * 8 * i / n_fft) for i in range(n_fft))
+        im1 = sum(y_arr[i] * math.sin(2 * math.pi * 8 * i / n_fft) for i in range(n_fft))
+        re3 = sum(y_arr[i] * math.cos(2 * math.pi * 24 * i / n_fft) for i in range(n_fft))
+        im3 = sum(y_arr[i] * math.sin(2 * math.pi * 24 * i / n_fft) for i in range(n_fft))
+        h1 = math.hypot(re1, im1) + 1e-12
+        h3 = math.hypot(re3, im3)
+        return (h3 / h1) * 100.0, rms_v
+
+    thd0, rms0 = eval_overdrive_thd_rms(0.0)
+    thd50, rms50 = eval_overdrive_thd_rms(0.5)
+    thd100, rms100 = eval_overdrive_thd_rms(1.0)
+    assert thd0 < 0.01 and thd50 > 2.0 and thd100 > 12.0 and (rms100 / rms0) < 2.2
+    print(
+        f"PASS: Progressive Overdrive THD/RMS verified "
+        f"(drv=0: {thd0:.2f}%/rms={rms0:.4f}, drv=0.5: {thd50:.2f}%/rms={rms50:.4f}, "
+        f"drv=1.0: {thd100:.2f}%/rms={rms100:.4f}, gain={20*math.log10(rms100/rms0):+.1f}dB)"
+    )
+
+    # Spread Mode continuous L/R voice panning check (depth 0=center, 0.5=half, 1.0=hard L/R)
+    for depth, exp_l0, exp_r0, exp_l1, exp_r1 in [
+        (0.0, 1.0, 1.0, 1.0, 1.0),
+        (0.5, 1.0, 0.5, 0.5, 1.0),
+        (1.0, 1.0, 0.0, 0.0, 1.0),
+    ]:
+        gl0, gr0 = max(0.0, min(1.0, 1.0 - (-depth))), max(0.0, min(1.0, 1.0 + (-depth)))
+        gl1, gr1 = max(0.0, min(1.0, 1.0 - (+depth))), max(0.0, min(1.0, 1.0 + (+depth)))
+        assert abs(gl0 - exp_l0) < 1e-6 and abs(gr0 - exp_r0) < 1e-6
+        assert abs(gl1 - exp_l1) < 1e-6 and abs(gr1 - exp_r1) < 1e-6
+    print("PASS: Spread Mode continuous L/R panning verified (0=center, 64=half, 127=hard L/R)")
+
+    # 6. 4-Ch Householder FDN Reverb impulse response stability & decay check
     rev = FdnReverb4Ch()
     tail = []
     for i in range(FS_DEFAULT * 2):

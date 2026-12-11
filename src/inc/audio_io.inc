@@ -151,61 +151,39 @@ awb_use_h0:
         move    #>Y_DMA_TX2_H0,r3
 
 awb_lim_go:
-        ; Pass 1: Cubic soft-clip limiter (1.5*x - 0.5*x^3) on Y_MIX_BUF_L[16],
-        ; track block peak in Y_BLK_PEAK, and write stereo pre-fader TX0 (r1)!
+        ; Pass 1: True Stereo Cubic Soft-Clip Limiter (shared fz_sat) on
+        ; Y_MIX_BUF_L/R[16], track stereo peak in Y_BLK_PEAK, write TX0 L/R!
         move    #>Y_MIX_BUF_L,r4
-        move    #>$600000,y0            ; 0.75 Q23
-        clr     b                       ; b = running block peak
+        move    #>Y_MIX_BUF_R,r0
+        clr     b                       ; b = running stereo block peak
         nop
         do      #$10,awb_tx0_end
-        move    y:(r4),x0               ; Raw synth bus sample
-        mpy     x0,x0,a                 ; x^2
-        nop
-        move    a,x1
-        mpy     -x1,x0,a                ; -x^3
-        asr     a                       ; -0.5 * x^3
-        mac     x0,y0,a
-        mac     x0,y0,a                 ; 1.5*x - 0.5*x^3
-        nop
-        move    a,x0
-        move    x0,y:(r4)+              ; Store soft-clipped sample back in Y_MIX_BUF_L
-        move    x0,y:(r1)+              ; TX0 L
-        move    x0,y:(r1)+              ; TX0 R
+        move    y:(r4),a
+        jsr     <fz_sat
+        move    a,y:(r4)+               ; Store clipped L back in Y_MIX_BUF_L
+        move    a,y:(r1)+               ; TX0 L
         abs     a
-        max     a,b                     ; Track block peak |sample| in b!
+        max     a,b
+        move    y:(r0),a
+        jsr     <fz_sat
+        move    a,y:(r0)+               ; Store clipped R back in Y_MIX_BUF_R
+        move    a,y:(r1)+               ; TX0 R
+        abs     a
+        max     a,b
 awb_tx0_end:
         move    b,y:<Y_BLK_PEAK
 
-        ; Pass 2: Linear-ramped Main Volume -> TX1 L/R (r2)
-        move    #>Y_MIX_BUF_L,r4
+        ; Pass 2: Linear-ramped Main Volume -> TX1 L/R (r2) via shared helper
         move    y:>Y_VOL_MAIN_CUR,b
         move    y:>Y_VOL_MAIN_STEP,y1
-        nop
-        do      #$10,awb_tx1_end
-        add     y1,b                    ; Click-free 16-sample linear ramp!
-        move    b,y0
-        move    y:(r4)+,x0
-        mpy     x0,y0,a
-        nop
-        move    a,y:(r2)+               ; TX1 L
-        move    a,y:(r2)+               ; TX1 R
-awb_tx1_end:
+        jsr     <awb_scale_stereo
         move    b,y:>Y_VOL_MAIN_CUR
 
-        ; Pass 3: Linear-ramped Phones Volume -> TX2 L/R (r3)
-        move    #>Y_MIX_BUF_L,r4
+        ; Pass 3: Linear-ramped Phones Volume -> TX2 L/R (r3) via shared helper
+        move    r3,r2
         move    y:>Y_VOL_PH_CUR,b
         move    y:>Y_VOL_PH_STEP,y1
-        nop
-        do      #$10,awb_tx2_end
-        add     y1,b
-        move    b,y0
-        move    y:(r4)+,x0
-        mpy     x0,y0,a
-        nop
-        move    a,y:(r3)+               ; TX2 L
-        move    a,y:(r3)+               ; TX2 R
-awb_tx2_end:
+        jsr     <awb_scale_stereo
         move    b,y:>Y_VOL_PH_CUR
 
         ; --- Front-Panel Activity & 16-Sample Block M_TCR1 CPU-Load LEDs ---
@@ -263,4 +241,27 @@ awb_led95:
         move    a1,y:<Y_LED_CPU95
         bset    #$02,x:<<M_PRRC         ; In2 Sig: >95% / overrun
 awb_done:
+        rts
+
+; -----------------------------------------------------------------------------
+; Shared Stereo 16-Sample Volume-Ramp Output Helper (TX1 Main & TX2 Phones)
+; Inputs: r2 = dest interleaved Y-RAM TX buffer, b = vol_cur, y1 = vol_step
+; Output: b  = updated vol_cur after 16 samples
+; -----------------------------------------------------------------------------
+awb_scale_stereo:
+        move    #>Y_MIX_BUF_L,r4
+        move    #>Y_MIX_BUF_R,r0
+        nop
+        nop
+        do      #$10,awb_ss_end
+        add     y1,b
+        move    b,y0
+        move    y:(r4)+,x0
+        mpy     x0,y0,a
+        move    y:(r0)+,x0
+        move    a,y:(r2)+               ; Out L
+        mpy     x0,y0,a
+        nop
+        move    a,y:(r2)+               ; Out R
+awb_ss_end:
         rts

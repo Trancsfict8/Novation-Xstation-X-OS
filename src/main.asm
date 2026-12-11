@@ -33,6 +33,7 @@ start:
         include "inc/audio_io.inc"
         include "inc/voice_ctrl.inc"
         include "inc/osc_engine.inc"
+        include "inc/filter_zdf.inc"
         include "inc/voice_audio.inc"
 
 ; =============================================================================

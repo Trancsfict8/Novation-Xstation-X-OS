@@ -30,9 +30,11 @@ These parameters are written directly to DSP `X:` RAM immediately whenever the p
 
 ---
 
-## 2. Always-Live Effects & Channel Strip Knobs (`X:$04A6..X:$04E1`)
+## 2. Always-Live Effects & Channel Strip Knobs (`X:$04A6..X:$051D`)
 
-Written by H8S `0x13AC2..0x14248` with **no active-voice check** — turning any FX knob in Synth mode immediately updates Part 0 (`X:$04A6..X:$04E1`, stride `$3C`; Part 1 Input FX at `X:$04E2..X:$051D`):
+Written by H8S `0x13AC2..0x14248` with **no active-voice check** — stride `$3C` (60 words per part):
+- **Part 0 (`X:$04A6..$04E1`) = Audio Input FX** (ignored in Cleanroom Stage 4)
+- **Part 1 (`X:$04E2..$051D`) = Synth Engine FX** (add `+$3C` to every Part 0 address below; e.g., Synth Pan Mod Rate = `X:$051A`, Sync = `X:$051B`, Depth = `X:$051C`, Balance = `X:$051D`!)
 
 | Param / HI08 Word | DSP RAM Address | Value Range (24-bit) | H8S Writer | Stock Function / Physical FX Knob |
 |---|---|---|---|---|

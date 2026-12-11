@@ -158,14 +158,15 @@ flowchart LR
 
 ---
 
-### Stage 2.5: 16-Sample Ping-Pong DMA Block Refactor — DMA/POLYPHONY HARDWARE-VERIFIED; OSCILLATOR FIXES BUILT & VERIFIED (PENDING HARDWARE TEST)
+### Stage 2.5: 16-Sample Ping-Pong DMA Block Refactor — COMPLETE & HARDWARE-VERIFIED
 Hardware `M_TCR1` LED profiling during Stage 2 bring-up revealed that real DSP56367 silicon runs at **~1.36×** our sample-by-sample emulator cycle count (from 2-cycle indexed struct moves and `fs/16` control-slot spikes), pushing 8-voice multi-oscillator patches to 75–103% before Stage 3/4. Pivoted cleanly to a **16-sample ping-pong ESAI DMA block architecture (`0.33 ms` latency @ 48 kHz)** to reclaim ~40–50% CPU headroom structurally.
 
 - #### [HARDWARE-VERIFIED] Stage 2.5 Ping-Pong DMA & Polyphony Stability (Commit `20ece01`)
   - **Passed on real X-Station hardware:** Zero voice corruption, smooth click-free voice stealing and envelope pickup on rapid staccato long-release Supersaw chords, zero 3 kHz spectral bands.
   - **Ping-Pong ESAI DMA & Minimal ISR (`audio_io.inc`, `main.asm`):** `audio_isr` saves only 7 zero-page registers (`Y:$0022..$0028`), feeds DAX S/PDIF, toggles `Y_DMA_HALF` every 16 frames, computes exact 1-sample `Y_TMR_PERIOD = (dt >> 4)` (`0x0714` @ 48 kHz), reloads DMA0..4, and raises `Y_BLOCK_READY = 1` (**`57.0` cyc/samp avg = `1.57%` emu / `~2.1%` est. silicon @ 48 kHz**).
   - **Block Control Rate (`voice_ctrl.inc`):** Single once-per-block (`fs/16` = 3 kHz) `ctrl_update_block` with pot smoothing + Main/Phones 16-sample ramp deltas, fast idle-voice early exit, click-free envelope pickup on retrigger/steal (preserving H8S `Y:$7E/$85/$87` readbacks), `VS_FLAGS` bitmask, and `vc_cpu_guard` hook.
-- #### [DONE — PENDING HARDWARE VERIFICATION] Stage 2.5 Oscillator, Crossover & Shimmer Fixes (Commits `bc40015` $\rightarrow$ `d0e5e03`)
+- #### [HARDWARE-VERIFIED] Stage 2.5 Oscillator, Crossover & Shimmer Fixes (Commits `d0e5e03` / `7b13c37`, `dist/xstation_stage2_osc.syx` Checksum `0x03724DBC9`)
+  - **Passed on real X-Station hardware:** Flat-top mipmap, seamless 187.5 Hz crossover, JP-8000 mix law, Virus Fat Saw movement, Detune + Hard Sync polarity, and `'SSAW5'` LCD label all verified cleanly on silicon.
   - **Fixed Inverted Hard Sync Polarity (`voice_ctrl.inc`, `defs.inc`, `voice_ram_contract.md`):** Verified from stock H8S `0x12228..0x12240` & stock DSP `P:$0C0E..$0C20` that `$000006` = Sync OFF and `$000003` = Sync ON. Fixed `cmp #$06, a` $\rightarrow$ `cmp #$03, a`, resolving the Detune knob waveform-spike / locked-pitch bug on Sine and all VA waves.
   - **Flat-Top (Top-20%) Mipmap Taper & Shared `X_MIP_CLEAN` (`osc_engine.inc`):** Removed the clipped, phase-flipping `X_MIP_FAT` table (reclaiming **2,048 words** of 0-wait internal X-RAM at `X:$2200..$29FF`!), aligned `X_MIP_CLEAN` to exact rising sawtooth polarity with `H1 = 1/π = 0.3183`, and replaced the earlier Welch taper with a **Flat-Top (Top-20%) taper** (`w = 1.0` completely flat for `k <= 0.80 * nh`, smooth C1 roll-off `w = 1 - (5*(u - 0.80))^2` on top 20% down to `0` at `nh`, peak `<= 0.583`, zero Gibbs overshoot).
   - **Tightened `VS_MIP_PTR` Octave-Switch Thresholds (`voice_ctrl.inc`):** Replaced `clb(inc) + 7` (which skipped Band 0 above 187.5 Hz and caused an audible crossover seam) with `band = clamp(clb(1.5 * inc) + 6, 0, 7)`. Band 0 (`127` harms) now stays active across `187.5..250 Hz` (`G3..B3` $\rightarrow$ flat to `20..24 kHz`), Band 1 (`64` harms) across `250..500 Hz` (`C4..B4`), Band 2 (`32` harms) across `500..1000 Hz`, eliminating the ~188 Hz seam (`F3` naive vs `G3` Band 0 `6–18 kHz` delta = **`-0.09 dB`**, `6–20 kHz` delta = **`-0.14 dB`**; `B3` $\rightarrow$ `C4` = **`-0.17 dB`**; `B4` $\rightarrow$ `C5` = **`+0.01 dB`**!).
@@ -204,14 +205,19 @@ Hardware `M_TCR1` LED profiling during Stage 2 bring-up revealed that real DSP56
 ---
 
 ### Stage 4: Audio I/O Matrix & Modern Stereo FX Bus (Block-Mode `DO #$10`)
+- #### Stage 4 Architectural Guardrails (Locked)
+  - **Synth Engine FX Only (No Input 2 / External Input FX):** Read **Part 1 Synth FX** (`X:$04E2..$051D`, stride `$3C` from Part 0; verified via stock `P:$0BF5` & V12 `pan_ctrl_hook`) and do **not** implement or allocate CPU, RAM, or P-RAM for Audio Input FX (`X:$04A6..$04E1`); ignore Audio Input FX parameters completely.
+  - **Simultaneous Synth FX with Bypassed-Block Skip:** Allow all Synth FX blocks simultaneously by default, and skip bypassed/zeroed FX blocks completely so unused FX return cycles directly to voice polyphony (keep 1-for-1 FX buffer sharing strictly as a fallback only if we hit a RAM or P-word ceiling).
+  - **Half-Rate (`fs/2` = 24 kHz, 8 Samples/Block) Reverb & Optional Chorus:** Run the 4-ch Householder FDN Reverb (and Chorus if helpful) at half-rate (`8` samples/block) with 2× downsample and linear-interpolated 2× upsample to cut external-SRAM wait-state and MAC cost in half.
+  - **Mono-Summed Pre-FX / Sends & Internal Y-RAM State:** Keep Pre-FX Drive/EQ and Delay/Reverb sends mono-summed where appropriate, and keep **all FX pointers, LFOs, and coefficients in 0-wait internal Y-RAM** (external SRAM `X:$041400..$07FFFF` strictly for delay/reverb sample read/write only).
 - #### [EXTEND] `src/inc/audio_io.inc`
   - Expand the existing ping-pong `audio_io.inc` block pass to mix stereo ADC inputs from the inactive `Y_DMA_RX0/1` ping-pong half (`Y:$1000..$107F`) with digital input gain (`X:$0006/$0007`), preamp relay/PGA latch mirror (`Y:$0046/$0047` -> `X:$020000` + `HDR` bits 14–15), routing switches (`Y:$0045`), and Direct Monitor / USB crossfade (`X:$0023/$0024`).
 - #### [NEW] `src/inc/fx_bus.inc`
-  - Executes as sequential **`DO #$10` stereo block passes on `Y_MIX_BUF_L/R[16]`** inside `main_block_loop` (between `render_block_8_voices` and `audio_write_block`), mapped directly to stock H8S FX RAM (`X:$04A6..$04E1`) and backed by 256K external SRAM (`X:$040000..$07FFFF`):
+  - Executes as sequential **`DO #$10` (and `DO #$08` half-rate) stereo block passes on `Y_MIX_BUF_L/R[16]`** inside `main_block_loop` (between `render_block_8_voices` and `audio_write_block`), mapped directly to stock H8S Part 0 Synth FX RAM (`X:$04A6..$04E1`) and backed by 256K external SRAM (`X:$041400..$07FFFF`):
     1. **Analog Saturation / Tube Overdrive + 3-Band EQ** (`X:$04AF`, `X:$04B6..$04B8`)
     2. **3-Tap Stereo BBD Chorus/Ensemble & 6-Stage Stereo Phaser** (`X:$04B9..$04BF`)
     3. **Tempo-Synced Stereo Ping-Pong Tape Delay** with feedback LP damping & L/R ratio (`X:$04D6..$04DD`)
-    4. **4-Channel Modulated Householder FDN Reverb** with 6 modes mapped to `Rev Type` (Room / Plate / Mod Hall / Cathedral / **+12st Shimmer** / **Freeze Pad**) (`X:$04C2..$04D5`)
+    4. **Half-Rate (`fs/2`) 4-Channel Modulated Householder FDN Reverb** with 6 modes mapped to `Rev Type` (Room / Plate / Mod Hall / Cathedral / **+12st Shimmer** / **Freeze Pad**) (`X:$04C2..$04D5`)
     5. **Master Bus Soft-Clip Peak Limiter** (already live in `audio_write_block`!).
 
 ---
