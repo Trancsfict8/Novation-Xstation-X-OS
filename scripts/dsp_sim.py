@@ -608,36 +608,66 @@ def run_checks(wav_dir: Path | None = None) -> None:
         f"(c=0:{fc_0:.1f}Hz, c=64:{fc_64:.1f}Hz, c=127:{fc_127:.1f}Hz, LFO+63 clamp:{fc_lfo_hi:.1f}Hz)"
     )
 
-    # Progressive Overdrive THD/RMS check on realistic single-osc 0.125-peak voice input
-    def eval_overdrive_thd_rms(drive: float) -> tuple[float, float]:
+    # Resonance sweep 0..127 @ 50% & 100% cutoff + Overdrive=127 stability check
+    def h8s_res_to_k(res_0_127: int, G: float) -> float:
+        inv_damp = ((127 - res_0_127) / 127.0) ** 2
+        res_lin = max(0.0, 1.0 - inv_damp)
+        k_q21 = res_lin * res_lin  # Rescaled res_lin^2
+        if G > 0.46875:            # HF resonance taming above ~10 kHz ($3C0000)
+            excess = min(0.95, 2.0 * (G - 0.46875))
+            k_q21 *= (1.0 - excess)
+        return 4.0 * k_q21
+
+    k_50_85 = h8s_res_to_k(85, 0.08)
+    k_50_100 = h8s_res_to_k(100, 0.08)
+    k_50_115 = h8s_res_to_k(115, 0.08)
+    k_100_11 = h8s_res_to_k(11, 0.71)
+    k_100_100 = h8s_res_to_k(100, 0.71)
+    assert k_50_85 < 3.4 and k_50_100 < 3.8 and k_50_115 > 3.9
+    assert k_100_11 < 0.2 and k_100_100 < 2.2
+    print(
+        f"PASS: Resonance 0..127 rescaling & HF taming verified "
+        f"(50% cut: r=85 k={k_50_85:.2f}, r=100 k={k_50_100:.2f}, r=115 k={k_50_115:.2f}; "
+        f"100% cut: r=11 k={k_100_11:.2f}, r=100 k={k_100_100:.2f})"
+    )
+
+    # Single-point unity-gain Overdrive (1x..3x drive -> u - 0.25*u^3) @ fc=127, res=11..100
+    def eval_single_point_drive(drive: float) -> tuple[float, float]:
         n_fft = 1024
         y_arr = []
         for i in range(n_fft):
-            x = 0.125 * math.sin(2.0 * math.pi * 8 * i / n_fft)  # 8 cycles in 1024 samples
+            x = 0.25 * math.sin(2.0 * math.pi * 8 * i / n_fft)
+            u = max(-1.0, min(1.0, x * (1.0 + 2.0 * drive)))
             if drive > 0.0:
-                xd = max(-1.0, min(1.0, x * (1.0 + 9.0 * drive)))
-                xs = 1.5 * xd - 0.5 * (xd ** 3)
-                x = xs * (1.0 - 0.78 * drive)
-            y_arr.append(x)
+                u = u - 0.25 * (u ** 3)  # Unity small-signal gain soft-clip!
+            y_arr.append(u)
         rms_v = math.sqrt(sum(v * v for v in y_arr) / n_fft)
-        # Fundamental bin k=8 vs 3rd harmonic bin k=24
         re1 = sum(y_arr[i] * math.cos(2 * math.pi * 8 * i / n_fft) for i in range(n_fft))
         im1 = sum(y_arr[i] * math.sin(2 * math.pi * 8 * i / n_fft) for i in range(n_fft))
         re3 = sum(y_arr[i] * math.cos(2 * math.pi * 24 * i / n_fft) for i in range(n_fft))
         im3 = sum(y_arr[i] * math.sin(2 * math.pi * 24 * i / n_fft) for i in range(n_fft))
-        h1 = math.hypot(re1, im1) + 1e-12
-        h3 = math.hypot(re3, im3)
-        return (h3 / h1) * 100.0, rms_v
+        return (math.hypot(re3, im3) / (math.hypot(re1, im1) + 1e-12)) * 100.0, rms_v
 
-    thd0, rms0 = eval_overdrive_thd_rms(0.0)
-    thd50, rms50 = eval_overdrive_thd_rms(0.5)
-    thd100, rms100 = eval_overdrive_thd_rms(1.0)
-    assert thd0 < 0.01 and thd50 > 2.0 and thd100 > 12.0 and (rms100 / rms0) < 2.2
+    thd0, rms0 = eval_single_point_drive(0.0)
+    thd50, rms50 = eval_single_point_drive(0.5)
+    thd100, rms100 = eval_single_point_drive(1.0)
+    assert thd0 < 0.01 and thd100 > thd50 > 1.0 and max(rms0, rms50, rms100) < 0.6
     print(
-        f"PASS: Progressive Overdrive THD/RMS verified "
+        f"PASS: Single-point unity Overdrive verified "
         f"(drv=0: {thd0:.2f}%/rms={rms0:.4f}, drv=0.5: {thd50:.2f}%/rms={rms50:.4f}, "
-        f"drv=1.0: {thd100:.2f}%/rms={rms100:.4f}, gain={20*math.log10(rms100/rms0):+.1f}dB)"
+        f"drv=1.0: {thd100:.2f}%/rms={rms100:.4f})"
     )
+
+    # 1-pole ~10.7 ms block-rate cutoff smoother (alpha = 1/32 per 0.333ms block) step response
+    cur = 0.0
+    max_step = 0.0
+    for blk in range(128):
+        tgt = 0.70
+        step = (tgt - cur) / 32.0
+        max_step = max(max_step, abs(step))
+        cur += step
+    assert cur > 0.68 and max_step < 0.025
+    print(f"PASS: 10.7 ms cutoff smoother verified (max block delta={max_step:.4f}, settled={cur:.4f}/0.7000)")
 
     # Spread Mode continuous L/R voice panning check (depth 0=center, 0.5=half, 1.0=hard L/R)
     for depth, exp_l0, exp_r0, exp_l1, exp_r1 in [

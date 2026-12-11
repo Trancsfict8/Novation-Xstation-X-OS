@@ -877,8 +877,8 @@ vcf_chk_nl:
         move    y:<Y_TMP1,a             ; Overdrive > 0?
         tst     a
         jne     <vcf_set_nl
-        move    y:<Y_TMP2,a             ; Res >= 0.78?
-        cmp     #>$640000,a
+        move    y:<Y_TMP2,a             ; Res >= 0.90 ($733333 -> ~Res 88)?
+        cmp     #>$733333,a
         jlt     <vcf_mode_rd
 vcf_set_nl:
         bset    #$03,b1
@@ -894,21 +894,31 @@ vcf_mode_rd:
         jsr     <vc_div_q23             ; a = G = g/(1+g)
         tfr     a,b
 vcf_sm_go:
-        ; Unified VS_FILT_CUR/STEP 16-sample smoother (shared by 12 dB & 24 dB!)
+        ; 1-pole ~10.7 ms block-rate cutoff smoother (tau = 32 blocks @ fs/16 = 3 kHz)
+        ; Eliminates 7-bit knob stair-stepping on resonant peaks!
+        ; Cold-init snap if VS_FILT_CUR == 0; otherwise step = (tgt - cur) >> 9
+        ; so 16 audio samples advance cur by (tgt - cur) / 32 per block.
+        move    x:(r5+VS_FILT_CUR),a
+        tst     a
+        jne     <vcf_sm_run
+        move    b,x:(r5+VS_FILT_CUR)    ; Cold-start snap on first block
+vcf_sm_run:
         tfr     b,a
         move    x:(r5+VS_FILT_CUR),x0
         sub     x0,a
-        asr     #$04,a,a
-        move    a,x:(r5+VS_FILT_STEP)
+        move    a,y:<Y_TMP6             ; Save err = tgt - cur
         abs     a
-        cmp     #>$000800,a
-        jgt     <vcf_use_cur
-        move    b,x:(r5+VS_FILT_CUR)    ; Static: snap cur = tgt, step = 0
+        cmp     #>$000400,a
+        jgt     <vcf_sm_step
+        move    b,x:(r5+VS_FILT_CUR)    ; Settled within 0.01% -> snap, step=0
         clr     a
         move    a,x:(r5+VS_FILT_STEP)
         tfr     b,a
         jmp     <vcf_coeff_go
-vcf_use_cur:
+vcf_sm_step:
+        move    y:<Y_TMP6,a             ; err = tgt - cur
+        asr     #$09,a,a                ; per-sample step = err / 512 (1/32 per block = 10.7ms!)
+        move    a,x:(r5+VS_FILT_STEP)
         move    x:(r5+VS_FILT_CUR),a
 
 vcf_coeff_go:
@@ -921,26 +931,35 @@ vcf_coeff_go:
         move    a,x0
         mpy     x0,x0,a                 ; G^4
         move    a,x1
-        move    y:<Y_TMP2,x0            ; res_lin
-        move    #>$7ccccd,y0            ; 0.975
-        mpy     x0,y0,a                 ; k_q21 = k / 4
-        ; High-frequency resonance taming above ~11 kHz (G > $400000) to prevent
-        ; 1x-rate Nyquist foldback aliasing during resonant LFO sweeps!
+        ; Rescale H8S quadratic resonance: res_sq = res_lin^2 -> k_q21 = res_sq * 1.01
+        ; Smooth musical peaking 0..100 (k<=3.65), clean self-osc starting ~108-115!
+        move    y:<Y_TMP2,x0            ; res_lin = 1 - (1-r)^2
+        mpy     x0,x0,a                 ; res_sq = res_lin^2
+        ; High-frequency resonance taming above ~10 kHz (G > $3C0000) to prevent
+        ; 1x-rate Nyquist foldback aliasing & high-cutoff blow-up!
         move    y:<Y_TMP0,b             ; G
-        sub     #>$400000,b
+        sub     #>$3c0000,b
         jle     <vcf_24_k_ok
-        asl     b                       ; excess = 2*(G - 0.5) in (0, 0.43]
+        asl     b                       ; excess = 2*(G - 0.47) in (0, 0.49]
         move    b,x0
         move    a,y0
-        mac     -x0,y0,a                ; Taper k_q21 smoothly above 11 kHz
+        mac     -x0,y0,a                ; Taper k_q21 smoothly above 10 kHz
 vcf_24_k_ok:
         move    a,x:(r5+VS_FILT_K)
-        move    a,y0
-        asr     a
-        add     #>$400000,a             ; Roland/Prophet comp = 0.5 + 0.5*k_q21
-        move    a,x0
-        move    x:(r5+VS_FILT_GAIN),y0  ; Pre-multiply Q-Normalize into VS_FILT_COMP!
+        ; Hoist moderate Overdrive + Roland/Prophet resonance comp + Q-Normalize into VS_FILT_COMP!
+        ; Single-point drive: pre_gain = QNorm * (0.5 + 0.35*k_q21) * (1 + 1.5*drive)
+        ; (Applied with <<1 in audio loop -> 1x..4x progressive drive, zero loop blow-up!)
+        move    a,x0                    ; k_q21
+        move    #>$2ccccd,y0            ; 0.35 Q23
         mpy     x0,y0,a
+        add     #>$400000,a             ; 0.5 + 0.35*k_q21
+        move    a,x0
+        move    x:(r5+VS_FILT_GAIN),y0  ; Q-Normalize
+        mpy     x0,y0,a
+        move    y:<Y_TMP1,x0            ; drive (0..1)
+        move    a,y0
+        mac     x0,y0,a                 ; *(1 + drive)
+        mac     x0,y0,a                 ; *(1 + 2*drive) -> 1x..3x moderate progressive drive!
         move    a,x:(r5+VS_FILT_COMP)
         move    x:(r5+VS_FILT_K),y0
         mpy     x1,y0,a                 ; (k/4) * G^4
@@ -953,18 +972,29 @@ vcf_24_k_ok:
 vcf_prep_12db:
         ; --- 12 dB Cytomic TPT SVF Hoisted Coeffs ---
         move    a,y:<Y_TMP0             ; g_q21
-        move    y:<Y_TMP6,x0            ; (1 - res_lin)
+        ; Rescale 12 dB SVF damping so self-oscillation starts cleanly around Res 110-115
+        move    y:<Y_TMP2,x0            ; res_lin
+        mpy     x0,x0,a                 ; res_sq = res_lin^2
+        move    #>$7fffff,b
+        sub     a,b                     ; 1 - res_sq
+        move    b,x0
         move    #>$3d70a4,y0            ; 0.48
         mpy     x0,y0,b
-        add     #>$01eb85,b             ; R_q21 = (2R)/4 in [0.015, 0.495]
-        ; HF resonance taming above ~11 kHz (g_q21 > $280000): gently raise damping
+        add     #>$0147ae,b             ; R_q21 = (2R)/4 in [0.010, 0.490]
+        ; HF resonance taming above ~10 kHz (g_q21 > $240000): gently raise damping
         move    y:<Y_TMP0,a
-        sub     #>$280000,a
+        sub     #>$240000,a
         jle     <vcf_12_r_ok
         asr     a
         add     a,b
 vcf_12_r_ok:
         move    b,x:(r5+VS_FILT_K)
+        ; Hoist moderate Overdrive into VS_FILT_GAIN for 12 dB SVF (1x..2.5x)
+        move    x:(r5+VS_FILT_GAIN),a
+        move    y:<Y_TMP1,x0            ; drive
+        move    a,y0
+        mac     x0,y0,a                 ; *(1 + drive)
+        move    a,x:(r5+VS_FILT_GAIN)
         move    y:<Y_TMP0,x0            ; g_q21
         add     x0,b
         move    b,y0

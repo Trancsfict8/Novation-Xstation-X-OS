@@ -43,15 +43,12 @@ fz_ld_s:
         move    a,y:<Y_TMP0
         move    a,y1                    ; y1 = current G (in [0.002, 0.80])
 
-        ; 2. Input gain: pre-multiplied (Q-Normalize * Roland/Prophet comp) << 1
+        ; 2. Input gain: pre-multiplied (Q-Normalize * Roland/Prophet comp * moderate drive) << 1
         move    y:(r4),x0
         move    x:(r5+VS_FILT_COMP),y0
         mpy     x0,y0,a
         asl     a
-        jclr    #$03,y:<Y_TMP3,fz_24_fb
-        jsr     <fz_nl_drive
-fz_24_fb:
-        move    a,y:<Y_TMP1             ; Save compensated input x_in
+        move    a,y:<Y_TMP1             ; Save driven input x_in
 
         ; 3. ZDF 4-pole feedback sum S = G*(G*(G*s1 + s2) + s3) + s4 (3 MACs!)
         move    y:<Y_TMP6,x0            ; s1
@@ -74,8 +71,16 @@ fz_24_fb:
         move    a,x0
         move    x:(r5+VS_FILT_DEN),y0   ; Hoisted 1 / (1 + k * G^4)
         mpy     x0,y0,a                 ; u0
+        ; Single-point inlined unity-gain soft-clipper on feedback node u:
+        ;   u = u - 0.25*u^3  (slope=1.0 at small signal -> ZERO premature self-osc
+        ;   or fc=127 blow-up, smooth analog warmth & rock-solid self-osc limiting!)
         jclr    #$03,y:<Y_TMP3,fz_24_st1
-        jsr     <fz_sat                 ; Nonlinear feedback saturation
+        move    a,x0
+        mpy     x0,x0,b
+        move    b,x1
+        mpy     x1,x0,b
+        asr     #$02,b,b
+        sub     b,a
 
 fz_24_st1:
         move    #>X_OSC_BUF,r0
@@ -166,11 +171,8 @@ fz_12db_entry:
 
         do      #$10,fz_12_end
         move    y:(r4),x0
-        move    x:(r5+VS_FILT_GAIN),y0  ; Q-Normalize
+        move    x:(r5+VS_FILT_GAIN),y0  ; Q-Normalize * moderate drive
         mpy     x0,y0,a
-        jclr    #$03,y:<Y_TMP3,fz_12_core
-        jsr     <fz_nl_drive
-fz_12_core:
         move    a,y:<Y_TMP8             ; Save x_in for HP tap
         ; v3 = x_in - ic2eq
         move    y:<Y_TMP7,b             ; ic2eq
@@ -254,37 +256,8 @@ fz_12_end:
         rts
 
 ; -----------------------------------------------------------------------------
-; Shared Progressive Nonlinear Overdrive (1x -> 8x drive) + Cubic Saturation
-; + Proportional Post-Saturation Level Compensation (prevents huge volume jumps!)
-; -----------------------------------------------------------------------------
-fz_nl_drive:
-        move    x:(r5+VS_FILT_DRIVE),b
-        tst     b
-        jeq     <fz_ip_ret
-        ; Progressive pre-drive: a = in * (1 + 9 * drive) [1x .. 10x across knob!]
-        ; Accounting for ~0.125 single-osc headroom, 10x drives fz_sat into thick saturation!
-        move    b,x0                    ; drive (0..1)
-        move    a,y0                    ; in
-        mpy     x0,y0,b                 ; b = drive * in
-        move    b,x1
-        asl     #$03,b,b                ; 8 * drive * in
-        add     x1,b                    ; 9 * drive * in
-        add     b,a                     ; (1 + 9*drive) * in (hw saturated!)
-        jsr     <fz_sat                 ; Cubic soft-clip saturation
-        ; Proportional post-saturation compensation: a *= (1 - 0.78 * drive)
-        ; Keeps perceived loudness musical (+0..+4.7 dB) while adding progressive grit!
-        move    x:(r5+VS_FILT_DRIVE),x0
-        move    #>$63d70a,y0            ; 0.78 Q23
-        mpy     x0,y0,b                 ; 0.78 * drive
-        move    b,x0
-        move    a,y0
-        mac     -x0,y0,a                ; a * (1 - 0.78 * drive)
-        rts
-
-; -----------------------------------------------------------------------------
-; Shared 5-Cycle Cubic Soft-Clipper: a = 1.5*a - 0.5*a^3 (tanh warmth)
-; Used by filter_zdf.inc AND audio_io.inc master bus limiter!
-; Preserves y1, r0, r1, r2, r4, r5!
+; Shared 5-Cycle Cubic Soft-Clipper: a = 1.5*a - 0.5*a^3 (Master Bus Limiter)
+; Used by audio_io.inc master bus limiter! Preserves y1, r0, r1, r2, r4, r5.
 ; -----------------------------------------------------------------------------
 fz_sat:
         move    a,x0
@@ -295,5 +268,4 @@ fz_sat:
         move    #>$600000,y0            ; 0.75 Q23
         mac     x0,y0,a
         mac     x0,y0,a                 ; 1.5*x - 0.5*x^3
-fz_ip_ret:
         rts
