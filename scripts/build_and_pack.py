@@ -79,6 +79,57 @@ def apply_lcd_overrides(rom: bytearray, overrides_path: Path) -> int:
     return applied
 
 
+# Hardware-verified V12 display-only H8S LCD hook for '  0-Spread Mode-'
+# Occupies only dead unreferenced KS4/KS5 string pockets (0x10C02, 0x10C44, 0x10C79).
+SPREAD_LCD_STR = b"  0-Spread Mode-\x00"
+H8S_HOOK_04B6A = bytes([0x5A, 0x01, 0x0C, 0x02])  # jmp @0x00010C02
+H8S_POCKET1_10C02 = bytes([
+    0x6A, 0x28, 0x00, 0x01, 0xD2, 0x88,  # mov.b @0x0001D288, r0l   (Template idx)
+    0xA8, 0x29,                          # cmp.b #0x29, r0l         (Synth Mode)
+    0x46, 0x12,                          # bne   0x10C1E
+    0x6E, 0x68, 0x00, 0x10,              # mov.b @(0x10, er6), r0l  (Control type)
+    0xA8, 0x01,                          # cmp.b #0x01, r0l         (CC)
+    0x46, 0x0A,                          # bne   0x10C1E
+    0x6E, 0x68, 0x00, 0x17,              # mov.b @(0x17, er6), r0l  (CC num)
+    0xA8, 0x0C,                          # cmp.b #0x0C, r0l         (CC 12 PAN Mod Rate)
+    0x46, 0x02,                          # bne   0x10C1E
+    0x40, 0x26,                          # bra   0x10C44
+    0x5E, 0x00, 0x89, 0xEE,              # jsr   @0x000089EE        (stock formatter)
+    0x5A, 0x00, 0x4B, 0x6E,              # jmp   @0x00004B6E        (resume stock flow)
+])
+H8S_POCKET2_10C44 = bytes([
+    0x6D, 0xF5,                          # push.w r5
+    0x5E, 0x00, 0x6E, 0x4C,              # jsr   @0x00006E4C        (clear Line 2)
+    0x6D, 0x75,                          # pop.w  r5
+    0xAD, 0x00,                          # cmp.b #0x00, r5l         (Rate == 0?)
+    0x46, 0xCE,                          # bne   0x10C1E
+    0x6A, 0x28, 0x00, 0x01, 0x85, 0xED,  # mov.b @0x000185ED, r0l   (SYNC Pan Rate)
+    0x46, 0xC6,                          # bne   0x10C1E
+    0x7A, 0x06, 0x00, 0x01, 0x0C, 0x79,  # mov.l #0x00010C79, er6   ("  0-Spread Mode-")
+    0x5A, 0x00, 0x4B, 0x8E,              # jmp   @0x00004B8E        (print @er6 directly)
+])
+
+
+def apply_spread_lcd_hook(rom: bytearray) -> None:
+    """Apply hardware-verified V12 display-only H8S '-Spread Mode-' LCD hook."""
+    assert bytes(rom[0x04B6A:0x04B6E]) == bytes([0x5C, 0x00, 0x3E, 0x80]), "Unexpected opcode at 0x04B6A"
+    assert bytes(rom[0x10C02:0x10C13]) == b"\xffDUMPING PROGRAM\x00"
+    assert bytes(rom[0x10C33:0x10C43]) == b"\xffSOUND RECEIVED\x00"
+    assert bytes(rom[0x10C43:0x10C58]) == b"\xffPERF SOUND RECEIVED\x00"
+    assert bytes(rom[0x10C6A:0x10C79]) == b"\xffRECD PROGRAM \x00"
+    assert bytes(rom[0x10C79:0x10C8A]) == b"\xffRECEIVED PERF \x00\x00"
+
+    rom[0x04B6A : 0x04B6E] = H8S_HOOK_04B6A
+    rom[0x10C02 : 0x10C02 + len(H8S_POCKET1_10C02)] = H8S_POCKET1_10C02
+    rom[0x10C44 : 0x10C44 + len(H8S_POCKET2_10C44)] = H8S_POCKET2_10C44
+    rom[0x10C79 : 0x10C79 + len(SPREAD_LCD_STR)] = SPREAD_LCD_STR
+
+    # Guardrail: adjacent live strings strictly untouched
+    assert bytes(rom[0x10C33:0x10C43]) == b"\xffSOUND RECEIVED\x00"
+    assert bytes(rom[0x10C6A:0x10C79]) == b"\xffRECD PROGRAM \x00"
+    print("Applied V12 display-only H8S '-Spread Mode-' LCD hook (0x04B6A -> 0x10C02/10C44/10C79)")
+
+
 def verify_with_ghidra(le24_bin: Path, out_asm: Path, ghidra_bat: Path) -> None:
     if not ghidra_bat.exists():
         raise FileNotFoundError(f"Ghidra analyzeHeadless not found at {ghidra_bat}")
@@ -161,10 +212,11 @@ def main() -> None:
         f"(header+payload={len(blob)} bytes, zero-padded {slot_len - len(blob)} bytes)"
     )
 
-    # 3. Apply optional safe in-place LCD string overrides
+    # 3. Apply optional safe in-place LCD string overrides + V12 Spread Mode LCD hook
     n_overrides = apply_lcd_overrides(rom, args.lcd_overrides)
     if n_overrides:
         print(f"Applied {n_overrides} safe in-place LCD string override(s) from {args.lcd_overrides}")
+    apply_spread_lcd_hook(rom)
 
     patched_rom_path = build_dir / "xstation_helloworld_rom.bin"
     patched_rom_path.write_bytes(rom)

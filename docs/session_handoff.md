@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-10  
 **Branch:** `feat/cleanroom-engine`  
-**Target Flash Artifact:** `dist/xstation_stage3_filt.syx` (Grand Checksum **`0x0384CFEB0`**, `test_asm56367.py` / `dsp_sim.py` / `DSP56300Emu` / Ghidra `DSP56300:LE:24:default` verified)
+**Target Flash Artifact:** `dist/xstation_stage3_filt.syx` (Grand Checksum **`0x0384F54E2`**, `test_asm56367.py` / `dsp_sim.py` / `DSP56300Emu` / H8S LCD hook emulator / Ghidra `DSP56300:LE:24:default` verified)
 
 ---
 
@@ -41,7 +41,7 @@
 4. **Spread Mode Address Fixed (`defs.inc`):**
    - Root cause: Stock **Synth Engine FX** lives in **Part 1 (`X:$04E2..$051D`)**, not Part 0 (`X:$04A6..$04E1`, which is Audio Input FX).
    - Fix: Remapped `X_PAN_RATE..X_PAN_BAL` to **`X:$051A..$051D`**. Verified continuous stereo panning (`Depth=0` center → `Depth=64` half → `Depth=127` hard L/R alternating on even/odd voices).
-   - **LCD Label Note:** `PAN Mod Rate` is formatted numerically by H8S `0x6CD2` (no static ASCII string in ROM for `config/lcd_overrides.json`); displaying `'  0-Spread Mode-'` requires porting V12's display-only H8S LCD hook (`patches_v13.py`) if desired.
+   - **LCD Label:** Ported V12's hardware-verified, display-only H8S LCD hook (`0x04B6A -> 0x10C02/10C44/10C79` in `scripts/build_and_pack.py`), verified via H8S instruction emulator to display **`'  0-Spread Mode-'`** iff Synth Mode + CC 12 (`PAN Mod Rate`) + `Rate == 0` + `SYNC Pan Rate == Off`.
 
 ### Verified Block CPU Benchmarks (`DSP56300Emu` × `1.36` est. silicon @ 48 kHz)
 - `8v O1=SSAW5 + 12dB SVF Lin`: **`56.6%`** | `8v O1=SSAW5 + 24dB Lin`: **`72.1%`** | `8v O1=SSAW5 + 24dB NL Drive`: **`86.8%`**
@@ -50,7 +50,7 @@
 ---
 
 ## 3. Next Thread Starting Point -> Stage 4 (Synth Stereo FX + Audio I/O)
-Once `dist/xstation_stage3_filt.syx` (`0x0384CFEB0`) passes hardware verification, proceed into **Stage 4** using Part 1 Synth FX (`X:$04E2..$051D`) and the `515` available P-words (reclaiming `P:$0010..$00FF` IVT pocket as needed):
+Once `dist/xstation_stage3_filt.syx` (`0x0384F54E2`) passes hardware verification, proceed into **Stage 4** using Part 1 Synth FX (`X:$04E2..$051D`) and the `515` available P-words (reclaiming `P:$0010..$00FF` IVT pocket as needed):
 1. Pre-FX Drive + 3-Band EQ (mono-summed where appropriate, skip when bypassed).
 2. Half-rate (`fs/2` = 24 kHz, `DO #$08`) 4-ch Householder FDN Reverb (+ Shimmer/Freeze) and optional half-rate 3-tap Stereo Chorus / 6-stage Phaser.
 3. Tempo-synced Stereo Ping-Pong Tape Delay (external SRAM `X:$041400..$07FFFF` for delay lines only, all pointers/coeffs in internal Y-RAM).
