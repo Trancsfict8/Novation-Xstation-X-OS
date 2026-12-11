@@ -364,6 +364,7 @@ X_WT_BASE       equ     $040000     ; 5 Morphing Spectral Wavetables x 4 frames 
 ;   +$00..+$06 = Osc 1 7 detuned increments, +$08..+$0E = Osc 2 7 detuned increments
 Y_SS_INC_BASE   equ     $0400
 Y_SS_INC_STRIDE equ     $0010
+Y_FILT_BASE_SM  equ     $0480       ; Per-voice smoothed VX_FILT_CUTOFF (8 words: Y:$0480..$0487)
 
 ; Clean-room zero-page hot scratch (Y:$0010 .. Y:$002A — verified untouched by H8S!)
 ; Enables 1-word / 1-cycle short-address moves (`y:<...`) across all ISR & block loops!

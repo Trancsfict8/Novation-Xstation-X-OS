@@ -153,6 +153,14 @@ vc_active:
         move    x:(r0),a
         move    a1,y:(r3)               ; Latch Gate/Attack/LFO flags -> Y:$007E + v*$15
 
+        ; Snap per-voice base cutoff & VS_FILT_CUR on Note-On (instant keytracking, zero slide!)
+        move    y:<Y_TMP4,n2            ; v (0..7)
+        move    #>Y_FILT_BASE_SM,r2
+        move    x:(r0+VX_FILT_CUTOFF),x0
+        move    #<0,y0
+        move    x0,y:(r2+n2)            ; Snap Y_FILT_BASE_SM[v] = new note's keytracked cutoff
+        move    y0,x:(r5+VS_FILT_CUR)   ; Force vc_calc_filter to snap VS_FILT_CUR on block 0!
+
         ; Bit 6: load portamento start note into VY_PORTA_CUR (Y:$0085 + v*$15)
         jclr    #$06,a1,vc_chk_lfo1_rst
         move    x:(r0+VX_PORTA_START),x0
@@ -806,11 +814,27 @@ vcf_qn_ok:
         clr     a ifmi
         move    a,y:<Y_TMP2             ; res_lin in [0, 1.0)
 
-        ; Modulated log cutoff (+$34..+$3A: Base + Env2 + LFO2 + MW + AT + Br + Keytrk)
-        ; Add stock octave offset +$1C0000 (+3.5 oct, matching H8S 0x12BBC @0x17A88=0x590F:
-        ;   c=0 -> ~20 Hz, c=64 -> ~786 Hz, c=127 -> ~17.6 kHz!) in 56-bit acc a,
-        ; then strictly clamp to [$2C0000, $7B8000] BEFORE vc_exp_lut so LFO ±63 can NEVER wrap!
-        move    x:(r1)+,a               ; +$34: VX_FILT_CUTOFF
+        ; Smooth ONLY VX_FILT_CUTOFF (+$34) with 1-pole ~10.7 ms smoother (1/32 per block)
+        ; in Y_FILT_BASE_SM[v] so manual cutoff knob sweeps have zero 7-bit stair-stepping,
+        ; while Note-On snaps Y_FILT_BASE_SM[v] & VS_FILT_CUR immediately (instant keytrack!)
+        ; and Env2 / LFO2 / MW / AT / Breath / PortaKeytrk bypass the 1-pole lag completely!
+        move    y:<Y_TMP4,n2            ; v (0..7)
+        move    #>Y_FILT_BASE_SM,r2
+        move    x:(r1)+,a               ; +$34: raw VX_FILT_CUTOFF
+        move    a,y:<Y_TMP0             ; Save raw target
+        move    y:(r2+n2),x0            ; Current smoothed base cutoff
+        sub     x0,a                    ; err = raw - sm
+        move    a,b
+        abs     b
+        cmp     #>$000400,b
+        jgt     <vcf_bsm_slew
+        move    y:<Y_TMP0,a             ; Settled -> snap exact
+        jmp     <vcf_bsm_st
+vcf_bsm_slew:
+        asr     #$05,a,a                ; 1/32 per 0.333 ms block (~10.7 ms tau!)
+        add     x0,a
+vcf_bsm_st:
+        move    a,y:(r2+n2)             ; Store smoothed base cutoff
         add     #>$1c0000,a             ; +3.5 octave stock cutoff alignment
         move    x:(r1)+,x0              ; +$35: VX_FILT_ENV2 (w/ Filter Velocity)
         move    y:(r4+VY_ENV2_LVL),y0
@@ -894,30 +918,22 @@ vcf_mode_rd:
         jsr     <vc_div_q23             ; a = G = g/(1+g)
         tfr     a,b
 vcf_sm_go:
-        ; 1-pole ~10.7 ms block-rate cutoff smoother (tau = 32 blocks @ fs/16 = 3 kHz)
-        ; Eliminates 7-bit knob stair-stepping on resonant peaks!
-        ; Cold-init snap if VS_FILT_CUR == 0; otherwise step = (tgt - cur) >> 9
-        ; so 16 audio samples advance cur by (tgt - cur) / 32 per block.
+        ; Note-On / cold-start snap (VS_FILT_CUR == 0): snap VS_FILT_CUR = tgt, STEP = 0!
+        ; Otherwise linear 16-sample per-block ramp (step = (tgt - cur) >> 4) so fast
+        ; Mod Env plucks & LFO2 sweeps respond instantaneously with zero zipper noise!
         move    x:(r5+VS_FILT_CUR),a
         tst     a
         jne     <vcf_sm_run
-        move    b,x:(r5+VS_FILT_CUR)    ; Cold-start snap on first block
-vcf_sm_run:
-        tfr     b,a
-        move    x:(r5+VS_FILT_CUR),x0
-        sub     x0,a
-        move    a,y:<Y_TMP6             ; Save err = tgt - cur
-        abs     a
-        cmp     #>$000400,a
-        jgt     <vcf_sm_step
-        move    b,x:(r5+VS_FILT_CUR)    ; Settled within 0.01% -> snap, step=0
+        move    b,x:(r5+VS_FILT_CUR)    ; Instant Note-On snap on block 0!
         clr     a
         move    a,x:(r5+VS_FILT_STEP)
         tfr     b,a
         jmp     <vcf_coeff_go
-vcf_sm_step:
-        move    y:<Y_TMP6,a             ; err = tgt - cur
-        asr     #$09,a,a                ; per-sample step = err / 512 (1/32 per block = 10.7ms!)
+vcf_sm_run:
+        tfr     b,a
+        move    x:(r5+VS_FILT_CUR),x0
+        sub     x0,a
+        asr     #$04,a,a                ; Exact 16-sample linear ramp (no extra lag!)
         move    a,x:(r5+VS_FILT_STEP)
         move    x:(r5+VS_FILT_CUR),a
 

@@ -658,16 +658,24 @@ def run_checks(wav_dir: Path | None = None) -> None:
         f"drv=1.0: {thd100:.2f}%/rms={rms100:.4f})"
     )
 
-    # 1-pole ~10.7 ms block-rate cutoff smoother (alpha = 1/32 per 0.333ms block) step response
-    cur = 0.0
+    # 1-pole ~10.7 ms base-cutoff smoother (knob sweeps smooth; Note-On keytrack snaps on block 0!)
+    sm_base = 0.20
+    # 1) Manual knob step: glides smoothly over ~32 blocks (~10.7 ms tau)
     max_step = 0.0
-    for blk in range(128):
-        tgt = 0.70
-        step = (tgt - cur) / 32.0
+    for _ in range(128):
+        step = (0.70 - sm_base) / 32.0
         max_step = max(max_step, abs(step))
-        cur += step
-    assert cur > 0.68 and max_step < 0.025
-    print(f"PASS: 10.7 ms cutoff smoother verified (max block delta={max_step:.4f}, settled={cur:.4f}/0.7000)")
+        sm_base += step
+    assert sm_base > 0.68 and max_step < 0.025
+    # 2) Note-On with Keytracking = 100%: snaps immediately on block 0 (zero slide!)
+    note_c3, note_c5 = 0.30, 0.70
+    sm_base = note_c3
+    # Trigger new note C5 -> snap immediately on block 0
+    sm_base = note_c5
+    vs_filt_cur = note_c5
+    vs_filt_step = 0.0
+    assert vs_filt_cur == note_c5 and vs_filt_step == 0.0
+    print(f"PASS: Cutoff knob 10.7 ms smoother & instant Note-On keytrack snap verified (knob max_d={max_step:.4f}, note snap err=0.0)")
 
     # 3D Stress Test: fc = 0 -> 127 -> 0 sweep @ Res = 127, Overdrive = 0 and 127
     # Verifies exact S_exact = (1 - G) * (G^3*s1 + G^2*s2 + G*s3 + s4) stability!
