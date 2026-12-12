@@ -141,10 +141,16 @@ VX_O3_P_LIN     equ     $23
 
 VX_MIX_EXT      equ     $24         ; patch[0x2a] Ext/Audio In (0..$1FC000)
 VX_MIX_O3       equ     $26         ; patch[0x27] Osc 3 Level  (0..$1FC000)
+VX_MIX_O3_MOD   equ     $27         ; patch[0x8f] Osc 3 Level Mod depth (Env 2)
 VX_MIX_O2       equ     $28         ; patch[0x26] Osc 2 Level  (0..$1FC000)
+VX_MIX_O2_MOD   equ     $29         ; patch[0x8e] Osc 2 Level Mod depth (LFO 2)
 VX_MIX_O1       equ     $2a         ; patch[0x25] Osc 1 Level  (0..$1FC000)
+VX_MIX_O1_M1    equ     $2b         ; patch[0x8d] Osc 1 Level Mod depth 1 (LFO 1)
+VX_MIX_O1_M2    equ     $2c         ; patch[0xab] Osc 1 Level Mod depth 2 (LFO 2)
 VX_MIX_NOISE    equ     $2d         ; patch[0x28] Noise Level  (0..$1FC000) — verified P:$0C4A..$0C4C
+VX_MIX_N_MOD    equ     $2e         ; patch[0x90] Noise Level Mod depth (LFO 1)
 VX_MIX_RING     equ     $2f         ; patch[0x29] Ring / X-Mod (0..$1FC000) — verified P:$0C4C..$0C4D
+VX_MIX_R_MOD    equ     $30         ; patch[0x91] Ring Level Mod depth (LFO 1)
 
 VX_FILT_DRIVE   equ     $31         ; Filter Overdrive (0..$7FFFFF)
 VX_FILT_QNORM   equ     $32         ; Filter Q-Normalized input gain (1 - QNorm*Res)
@@ -277,7 +283,9 @@ Y_VOICE_STRIDE  equ     $0015
 ; Per-voice Y-RAM offsets relative to (Y_VOICE_BASE + v * $15)
 VY_GATE_FLAGS   equ     $07         ; Y:$007E + v*$15 (H8S writes 0 on Note Off!)
 VY_LFO1_PH      equ     $08         ; LFO 1 phase accumulator
+VY_LFO1_DLY     equ     $0a         ; LFO 1 delay/fade accumulator ($000000/$800000 -> $7FFFFF)
 VY_LFO2_PH      equ     $0b         ; LFO 2 phase accumulator
+VY_LFO2_DLY     equ     $0d         ; LFO 2 delay/fade accumulator ($000000/$800000 -> $7FFFFF)
 VY_PORTA_CUR    equ     $0e         ; Y:$0085 + v*$15 (H8S reads for glide!)
 VY_ENV3_LVL     equ     $0f         ; Y:$0086 + v*$15
 VY_ENV1_LVL     equ     $10         ; Y:$0087 + v*$15 (H8S reads for voice steal!)

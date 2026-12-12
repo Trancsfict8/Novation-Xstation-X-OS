@@ -137,6 +137,14 @@ vc_active:
         move    x0,y:(r4+VY_PORTA_CUR)
 
 vc_chk_lfo1_rst:
+        ; LFO 1 Delay/Fade Reset (bit 22: 0=Fade-In from 0, bit 16=Gate Delay from -1.0)
+        jclr    #$16,a1,vc_lfo1_dly_ok
+        move    #<0,x0
+        jclr    #$10,a1,vc_lfo1_dly_st
+        move    #>$800000,x0
+vc_lfo1_dly_st:
+        move    x0,y:(r4+VY_LFO1_DLY)
+vc_lfo1_dly_ok:
         ; LFO 1 Common (bit 18) or Key Sync / One-Shot (bits 17, 16)
         jclr    #$12,a1,vc_lfo1_ks
         move    y:>Y_VOICE_BASE+VY_LFO1_PH,x0
@@ -150,6 +158,14 @@ vc_lfo1_zero:
         move    x0,y:(r4+VY_LFO1_PH)
 
 vc_chk_lfo2_rst:
+        ; LFO 2 Delay/Fade Reset (bit 23: 0=Fade-In from 0, bit 19=Gate Delay from -1.0)
+        jclr    #$17,a1,vc_lfo2_dly_ok
+        move    #<0,x0
+        jclr    #$13,a1,vc_lfo2_dly_st
+        move    #>$800000,x0
+vc_lfo2_dly_st:
+        move    x0,y:(r4+VY_LFO2_DLY)
+vc_lfo2_dly_ok:
         ; LFO 2 Common (bit 21) or Key Sync / One-Shot (bits 20, 19)
         jclr    #$15,a1,vc_lfo2_ks
         move    y:>Y_VOICE_BASE+VY_LFO2_PH,x0
@@ -328,30 +344,46 @@ vc_env2:
         ; --- 4e. Stage 3 ZDF Filter Control (Full Stock Menu Parity + Hoisting) ---
         jsr     <vc_calc_filter
 
-        ; --- 4f. Mixer Levels, Hard Sync, TZFM & VS_FLAGS Bitmask ---
+        ; --- 4f. Mixer Levels (w/ Stock Mod Depths), Hard Sync, TZFM & VS_FLAGS ---
         ;   b0=O1, b1=O2, b2=O3, b3=Ring, b4=Noise, b5=Sync, b6=FM
         clr     b
+        move    y:(r4+VY_LFO1_OUT),y0
+        move    y:(r4+VY_LFO2_OUT),y1
+
         move    x:(r0+VX_MIX_O1),a
+        move    x:(r0+VX_MIX_O1_M1),x0
+        mac     x0,y0,a                 ; + LFO 1 mod
+        move    x:(r0+VX_MIX_O1_M2),x0
+        mac     x0,y1,a                 ; + LFO 2 mod
         move    #>$000001,x0
         jsr     <vc_mix_chk
         move    a,x:(r5+VS_LVL1)
 
         move    x:(r0+VX_MIX_O2),a
+        move    x:(r0+VX_MIX_O2_MOD),x0
+        mac     x0,y1,a                 ; + LFO 2 mod
         move    #>$000002,x0
         jsr     <vc_mix_chk
         move    a,x:(r5+VS_LVL2)
 
         move    x:(r0+VX_MIX_O3),a
+        move    x:(r0+VX_MIX_O3_MOD),x0
+        move    y:(r4+VY_ENV2_LVL),x1
+        mac     x0,x1,a                 ; + Mod Env (Env 2) mod
         move    #>$000004,x0
         jsr     <vc_mix_chk
         move    a,x:(r5+VS_LVL3)
 
         move    x:(r0+VX_MIX_RING),a
+        move    x:(r0+VX_MIX_R_MOD),x0
+        mac     x0,y0,a                 ; + LFO 1 mod
         move    #>$00000b,x0            ; Ring requires O1 (b0) + O2 (b1) + Ring (b3)
         jsr     <vc_mix_chk
         move    a,x:(r5+VS_MIX_RING)
 
         move    x:(r0+VX_MIX_NOISE),a
+        move    x:(r0+VX_MIX_N_MOD),x0
+        mac     x0,y0,a                 ; + LFO 1 mod
         move    #>$000010,x0
         jsr     <vc_mix_chk
         move    a,x:(r5+VS_MIX_NOISE)
@@ -537,6 +569,10 @@ vc_lfo_step:
         move    x:(r1)+,x0              ; +$03: VX_LFOx_SYNC
         move    x:>X_TEMPO_RATE,y1
         mac     x0,y1,a
+        ; Gate Delay hold: if VY_LFOx_DLY (r2+$02) < 0, freeze phase advance!
+        move    y:(r2+$02),b
+        tst     b
+        clr     a ifmi
         clr     b
         move    y:(r2),b1               ; old_ph
         add     b,a
@@ -556,6 +592,7 @@ vls_no_wrap:
         move    y0,y:<Y_TMP1            ; Save wrap flag
         clr     b
         move    y:<Y_TMP0,b1            ; PHOFF
+        move    r2,y:<Y_TMP0            ; Save VY_LFOx_PH ptr (vls_sine clobbers r2!)
         add     b,a
         move    a1,b1                   ; b1 = effective 24-bit phase
         move    y:<Y_TMP2,a             ; shape_idx (0..31)
@@ -674,8 +711,32 @@ vls_arch:
         jmp     <vls_sq
 
 vls_scale:
+        ; Apply VX_LFOx_MODE DC offset (0=bipolar, $400000=unipolar) + Delay/Fade-In
+        ; Note: r1 is at +$04 (MODE), +$05=DELAY, +$06=DSYNC, +$07=SCALE!
+        move    x:(r1+$00),x0           ; VX_LFOx_MODE
+        add     x0,a
+        move    y:<Y_TMP0,r2            ; Restore VY_LFOx_PH ptr -> r2+$02 = VY_LFOx_DLY
+        move    x:(r1+$01),b            ; VX_LFOx_DELAY
+        move    x:(r1+$02),x0           ; VX_LFOx_DSYNC
+        move    x:>X_TEMPO_RATE,y1
+        mac     x0,y1,b                 ; delay_step = DELAY + DSYNC * TEMPO
+        move    y:(r2+$02),y0           ; cur_dly
+        add     y0,b                    ; new_dly = sat(cur_dly + delay_step)
+        move    b,y:(r2+$02)            ; Store updated VY_LFOx_DLY
+        tfr     y0,b
+        tst     b                       ; Gate Delay waiting (cur_dly < 0)?
+        jmi     <vls_dly_mute
+        move    y:(r3),b
+        and     x1,b                    ; One-Shot / Gate Delay mode? (skip fade mul)
+        jne     <vls_mul_scale
+        move    a,x0
+        mpy     y0,x0,a                 ; Smooth linear Fade-In: lfo * cur_dly!
+        jmp     <vls_mul_scale
+vls_dly_mute:
+        clr     a
+vls_mul_scale:
         move    a,y0
-        move    x:(r1+$03),x0           ; r1 is at +$04, so +$03 = +$07 (VX_LFOx_SCALE)!
+        move    x:(r1+$03),x0           ; +$07: VX_LFOx_SCALE
         mpy     y0,x0,a
         rts
 

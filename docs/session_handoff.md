@@ -1,59 +1,68 @@
-# Session Handoff — Novation X-Station X-OS v1.0 Baseline (Stage 4 Complete)
+# Session Handoff — Novation X-Station X-OS v1.1.0 (Dev / Hardware-Test Gate)
 
 **Date:** 2026-12-12  
-**Branch:** `feat/cleanroom-engine` (public split branch: `x-os-public` → `x-os/main`)  
-**Previous Verified Stage 3 Commit:** `4364cd5`  
-**Current Flash Artifact:** `dist/xstation_stage4_fx.syx` (Grand Checksum **`0x038DD841A`**, `test_asm56367.py` / `dsp_sim.py` / `DSP56300Emu` / Ghidra `DSP56300:LE:24:default` verified)
+**Branch:** `dev` (**PENDING HARDWARE VERIFICATION — do NOT merge/push to `x-os/main` until hardware-verified!**)  
+**Previous Verified v1.0.0 Baseline:** `feat/cleanroom-engine` (`1f36c61`)  
+**Current Flash Artifact:** `dist/xstation_xos_v1.1.0.syx` (Grand Checksum **`0x038F2C3A4`**, SysEx Tag **`00 09 00 00 00`** → hardware flash screen **`RCVE 1.1.00`**, Global screen **`XStation XOS` / `1.1.0`**)
 
 ---
 
-## 1. v1.0 Memory & P-Word Breakdown
+## 1. What Changed in v1.1.0 (on `dev`)
 
-- **Total P-RAM Footprint:** **`3,649 / 3,660` P-words (`99.7%`)** — **`11`w tail + `28`w in `P:$00E4..$00FF` + `46`w in `P:$0010..$003D` = `85` P-words still free**.
-  - **0** undecoded executable words in `build/ghidra_out/helloworld_verified.asm` (`DSP56300:LE:24:default`).
-  - **Internal X-RAM:** `2,560` words free (`X:$2200..$2BFF`; hard silicon ceiling `X:$2BFF`).
-  - **Internal Y-RAM:** `2,648` words free (`Y:$11A8..$1BFF`; Stage 4 FX uses only 40 words `Y:$1180..$11A7`).
-  - **External SRAM:** `X:$040000..$0413FF` used by 5 morphing spectral wavetables; `257,024` words free (`X:$041400..$07FFFF`).
-  - **Zero H8S executable code patches** (stock H8S Part 1 writers + display-only V12 Spread Mode LCD hook & ASCII wave labels).
-
-| Module | P-Words | Responsibility |
-|---|---:|---|
-| IVT Gaps (`P:$0004..$003D`, `P:$00E4..$00FF`) | 88 | Reset + ESAI TLIE (`P:$003E`) + `74`w still free |
-| `src/inc/fx_eq.inc` (`P:$0040..$00E3`) | 164 | Stock-layout 3-band Stereo TPT EQ (`200 Hz` Low Shelf, `2.0 kHz` Mid Bell, `5.6 kHz` High Shelf, dirty-checked, True Bypass) |
-| `src/main.asm` | 19 | `main_block_loop` (`hi08_poll`, `Y_BLOCK_READY`, `fx_process_block`, `M_TCR1` profiler) |
-| `src/inc/hw_init.inc` | 209 | PLL, AAR0/1, ping-pong DMA0..4, ESAI, CODEC SPI, 1K Sine LUT |
-| `src/inc/hi08.inc` | 49 | Boot handshake, `Y_BOOT_READY`, polled HI08 bridge |
-| `src/inc/audio_io.inc` | 243 | Minimal `audio_isr` (~2.1% est. sil), stereo soft-clip TX0/1/2, LEDs |
-| `src/inc/voice_ctrl.inc` | 1,095 | `fs/16` control, ADSRs, 32 Factory LFOs, Osc Start Phase, Two-Tier CPU Guard (78%/87%), Part 1 Spread/Pan Mod, ZDF filter control |
-| `src/inc/osc_engine.inc` | 1,045 | 17 `DO #$10` block oscillator kernels + Flat-Top mipmaps + JP-8000 mix law |
-| `src/inc/filter_zdf.inc` | 221 | 24 dB Roland/Prophet 4-Pole ZDF Ladder + 12 dB Cytomic TPT SVF |
-| `src/inc/voice_audio.inc` | 290 | 8-voice `DO #$10` render, ZDF filter hook, stereo L/R amp ramp mix |
-| `src/inc/fx_dist.inc` | 226 | 2× Oversampled (96 kHz) Stereo Distortion (`+4096× / -2048×` extreme triode/diode soft-clip, squared 36 dB `X_DIST_COMP`, `-24..+12 dB` `X_DIST_OUTLVL`, 15 Hz DC blocker, True Bypass) |
-| **Total** | **3,649** | **`11`w tail + `74`w IVT pockets = `85`w remaining** |
+1. **Single-Source-of-Truth Versioning & Workflow Rules (`VERSION`, `docs/RULES.md`, `scripts/build_and_pack.py`):**
+   - `VERSION` (`1.1.0`) automatically updates the Global OS screen (`0x03502` `'XStation XOS'`, `0x0350F` `'     1.1.0 '`), ROM bootloader header (`0x001B8..0x001B9` = `09 00`), and `.syx` 5-byte `tag` (`00 09 00 00 00` → `RCVE 1.1.00`).
+   - Added 23 safe in-place LCD overrides in `config/lcd_overrides.json` for permanently bypassed FX blocks (Delay, Reverb, Chorus/Phaser, Compressor → `'no control'` / `'bypassed'`).
+2. **Phase A — Cycle & P-RAM Optimizations (P1–P8 partial, `-70` P-words):**
+   - **P1/P2 (`filter_zdf.inc`):** Eliminated `x:(r0+$00..$02)` spills in 12 dB SVF; parallelized 24 dB Ladder `s1..s4` MACs & 1-cycle pointer rewinds (`n0`/`n2`).
+   - **P3 (`voice_ctrl.inc`):** Replaced per-voice `mpy` pointer math with `r0/r3/r4/r5` stride stepping; shared `vc_mix_chk` helper; removed zero-stall `nop`s.
+   - **P4 (`fx_dist.inc` + `defs.inc`):** Replaced manual 8-word FIR copies with 4-aligned hardware modulo ring buffers (`m5=3`, `m1=3` at `Y:$1190/$1194/$119C/$11A0`); removed 4 dead `Y_FX_DIST_*` equates.
+   - **P5/P8 (`voice_audio.inc`, `audio_io.inc`):** Fused L/R amp ramp loop; pipelined `awb_scale_stereo`; branchless DMA half reload & single-mask `M_PRRC` LED clear (lazy DAX Port D init left untouched).
+   - **P6 (`fx_eq.inc`):** Moved 5 EQ constants into `X_EQ_CONSTS` (`X:$2200..$2204`) for 0-cycle parallel X-loads.
+   - **P7 (`osc_engine.inc`):** Hoisted `inc` in `ow9_mip_loop`, reused `fz_sat` in `osc_w10_wavefold`, shared colored noise preamble, removed zero-stall `nop`s.
+3. **Phase B — Newly Wired Synth Parameters (`+65` P-words):**
+   - **LFO 1 & 2 Delay / Fade-In + Mode:** Wired `VX_LFO1/2_MODE` (`+$54/+$5C`, bipolar/unipolar DC offset), `VX_LFO1/2_DELAY` (`+$55/+$5D`), and `VX_LFO1/2_DSYNC` (`+$56/+$5E`) using stock per-voice `VY_LFO1_DLY` (`+$0A`) & `VY_LFO2_DLY` (`+$0D`) with Fade-In (`bit 22/23`) and Gate Delay (`bit 16/19`) resets on Note-On.
+   - **Mixer Level Mod Depths:** Wired `VX_MIX_O1_M1` (`+$2B`, LFO 1), `VX_MIX_O1_M2` (`+$2C`, LFO 2), `VX_MIX_O2_MOD` (`+$29`, LFO 2), `VX_MIX_O3_MOD` (`+$27`, Env 2), `VX_MIX_N_MOD` (`+$2E`, LFO 1), and `VX_MIX_R_MOD` (`+$30`, LFO 1).
+   - **Part 1 Controllers Verified:** Confirmed from stock `dsp_stage2.asm` (`P:$0444`) that stock DSP smooths only `X:$0021..$0027` (`Y:$0062..$0068`) — existing Part 0 MW/AT/Breath smoother is 100% stock-exact.
 
 ---
 
-## 2. Verified CPU Benchmarks (`DSP56300Emu` × `1.36` Est. Silicon @ 48 kHz = `3,625` cyc/sample)
+## 2. P-Word Breakdown (v1.0.0 → Phase A → v1.1.0 Phase B)
 
-### Synth Core (Stage 3 Hardware-Verified)
-- `audio_isr` overhead: **`2.1%`** | True Idle (0 voices): **`5.1%`**
-- `8v O1=SSAW5 + 12 dB SVF Lin`: **`55.7%`** | `8v O1=SSAW5 + 24 dB NL Drive`: **`73.7%`**
-- `8v O1+O2=SSAW5 + 24 dB NL Drv`: **`93.1%`** (bounded cleanly by Two-Tier CPU Guard @ 78% / 87%)
+- **Total P-RAM Footprint:** **`3,644 / 3,660` P-words (`99.6%`)** — **`16`w tail + `30`w in `P:$00E2..$00FF` + `46`w in `P:$0010..$003D` = `92` P-words free** (`0` undecoded words in Ghidra `helloworld_verified.asm`).
 
-### Stage 4 Stereo FX (`Distortion → EQ` on `Y_MIX_BUF_L/R[16]`)
-- **True Bypass (`Dist=0, OutLvl=0 dB, EQ=0`):** `3.5` emu cyc/s (**`0.13%`** est. silicon) — bit-exact untouched
-- **Bypassed + Output Level Trim (`Dist=0, OutLvl!=0 dB`):** `11.9` emu cyc/s (**`0.45%`** est. silicon)
-- **2× OS Stereo Distortion Active (`1×..4,096×`, 96 kHz):** `207.6` emu cyc/s (**`7.79%`** est. silicon)
-- **3-Band Stereo TPT EQ Active:** `128.2` emu cyc/s (**`4.81%`** est. silicon)
-- **Distortion + EQ Both Active:** **`~12.6%`** est. silicon (`8v SSAW5 + 12 dB SVF + Dist + EQ` ≈ **`68.3%`**; `8v SSAW5 + 24 dB NL + Dist + EQ` ≈ **`86.3%`**)
+| Module | v1.0.0 | Phase A | v1.1.0 (Phase B) | Net Delta |
+|---|---:|---:|---:|---:|
+| `src/main.asm` | 19 | 19 | 19 | 0 |
+| `src/inc/fx_eq.inc` (`P:$0040..$00E1`) | 164 | 162 | 162 | -2 |
+| `src/inc/hw_init.inc` | 209 | 209 | 209 | 0 |
+| `src/inc/hi08.inc` | 49 | 49 | 49 | 0 |
+| `src/inc/audio_io.inc` | 243 | 223 | 223 | -20 |
+| `src/inc/voice_ctrl.inc` | 1,095 | 1,064 | 1,120 | +25 |
+| `src/inc/osc_engine.inc` | 1,045 | 1,024 | 1,033 | -12 |
+| `src/inc/filter_zdf.inc` | 221 | 218 | 218 | -3 |
+| `src/inc/voice_audio.inc` | 290 | 295 | 295 | +5 |
+| `src/inc/fx_dist.inc` | 226 | 226 | 226 | 0 |
+| **Total (incl. IVT)** | **3,649** | **3,579** | **3,644** | **-5** |
 
 ---
 
-## 3. Open Areas & Ideas for Future Edits (Post-v1.0)
+## 3. DSP56300Emu Benchmarks (`×1.36` Est. Silicon @ 48 kHz = `3,625` cyc/sample)
 
-1. **Distortion Character Tuning (if desired after further hardware testing):**
-   - Current `+4096× / -2048×` asymmetric soft-clipper (`fx_dist.inc`) has `11`w tail + `74`w IVT pockets free; if a second wavefolding/fuzz character or pre-EQ tilt is ever wanted, ~120–150 P-words can also be reclaimed by deduplicating `voice_ctrl.inc` Env/LFO loops and `audio_io.inc` TX scaling.
-2. **Audio In 1/2 Hardware Monitor & Preamp Latch:**
-   - Audio Input FX (Part 0 `X:$04A6..$04E1`) remains intentionally excluded, but dry Audio In 1/2 monitor mix + preamp relay/PGA latch (`Y:$0045..$0047` → `X:$020000` + `HDR`) could be wired into `audio_io.inc` if external audio passthrough is needed later.
-3. **P-RAM Pocket Hygiene:**
-   - Remember that `fx_eq.inc` lives in `P:$0040..$00E3` (`28` words free before `P:$0100`) and `fx_dist.inc` sits at the end of `P:$0100..$0E4B` (`11` words free before `P:$0E4C`). Always watch `build_and_pack.py` P-budget output when editing either file.
+| Scenario | v1.0.0 | Phase A | v1.1.0 (Phase B) | Net Delta |
+|---|---:|---:|---:|---:|
+| Idle (0v, FX off) | 116.2 cyc/s (4.36%) | 99.8 cyc/s (3.74%) | **99.8 cyc/s (3.74%)** | **-16.4 cyc/s (-0.62%)** |
+| 8v SSAW5 + 12 dB SVF Lin | 1052.5 cyc/s (39.49%) | 1021.6 cyc/s (38.33%) | **1054.1 cyc/s (39.55%)** | +1.6 cyc/s (+0.06%) |
+| 8v SSAW5 + 24 dB Lad NL + Dist + EQ | 1862.9 cyc/s (69.89%) | 1818.5 cyc/s (68.23%) | **1851.0 cyc/s (69.44%)** | **-11.9 cyc/s (-0.45%)** |
+| FX Only: 2× OS Distortion | 207.8 cyc/s (7.80%) | 184.3 cyc/s (6.91%) | **184.3 cyc/s (6.91%)** | **-23.5 cyc/s (-0.89%)** |
+| FX Only: 3-Band TPT EQ | 128.6 cyc/s (4.83%) | 120.6 cyc/s (4.53%) | **120.6 cyc/s (4.53%)** | **-8.0 cyc/s (-0.30%)** |
+
+---
+
+## 4. Next Step — Hardware Verification Gate
+- Flash **`dist/xstation_xos_v1.1.0.syx`** (Grand Checksum `0x038F2C3A4`) onto physical X-Station hardware.
+- Verify:
+  1. SysEx flash screen shows **`RCVE 1.1.00`**.
+  2. Global screen shows **`XStation XOS`** / **`1.1.0`**.
+  3. Bypassed FX menus (Delay/Reverb/Chorus/Compressor) show **`no control`** / **`bypassed`**; Distortion & EQ remain active and clean.
+  4. LFO 1/2 Delay (Fade-In & Gate Delay), LFO Unipolar Mode, and Mixer Level Mods respond cleanly with zero glitches or overruns.
+- **Only after hardware sign-off:** merge `dev` and push the clean `Cleanroom/` split to `x-os` `main`.

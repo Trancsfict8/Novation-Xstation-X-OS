@@ -873,13 +873,19 @@ boot_init_osc_tables:
         move    x0,x:(r2)+
 bio_ss_rat_end:
 
-        ; 3. Initialize staggered deterministic Supersaw phases & safe default ptrs
+        ; 3. Initialize staggered deterministic Supersaw phases, safe ptrs & LFO delay=1.0
         move    #>X_VSTATE_BASE,r5
         move    #>X_VSTATE_STRIDE,n5
+        move    #>Y_VOICE_BASE,r4
+        move    #>Y_VOICE_STRIDE,n4
         move    #>$333333,x1               ; 1/5 cycle phase stagger
         move    #>osc_w0_sine,y0           ; Safe default handler ptr
         move    #>X_MIP_CLEAN,y1           ; Safe default mipmap ptr
         do      #$08,bio_ss_ph_v_end
+        move    #>$7fffff,x0               ; Full-scale default LFO delay/fade (1.0)
+        move    x0,y:(r4+VY_LFO1_DLY)
+        move    x0,y:(r4+VY_LFO2_DLY)
+        move    (r4)+n4
         move    y0,x:(r5+VS_WAVE1)
         move    y0,x:(r5+VS_WAVE2)
         move    y0,x:(r5+VS_WAVE3)
