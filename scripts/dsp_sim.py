@@ -744,6 +744,166 @@ def run_checks(wav_dir: Path | None = None) -> None:
     if wav_dir:
         write_wav_16(wav_dir / "fdn_reverb_ir.wav", tail)
 
+    # 7. Stage 4: 2x Oversampled Stereo Distortion (96 kHz, 1x..512x + Comp + OutLvl) & 3-Band TPT EQ
+    def run_dist_2x_q23(samples: list[int], drive_q23: int, comp_q23: int = 0x680000, outlvl_q23: int = 0x1FF600) -> list[int]:
+        if drive_q23 <= 0:
+            if outlvl_q23 == 0 or outlvl_q23 == 0x1FF600:
+                return list(samples)
+            return [sat24(qmul(x, outlvl_q23) << 2) for x in samples]
+        d2 = qmul(drive_q23, drive_q23)
+        d_curve = sat24(qmul(drive_q23, 0x133333) + qmul(d2, 0x6CCCCD))
+        g_in_q11 = sat24(0x000800 + qmul(d_curve, 0x7FF800))
+        inv_d = 0x7FFFFF - drive_q23
+        inv_d2 = qmul(inv_d, inv_d)
+        inv_d4 = qmul(inv_d2, inv_d2)
+        c_curve = 0x7FFFFF - inv_d4
+        comp_raw = max(0x080000, 0x7FFFFF - qmul(c_curve, comp_q23))
+        comp_g = qmul(comp_raw, comp_raw)
+        ol = outlvl_q23 if outlvl_q23 != 0 else 0x1FF600
+        if ol < 0x1FF600:
+            ol_lin = sat24(ol << 2)
+            ol = qmul(ol_lin, ol_lin) >> 2
+        g_out_q21 = qmul(comp_g, ol)
+
+        def clip96(u: int) -> int:
+            v = qmul(u, g_in_q11) << 12
+            if v < 0:
+                v >>= 1
+            s = sat24(v)
+            s2 = qmul(s, s)
+            s3 = qmul(s2, s)
+            return sat24(s + (s >> 1) - (s3 >> 1))
+
+        x1 = x2 = x3 = we1 = we2 = wo1 = wo2 = wo3 = dc_x1 = dc_y1 = 0
+        out = []
+        for x0 in samples:
+            u_even = x1
+            u_odd = sat24(
+                qmul(0x480000, x1) + qmul(0x480000, x2)
+                - qmul(0x080000, x0) - qmul(0x080000, x3)
+            )
+            x3, x2, x1 = x2, x1, x0
+            w_odd = clip96(u_odd)
+            w_even = clip96(u_even)
+            y_raw = sat24(
+                qmul(0x400000, we2)
+                + qmul(0x240000, wo1) + qmul(0x240000, wo2)
+                - qmul(0x040000, w_odd) - qmul(0x040000, wo3)
+            )
+            we2, we1 = we1, w_even
+            wo3, wo2, wo1 = wo2, wo1, w_odd
+            y_sc = qmul(y_raw, g_out_q21)
+            y_dc = sat24(y_sc - dc_x1 + qmul(dc_y1, 0x7FC000))
+            dc_x1, dc_y1 = y_sc, y_dc
+            out.append(sat24(y_dc << 2))
+        return out
+
+    def dft_mag_db(buf: list[int], freq_hz: float, fs: float = 48000.0) -> float:
+        n = len(buf)
+        w = 2.0 * math.pi * freq_hz / fs
+        re = sum((buf[i] / Q23_ONE) * math.cos(w * i) for i in range(n))
+        im = sum((buf[i] / Q23_ONE) * math.sin(w * i) for i in range(n))
+        mag = 2.0 * math.hypot(re, im) / n
+        return 20.0 * math.log10(max(mag, 1e-9))
+
+    # 7a. Quiet -46 dBFS single voice (0.005 peak) extreme 4096x distortion + DC blocker check
+    n_test = 4800
+    sine_1k = [f2q(0.005 * math.sin(2.0 * math.pi * 1000.0 * i / FS_DEFAULT)) for i in range(n_test)]
+    dist_75 = run_dist_2x_q23(sine_1k, f2q(0.75), comp_q23=0x680000, outlvl_q23=0x1FF600)
+    steady = dist_75[2400:]
+    dc_off = abs(sum(steady) / len(steady)) / Q23_ONE
+    h1_db = dft_mag_db(steady, 1000.0)
+    h2_db = dft_mag_db(steady, 2000.0)
+    h3_db = dft_mag_db(steady, 3000.0)
+    assert dc_off < 1e-3, f"Distortion DC blocker failed: DC={dc_off:.6f}"
+    assert (h3_db - h1_db) > -10.5, f"Extreme 3rd harmonic too weak on -46dBFS voice: H3-H1={h3_db - h1_db:.1f} dB"
+    # Silence zero-step check
+    sil_out = run_dist_2x_q23([0] * 256, f2q(0.95))
+    assert max(abs(v) for v in sil_out) <= 4, f"Non-zero silence output: {max(abs(v) for v in sil_out)}"
+
+    # 7b. Compensation (X_DIST_COMP: 36 dB) & Output Level (X_DIST_OUTLVL: 36 dB) range verification
+    def rms_db(buf: list[int]) -> float:
+        return 20.0 * math.log10(max(math.sqrt(sum((v / Q23_ONE) ** 2 for v in buf) / len(buf)), 1e-9))
+
+    c_lo = rms_db(run_dist_2x_q23(sine_1k, f2q(0.99), comp_q23=0x400000)[2400:])
+    c_hi = rms_db(run_dist_2x_q23(sine_1k, f2q(0.99), comp_q23=0x7F0000)[2400:])
+    assert (c_lo - c_hi) > 34.0, f"Comp range too narrow: {c_lo:.1f} vs {c_hi:.1f} dB"
+    o_lo = rms_db(run_dist_2x_q23(sine_1k, f2q(0.99), comp_q23=0x600000, outlvl_q23=0x080A00)[2400:])
+    o_hi = rms_db(run_dist_2x_q23(sine_1k, f2q(0.99), comp_q23=0x600000, outlvl_q23=0x7F6600)[2400:])
+    assert 34.0 < (o_hi - o_lo) < 38.0, f"Output Level range mismatch: {o_lo:.1f}..{o_hi:.1f} dB"
+
+    # 7c. 2x oversampling aliasing suppression vs 1x on bright 7 kHz sine (5*7k=35k -> folds to 13k)
+    sine_7k = [f2q(0.02 * math.sin(2.0 * math.pi * 7000.0 * i / FS_DEFAULT)) for i in range(n_test)]
+    y_2x = run_dist_2x_q23(sine_7k, f2q(0.90))[2400:]
+    d90 = f2q(0.90)
+    dc90 = sat24(qmul(d90, 0x133333) + qmul(qmul(d90, d90), 0x6CCCCD))
+    g90 = sat24(0x000800 + qmul(dc90, 0x7FF800))
+    y_1x = []
+    for x0 in sine_7k[2400:]:
+        v = qmul(x0, g90) << 12
+        if v < 0:
+            v >>= 1
+        s = sat24(v)
+        s3 = qmul(qmul(s, s), s)
+        y_1x.append(sat24(s + (s >> 1) - (s3 >> 1)))
+    alias_2x = dft_mag_db(y_2x, 13000.0) - dft_mag_db(y_2x, 7000.0)
+    alias_1x = dft_mag_db(y_1x, 13000.0) - dft_mag_db(y_1x, 7000.0)
+    assert alias_2x < alias_1x - 10.0, f"2x OS did not suppress 13 kHz alias: 2x={alias_2x:.1f} vs 1x={alias_1x:.1f}"
+    print(
+        f"PASS: Stage 4 2x OS 4096x Distortion verified (H2={h2_db-h1_db:.1f} dBc, H3={h3_db-h1_db:.1f} dBc, "
+        f"DC={dc_off:.2e}, Comp={c_lo-c_hi:.1f} dB, OutLvl={o_hi-o_lo:.1f} dB, 13kHz alias {alias_1x:.1f} -> {alias_2x:.1f} dBc)"
+    )
+
+    # 7d. Stage 4 Stock-Layout 3-Band Stereo TPT EQ response check
+    def run_eq_q23(samples: list[int], bass_raw: int, treb_raw: int, mid_raw: int) -> list[int]:
+        if (bass_raw | treb_raw | mid_raw) == 0:
+            return list(samples)
+        kb = bass_raw if bass_raw >= 0 else qmul(bass_raw, 0x600000)
+        kt = treb_raw if treb_raw >= 0 else qmul(treb_raw, 0x600000)
+        km = mid_raw if mid_raw >= 0 else qmul(mid_raw, 0x600000)
+        s_lo = s_hi = ic1 = ic2 = 0
+        out = []
+        for x in samples:
+            v_lo = qmul(sat24(x - s_lo), 0x01A76A)
+            lp = sat24(v_lo + s_lo)
+            s_lo = sat24(lp + v_lo)
+
+            v_hi = qmul(sat24(x - s_hi), 0x238160)
+            lp_h = sat24(v_hi + s_hi)
+            s_hi = sat24(lp_h + v_hi)
+            hp = sat24(x - lp_h)
+
+            v3 = sat24(x - ic2)
+            v1 = sat24(qmul(ic1, 0x6F6716) + qmul(v3, 0x0EAA9C))
+            v2 = sat24(ic2 + qmul(ic1, 0x0EAA9C) + qmul(v3, 0x01EE4E))
+            ic1 = sat24((v1 << 1) - ic1)
+            ic2 = sat24((v2 << 1) - ic2)
+
+            acc = qmul(kb, lp) + qmul(kt, hp) + qmul(km, v1)
+            out.append(sat24(x + (acc << 1)))
+        return out
+
+    def eq_gain_at(freq_hz: float, b: int, t: int, m: int) -> float:
+        s = [f2q(0.20 * math.sin(2.0 * math.pi * freq_hz * i / FS_DEFAULT)) for i in range(4800)]
+        y = run_eq_q23(s, b, t, m)
+        return dft_mag_db(y[2400:], freq_hz) - dft_mag_db(s[2400:], freq_hz)
+
+    b_boost = eq_gain_at(60.0, 0x7E0000, 0, 0)
+    b_cut = eq_gain_at(60.0, -0x400000, 0, 0)
+    m_boost = eq_gain_at(2000.0, 0, 0, 0x7E0000)
+    m_cut = eq_gain_at(2000.0, 0, 0, -0x400000)
+    t_boost = eq_gain_at(14000.0, 0, 0x7E0000, 0)
+    t_cut = eq_gain_at(14000.0, 0, -0x400000, 0)
+    assert 8.0 < b_boost < 10.5 and -12.5 < b_cut < -8.0, f"Bass shelf out of range: {b_boost:.1f}/{b_cut:.1f}"
+    assert 8.5 < m_boost < 10.5 and -12.5 < m_cut < -10.5, f"Mid bell out of range: {m_boost:.1f}/{m_cut:.1f}"
+    assert 8.0 < t_boost < 10.5 and -12.5 < t_cut < -8.0, f"Treble shelf out of range: {t_boost:.1f}/{t_cut:.1f}"
+    print(
+        f"PASS: Stage 4 3-Band TPT EQ verified "
+        f"(Bass 60Hz: {b_cut:+.1f}/{b_boost:+.1f} dB, "
+        f"Mid 2kHz: {m_cut:+.1f}/{m_boost:+.1f} dB, "
+        f"Treble 14kHz: {t_cut:+.1f}/{t_boost:+.1f} dB)"
+    )
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Q23 DSP56367 algorithm reference simulator")

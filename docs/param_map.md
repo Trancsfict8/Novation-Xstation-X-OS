@@ -47,9 +47,9 @@ Written by H8S `0x13AC2..0x14248` with **no active-voice check** — stride `$3C
 | `0x04AF` | `X:$04AF` | `$000000..$7FFFFF` | `0x13C32` | **Distortion Level** (`er6+0x2A`) |
 | `0x04B1` | `X:$04B1` | `$3C0000..$780000` | `0x13C8A` | **Distortion Compensation / Output** (`er6+0x2B`) |
 | `0x04B5` | `X:$04B5` | 24-bit signed | `0x13D2C` | **EQ / Output Level** (`er6+0x2C`) |
-| `0x04B6` | `X:$04B6` | `$C00000..$7E0000` | `0x13D4A` | **EQ Bass** (`er6+0x30`) |
-| `0x04B7` | `X:$04B7` | `$C00000..$7E0000` | `0x13D68` | **EQ Mid** (`er6+0x31`) |
-| `0x04B8` | `X:$04B8` | `$C00000..$7E0000` | `0x13D86` | **EQ Treble** (`er6+0x32`) |
+| `0x04B6` | `X:$04B6` (`+$3C` = `X:$04F2`) | `$C00000..$7E0000` | `0x13D46` | **EQ Bass** (`er6+0x30`, `0` = 0 dB, 200 Hz Low Shelf) |
+| `0x04B7` | `X:$04B7` (`+$3C` = `X:$04F3`) | `$C00000..$7E0000` | `0x13D64` | **EQ Treble** (`er6+0x31`, `0` = 0 dB, 5.6 kHz High Shelf — verified DSP `P:$0D1C`) |
+| `0x04B8` | `X:$04B8` (`+$3C` = `X:$04F4`) | `$C00000..$7E0000` | `0x13D82` | **EQ Mid Range** (`er6+0x32`, `0` = 0 dB, 2.0 kHz Mid Bell — verified DSP `P:$0D26`) |
 | `0x04B9` | `X:$04B9` | 24-bit rate | `0x13DE8` | **Chorus Rate** (`er6+0x16`) |
 | `0x04BB` | `X:$04BB` | `0` or `1` | `0x13DFE` | **Chorus / Phaser Type** (`er6+0x15`) |
 | `0x04BC` | `X:$04BC` | 24-bit depth | `0x13E1C/76` | **Chorus Mod Depth** (`er6+0x17`) |

@@ -24,6 +24,12 @@
         jsr     >audio_isr              ; ESAI Transmit Last Slot Interrupt (TLIE)
 
 ; =============================================================================
+; Stage 4 Stereo EQ in Unused Flash-Backed IVT Pocket (P:$0040 .. P:$00FF)
+; =============================================================================
+        org     P:$0040
+        include "inc/fx_eq.inc"
+
+; =============================================================================
 ; Boot Entry & Modular Engine Includes (P:$0100 ..)
 ; =============================================================================
         org     P:$0100
@@ -35,6 +41,7 @@ start:
         include "inc/osc_engine.inc"
         include "inc/filter_zdf.inc"
         include "inc/voice_audio.inc"
+        include "inc/fx_dist.inc"
 
 ; =============================================================================
 ; Main 16-Sample Ping-Pong Audio & Continuous HI08 Dispatch Loop
@@ -57,6 +64,9 @@ main_block_loop:
 
         ; 2. Render 8 polyphonic voices (16 samples) into Y_MIX_BUF_L/R
         jsr     <render_block_8_voices
+
+        ; 2b. Stage 4 Stereo FX: 2x Oversampled Distortion -> 3-Band TPT EQ (True Bypass)
+        jsr     <fx_process_block
 
         ; 3. Soft-clip limiter, Main/Phones vol ramp -> inactive TX0/1/2 + LEDs
         jsr     <audio_write_block

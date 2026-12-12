@@ -1,0 +1,188 @@
+; =============================================================================
+; Stage 4: Stock-Layout 3-Band Stereo TPT EQ (src/inc/fx_eq.inc)
+; =============================================================================
+; Placed in unused IVT pocket (P:$0040..$00FF, 192 words available).
+; Wired to stock Part 1 Synth FX EQ parameters (verified H8S 0x13D46..0x13D82):
+;   - X_EQ_BASS   (X:$04F2): Low Shelf @ 200 Hz  (1-pole TPT, G_lo=$01A76A)
+;   - X_EQ_TREBLE (X:$04F3): High Shelf @ 5.6 kHz (1-pole TPT, G_hi=$238160)
+;   - X_EQ_MID    (X:$04F4): Mid Bell @ 2.0 kHz  (Q=1.0 Cytomic TPT SVF)
+;
+; True Bypass: when (X_EQ_BASS | X_EQ_TREBLE | X_EQ_MID) == 0, skips completely
+; (0 audio-rate cycles). Coefficients recomputed at block rate (fs/16) ONLY
+; when parameters change. All state & coeffs live in 0-wait internal Y-RAM.
+; =============================================================================
+
+fx_eq_block:
+        ; --- True Bypass check: skip completely when all 3 bands are 0 dB ---
+        move    x:>X_EQ_BASS,a
+        move    x:>X_EQ_TREBLE,x0
+        or      x0,a
+        move    x:>X_EQ_MID,x0
+        or      x0,a
+        jne     <fxeq_active
+        rts
+
+fxeq_active:
+        ; --- Dirty check: recompute half-gains only when any EQ knob changes ---
+        move    x:>X_EQ_BASS,a
+        move    y:>Y_FX_EQ_LAST_B,x0
+        cmp     x0,a
+        jne     <fxeq_recalc
+        move    x:>X_EQ_TREBLE,a
+        move    y:>Y_FX_EQ_LAST_T,x0
+        cmp     x0,a
+        jne     <fxeq_recalc
+        move    x:>X_EQ_MID,a
+        move    y:>Y_FX_EQ_LAST_M,x0
+        cmp     x0,a
+        jeq     <fxeq_run
+
+fxeq_recalc:
+        move    x:>X_EQ_BASS,a
+        move    a,y:>Y_FX_EQ_LAST_B
+        jsr     <fxeq_scale_k
+        move    a,y:>Y_FX_EQ_KB
+
+        move    x:>X_EQ_TREBLE,a
+        move    a,y:>Y_FX_EQ_LAST_T
+        jsr     <fxeq_scale_k
+        move    a,y:>Y_FX_EQ_KT
+
+        move    x:>X_EQ_MID,a
+        move    a,y:>Y_FX_EQ_LAST_M
+        jsr     <fxeq_scale_k
+        move    a,y:>Y_FX_EQ_KM
+
+fxeq_run:
+        ; Load half-gains into zero-page Y_TMP0..Y_TMP2 for 1-cycle loop access
+        move    y:>Y_FX_EQ_KB,x0
+        move    x0,y:<Y_TMP0
+        move    y:>Y_FX_EQ_KT,x0
+        move    x0,y:<Y_TMP1
+        move    y:>Y_FX_EQ_KM,x0
+        move    x0,y:<Y_TMP2
+
+        ; Process Left channel (Y_MIX_BUF_L[16], state Y_FX_EQ_L[4])
+        move    #>Y_MIX_BUF_L,r4
+        move    #>Y_FX_EQ_L,r5
+        nop
+        nop
+        jsr     <fx_eq_ch
+
+        ; Process Right channel (Y_MIX_BUF_R[16], state Y_FX_EQ_R[4])
+        move    #>Y_MIX_BUF_R,r4
+        move    #>Y_FX_EQ_R,r5
+        nop
+        nop
+        jsr     <fx_eq_ch
+        rts
+
+; -----------------------------------------------------------------------------
+; Helper: scale signed H8S EQ gain a ([-0.50 .. +0.984]) -> half-gain k/2
+;   Boost (>= 0): k/2 = a         -> 2*(k/2) in [0, +1.97]  (+9.5 dB max)
+;   Cut   (<  0): k/2 = 0.75 * a  -> 2*(k/2) in [-0.75, 0]  (-12.0 dB max)
+; -----------------------------------------------------------------------------
+fxeq_scale_k:
+        tst     a
+        jge     <fxeq_sk_done
+        move    a,x0
+        move    #>$600000,y0            ; 0.75
+        mpy     x0,y0,a
+fxeq_sk_done:
+        rts
+
+; -----------------------------------------------------------------------------
+; Shared mono 16-sample in-place 3-band TPT EQ kernel
+;   In: r4 = Y_MIX_BUF_L/R, r5 = Y_FX_EQ_L/R (4 words: s_lo, s_hi, ic1, ic2)
+;       Y_TMP0=k_lo/2, Y_TMP1=k_hi/2, Y_TMP2=k_mid/2
+; -----------------------------------------------------------------------------
+fx_eq_ch:
+        move    r5,r6                   ; Save state base for writeback
+        move    #>Y_TMP6,r2
+        nop
+        nop
+        do      #$04,fxeq_ld_st
+        move    y:(r5)+,x0
+        move    x0,y:(r2)+
+fxeq_ld_st:
+
+        do      #$10,fxeq_loop_end
+        move    y:(r4),a                ; a = x
+        move    a,y:<Y_TMP3             ; save x
+
+        ; 1. Low Shelf @ 200 Hz (1-pole TPT, G_lo = $01A76A)
+        move    y:<Y_TMP6,x1            ; s_lo
+        sub     x1,a                    ; x - s_lo
+        move    a,x0
+        move    #>$01a76a,y0            ; G_lo
+        mpy     x0,y0,a                 ; v = (x - s_lo) * G_lo
+        move    a,x0
+        add     x1,a                    ; lp = v + s_lo
+        move    a,y:<Y_TMP4             ; save lp
+        add     x0,a                    ; s_lo_new = lp + v
+        move    a,y:<Y_TMP6
+
+        ; 2. High Shelf @ 5.6 kHz (1-pole TPT, G_hi = $238160)
+        move    y:<Y_TMP3,a             ; x
+        move    y:<Y_TMP7,x1            ; s_hi
+        sub     x1,a                    ; x - s_hi
+        move    a,x0
+        move    #>$238160,y0            ; G_hi
+        mpy     x0,y0,a                 ; v = (x - s_hi) * G_hi
+        move    a,x0
+        add     x1,a                    ; lp_h = v + s_hi
+        move    a,y1
+        add     x0,a                    ; s_hi_new = lp_h + v
+        move    a,y:<Y_TMP7
+        move    y:<Y_TMP3,a             ; x
+        sub     y1,a                    ; hp = x - lp_h
+        move    a,y:<Y_TMP5             ; save hp
+
+        ; 3. Mid Bell @ 2.0 kHz, Q=1.0 (Cytomic TPT SVF)
+        move    y:<Y_TMP3,a             ; x
+        move    y:<Y_TMP9,x1            ; ic2
+        sub     x1,a                    ; v3 = x - ic2
+        move    a,x0                    ; x0 = v3
+        move    y:<Y_TMP8,x1            ; x1 = ic1
+        move    #>$6f6716,y0            ; a1 = 0.870333
+        mpy     x1,y0,a                 ; a1 * ic1
+        move    #>$0eaa9c,y1            ; a2 = 0.114582
+        mac     x0,y1,a                 ; v1 = a1*ic1 + a2*v3 (unity BP)
+        move    a,y0                    ; y0 = v1
+        asl     a                       ; 2 * v1
+        sub     x1,a                    ; ic1_new = 2*v1 - ic1
+        move    a,y:<Y_TMP8
+
+        move    y:<Y_TMP9,b             ; ic2
+        mac     x1,y1,b                 ; ic2 + a2*ic1 (y1 = a2)
+        move    #>$01ee4e,y1            ; a3 = 0.015085
+        mac     x0,y1,b                 ; v2 = ic2 + a2*ic1 + a3*v3
+        asl     b                       ; 2 * v2
+        move    y:<Y_TMP9,x1            ; old ic2
+        sub     x1,b                    ; ic2_new = 2*v2 - ic2
+        move    b,y:<Y_TMP9
+
+        ; 4. Combine in 56-bit accumulator: y = x + 2*(k_lo/2*lp + k_hi/2*hp + k_mid/2*v1)
+        move    y:<Y_TMP2,x1            ; k_mid/2 (y0 still = v1!)
+        mpy     x1,y0,a
+        move    y:<Y_TMP4,x0            ; lp
+        move    y:<Y_TMP0,y0            ; k_lo/2
+        mac     x0,y0,a
+        move    y:<Y_TMP5,x0            ; hp
+        move    y:<Y_TMP1,y0            ; k_hi/2
+        mac     x0,y0,a
+        asl     a                       ; * 2 (56-bit headroom!)
+        move    y:<Y_TMP3,x0            ; x
+        add     x0,a                    ; x + EQ delta
+        move    a,y:(r4)+               ; Store saturated 24-bit result
+fxeq_loop_end:
+
+        ; Save updated filter states back to Y_FX_EQ_L/R
+        move    #>Y_TMP6,r2
+        nop
+        nop
+        do      #$04,fxeq_st_st
+        move    y:(r2)+,x0
+        move    x0,y:(r6)+
+fxeq_st_st:
+        rts

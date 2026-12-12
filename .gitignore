@@ -1,7 +1,20 @@
-# Generated build artifacts & local factory firmware binary
+# Stock Novation factory firmware & extracted proprietary ROM dumps (NEVER commit)
+XS3003 OS.syx
+*XS3003*.syx
+*.syx
+stock_rom.bin
+*stock_rom*
+stock_dsp*.bin
+
+# Build artifacts & generated firmware images
 build/
 dist/
-XS3003 OS.syx
+dist/*.syx
+*.log
+
+# Local vendor / IDE / tool scratch directories
+microsoft/
+Microsoft/
 
 # Python & OS caches
 __pycache__/

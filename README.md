@@ -1,0 +1,92 @@
+# Novation X-Station X-OS
+
+A clean-room, open-source **Motorola DSP56367** synthesis and effects engine for the **Novation X-Station** (`XS3003 OS`). X-OS replaces the entire 3,660-word Stage 2 DSP audio engine from scratch while leaving the factory H8S/2320 host OS executable code untouched—preserving every knob, button, MIDI CC, patch slot, and LCD workflow.
+
+---
+
+## What Changed From Stock (`XS3003 OS`)
+
+| Subsystem | Stock `XS3003 OS` | **X-Station X-OS (v1.0)** |
+|---|---|---|
+| **Audio Engine Architecture** | Sample-by-sample ISR | **16-sample ping-pong ESAI DMA block engine** (`0.33 ms` latency @ 48 kHz) with minimal 2.1% ISR overhead |
+| **Oscillators (8-Voice Poly)** | Basic VA + static ROM waves | **17-slot modern oscillator engine**: PolyBLEP Saw/PWM, PolyBLAMP Triangle, **JP-8000 5-Saw Supersaw**, **Virus TI-style Fat Saw**, West-Coast Wavefolder, Thru-Zero Linear FM, 5 Morphing Spectral Wavetables, Hard Sync, Ring Mod |
+| **Anti-Aliasing** | Static tables | **Flat-Top (Top-20%) 8-band mipmaps** + `< 187.5 Hz` naive-saw bypass + tightened octave crossover (`< 0.18 dB` seam) |
+| **Filter** | Stock digital filter | **Zero-Delay Feedback (ZDF) Nonlinear Filter**: 24 dB Roland/Prophet 4-pole Ladder + 12 dB Cytomic TPT SVF (LP/BP/HP) with unity-gain feedback overdrive and zero high-frequency limit cycles |
+| **Stereo Imaging** | Standard Pan Mod | Standard Pan Mod + **Spread Mode** (`Pan Mod Rate == 0` & `Sync == Off` spreads alternating voices continuously L/R + live `'  0-Spread Mode-'` LCD label) |
+| **Overload Protection** | Fixed | **Two-Tier Dynamic CPU Guard** (`78% / 87%` via hardware `M_TCR1`) prevents audio crackles on worst-case 8-voice chords |
+| **FX Engine** | Multi-FX (Input + Synth) | **Focused Synth Part 1 FX**: **2× Oversampled (96 kHz) Asymmetric Stereo Distortion** (`+72 dB` drive, 36 dB Comp, 36 dB Output Level, 15 Hz DC blocker) → **3-Band Stereo TPT EQ**, both with True Bypass |
+
+> **Why Delay, Chorus, Reverb, and Audio Input 2 (Part 0) FX Are Excluded:**  
+> The DSP56367 Stage 2 slot is strictly capped at **3,660 P-words** and **3,625 cycles/sample @ 48 kHz**. X-OS intentionally dedicates that P-RAM and cycle budget to **8-voice modern oscillators, true ZDF nonlinear filtering, and 96 kHz 2× oversampled stereo distortion + stereo TPT EQ** rather than spreading it thin across time-based FX or external input FX.
+
+---
+
+## Feature List
+
+- **Oscillators (Waves `0..16`, with LCD wave-name overrides):**
+  - `0` Sine · `1` PolyBLAMP Phase-Tilt Triangle · `2` PolyBLEP Saw · `3` PolyBLEP PWM (5–95%)
+  - `4..7` 24-bit Galois LFSR White / HP / BP / HBP Noise
+  - `8` **SSAW5** (JP-8000 5-Saw Supersaw with JP-8000 mix law & fundamental HPF on Osc 1 & 2)
+  - `9` **VIRUS SAW** (Always-on slowly beating dual-saw with subtle parabolic ramp tilt)
+  - `10` **WAVEFOLD** (West-Coast 3-pass wavefolder) · `11` **THRU-Z FM** (2-op Thru-Zero Linear FM)
+  - `12..16` **Morphing Spectral Wavetables** (`WT:GLASS`, `WT:VOCAL`, `WT:BRASS`, `WT:METAL`, `WT:ACID`) in external SRAM
+  - Sub-sample **Hard Sync** (Osc 2 → Osc 1), **Ring Mod** (Osc 1 × Osc 2), Osc 2 → Osc 3 **TZFM**, and stock-matched **Osc Start Phase** reset.
+- **ZDF Nonlinear Filter:**
+  - **24 dB/oct** Roland/Prophet 4-pole ZDF Ladder (LP/BP/HP) with exact `(1 - G) * S` TPT feedback, Q21 pre-division headroom, and conditional linear/nonlinear overdrive.
+  - **12 dB/oct** Cytomic TPT SVF (LP/BP/HP) with high-frequency resonance taming above ~11 kHz.
+  - Exact stock cutoff span (`19.5 Hz .. 17.5 kHz`), 10.7 ms cutoff knob smoother, and instant Note-On keytrack snap.
+- **Modulation, LFOs & Spread Mode:**
+  - Dual ADSRs with click-free retrigger/voice-steal pickup and full H8S readback compatibility.
+  - All **32 Factory LFO shapes** (free rate + MIDI tempo sync + S&H).
+  - **Spread Mode** on Part 1 Pan Mod (`Rate == 0`, `Sync == Off`): `Depth 0 → 127` smoothly widens alternating voices from mono to hard L/R.
+- **Stereo FX (Synth Part 1, `Distortion → EQ`):**
+  - **2× Oversampled (96 kHz) Stereo Distortion:** 4-tap linear-phase symmetric halfband FIR up/downsampling (`15.9 dB` 13 kHz alias suppression), `1×..4,096×` (`+72 dB`) `+4096× / -2048×` asymmetric triode/diode drive, 36 dB Compensation (`X:$04ED`), 36 dB Output Level (`-24..+12 dB`, `X:$04F1`), Mod Wheel depth (`X:$04EC`), 15 Hz DC blocker, and True Bypass.
+  - **3-Band Stereo TPT EQ:** Stock-layout Bass (`200 Hz` Low Shelf), Mid (`2.0 kHz` `Q=1.0` Bell), and Treble (`5.6 kHz` High Shelf), dirty-checked at block rate with True Bypass at center (`0 dB`).
+
+---
+
+## Prerequisites & Legal Note
+
+> **Important:** This repository contains **100% clean-room DSP56367 source code, tooling, and documentation**. It does **not** include any copyrighted Novation factory firmware, H8S ROM binaries, or `.syx` files.
+
+To build a flashable `.syx` image for your hardware, you must supply your own legally obtained copy of the factory **`XS3003 OS.syx`** (Novation X-Station OS 3.0.03) and place it in the root of this directory as `XS3003 OS.syx` (which is git-ignored).
+
+- **Required:** Python 3.10+ (standard library only — zero external pip dependencies).
+- **Optional:** [Ghidra](https://ghidra-sre.org/) (`DSP56300:LE:24:default`) for automated round-trip disassembly verification (`--verify-ghidra`).
+
+---
+
+## Developer & Build Guide
+
+### 1. Run Automated Verification Suites
+```powershell
+# Verify custom DSP56367 assembler encodings (bit-exact against DSP56300 spec)
+python scripts/test_asm56367.py
+
+# Run Q23 fixed-point reference simulations (Oscillators, ZDF Filter, Spread, 2x OS Distortion, TPT EQ)
+python scripts/dsp_sim.py --check
+```
+
+### 2. Assemble & Pack Flashable Firmware (`.syx`)
+Place your stock `XS3003 OS.syx` in the repository root, then run:
+```powershell
+# Assemble src/main.asm, inject Stage 2 DSP image, apply LCD overrides, and pack .syx
+python scripts/build_and_pack.py -o dist/xstation_xos.syx
+
+# With optional Ghidra Headless round-trip disassembly verification
+python scripts/build_and_pack.py --verify-ghidra -o dist/xstation_xos.syx
+```
+The packer verifies that the assembled DSP image fits within the `3,660`-word slot, validates all per-packet and grand SysEx checksums via a full unpack round-trip, and writes the flashable SysEx file to `dist/xstation_xos.syx`.
+
+### 3. Customizing Assembly or LCD Wave Labels
+- **DSP Modules:** Edit modular assembly files in `src/inc/` (`osc_engine.inc`, `filter_zdf.inc`, `voice_ctrl.inc`, `fx_dist.inc`, `fx_eq.inc`, `defs.inc`). `build_and_pack.py` prints a per-file P-word budget on every build.
+- **LCD Wave Labels:** Edit `config/lcd_overrides.json` (enforces strict ASCII length and null-terminator preservation).
+- **Flashing to Hardware:** Put your X-Station into OS Receive mode (hold `GLOBAL` + `TEMPLATE` while powering on, or follow the standard Novation OS update procedure) and transmit `dist/xstation_xos.syx` via MIDI-OX / SysEx Librarian at standard MIDI speed.
+
+---
+
+## Documentation
+- **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — Full technical architecture, memory map, DMA block engine, oscillator/ZDF/FX DSP math, and CPU budget.
+- **[docs/param_map.md](docs/param_map.md)** — Verified H8S ↔ DSP56367 X-RAM/Y-RAM parameter & knob map (including Part 1 Synth FX `X:$04E2..$051D`).
+- **[docs/voice_ram_contract.md](docs/voice_ram_contract.md)** — Word-for-word 8-voice H8S ↔ DSP RAM contract and exact concert-pitch LUT formula.
+- **[docs/hi08_protocol.md](docs/hi08_protocol.md)** & **[docs/hw_init.md](docs/hw_init.md)** — HI08 mailbox protocol, boot sequence, and hardware peripheral initialization.

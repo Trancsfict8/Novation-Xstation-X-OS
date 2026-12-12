@@ -195,30 +195,30 @@ Hardware `M_TCR1` LED profiling during Stage 2 bring-up revealed that real DSP56
 
 ---
 
-### Stage 3: Modern Zero-Delay Feedback (ZDF) Nonlinear Filter (Block-Mode `DO #$10`)
-- #### [NEW] `src/inc/filter_zdf.inc`
-  - Executes as an in-place **`DO #$10` block pass on `Y_VOICE_MIX[16]`** inside `render_block_8_voices` (right before the 16-sample linear amp ramp), with cutoff parameter `g` computed at block rate (`fs/16`) in `ctrl_update_block` and linearly interpolated per sample via **`VS_FILT_CUR` / `VS_FILT_STEP`**.
-  - **24 dB Mode:** 4-pole ZDF Transistor Ladder with rational/cubic soft-clip saturation on input drive and feedback loop, solved directly per sample using the `Y:$0800` reciprocal LUT (`g` pre-warped at `fs/16` block rate).
-  - **12 dB Mode:** Cytomic / TPT ZDF State-Variable Filter with simultaneous LP / BP / HP outputs and smooth resonance limiting (clean self-oscillation across the keyboard without blow-up).
-  - Wired directly to H8S Filter Cutoff (`+$34`), Resonance (`+$33`), Overdrive (`+$31`), Filter Type (`+$3B..$3C` LP/BP/HP), Slope (`+$32` 12/24 dB), Filter Env depth, LFO mod, and Keytrack (`+$35..$3A`).
+### Stage 3: Modern Zero-Delay Feedback (ZDF) Nonlinear Filter, Factory LFOs & Spread Mode — COMPLETE & HARDWARE-VERIFIED
+- #### [HARDWARE-VERIFIED] `src/inc/filter_zdf.inc`, `src/inc/voice_ctrl.inc`, `src/inc/voice_audio.inc` (`dist/xstation_stage3_filt.syx`, Checksum `0x03840816C`)
+  - **Passed on real X-Station hardware:** Exact cutoff mapping (`19.5 Hz .. 17.5 kHz`), exact 4-pole TPT feedback `S_exact = (1 - G) * S` + Q21 pre-div headroom (zero limit cycles up to 17.5 kHz @ max Q), smooth resonance rescaling + HF aliasing taming, single-point unity-gain soft-clip overdrive, 10.7 ms cutoff smoother, Two-Tier CPU Guard (`78% / 87%`), all 32 Factory LFO shapes, and Part 1 Spread Mode (`X:$051A..$051D` + `'  0-Spread Mode-'` LCD hook).
+  - **24 dB Mode:** 4-pole ZDF Roland/Prophet Ladder (LP/BP/HP) with per-sample `G` ramp (`VS_FILT_CUR/STEP`), block-hoisted `inv_den`, and unity-gain soft-clip feedback warmth when Overdrive > 0 or high Q.
+  - **12 dB Mode:** Cytomic / TPT ZDF State-Variable Filter (LP/BP/HP) with pure Q23 hoisted `a1/a2/a3` and clean self-oscillation.
+  - **Baseline P-RAM Footprint:** `3,422 / 3,660` P-words (`93.5%`; `238w` tail + `238w` IVT pocket = `476w` available for Stage 4).
 
 ---
 
-### Stage 4: Audio I/O Matrix & Modern Stereo FX Bus (Block-Mode `DO #$10`)
-- #### Stage 4 Architectural Guardrails (Locked)
-  - **Synth Engine FX Only (No Input 2 / External Input FX):** Read **Part 1 Synth FX** (`X:$04E2..$051D`, stride `$3C` from Part 0; verified via stock `P:$0BF5` & V12 `pan_ctrl_hook`) and do **not** implement or allocate CPU, RAM, or P-RAM for Audio Input FX (`X:$04A6..$04E1`); ignore Audio Input FX parameters completely.
-  - **Simultaneous Synth FX with Bypassed-Block Skip:** Allow all Synth FX blocks simultaneously by default, and skip bypassed/zeroed FX blocks completely so unused FX return cycles directly to voice polyphony (keep 1-for-1 FX buffer sharing strictly as a fallback only if we hit a RAM or P-word ceiling).
-  - **Half-Rate (`fs/2` = 24 kHz, 8 Samples/Block) Reverb & Optional Chorus:** Run the 4-ch Householder FDN Reverb (and Chorus if helpful) at half-rate (`8` samples/block) with 2× downsample and linear-interpolated 2× upsample to cut external-SRAM wait-state and MAC cost in half.
-  - **Mono-Summed Pre-FX / Sends & Internal Y-RAM State:** Keep Pre-FX Drive/EQ and Delay/Reverb sends mono-summed where appropriate, and keep **all FX pointers, LFOs, and coefficients in 0-wait internal Y-RAM** (external SRAM `X:$041400..$07FFFF` strictly for delay/reverb sample read/write only).
-- #### [EXTEND] `src/inc/audio_io.inc`
-  - Expand the existing ping-pong `audio_io.inc` block pass to mix stereo ADC inputs from the inactive `Y_DMA_RX0/1` ping-pong half (`Y:$1000..$107F`) with digital input gain (`X:$0006/$0007`), preamp relay/PGA latch mirror (`Y:$0046/$0047` -> `X:$020000` + `HDR` bits 14–15), routing switches (`Y:$0045`), and Direct Monitor / USB crossfade (`X:$0023/$0024`).
-- #### [NEW] `src/inc/fx_bus.inc`
-  - Executes as sequential **`DO #$10` (and `DO #$08` half-rate) stereo block passes on `Y_MIX_BUF_L/R[16]`** inside `main_block_loop` (between `render_block_8_voices` and `audio_write_block`), mapped directly to stock H8S Part 0 Synth FX RAM (`X:$04A6..$04E1`) and backed by 256K external SRAM (`X:$041400..$07FFFF`):
-    1. **Analog Saturation / Tube Overdrive + 3-Band EQ** (`X:$04AF`, `X:$04B6..$04B8`)
-    2. **3-Tap Stereo BBD Chorus/Ensemble & 6-Stage Stereo Phaser** (`X:$04B9..$04BF`)
-    3. **Tempo-Synced Stereo Ping-Pong Tape Delay** with feedback LP damping & L/R ratio (`X:$04D6..$04DD`)
-    4. **Half-Rate (`fs/2`) 4-Channel Modulated Householder FDN Reverb** with 6 modes mapped to `Rev Type` (Room / Plate / Mod Hall / Cathedral / **+12st Shimmer** / **Freeze Pad**) (`X:$04C2..$04D5`)
-    5. **Master Bus Soft-Clip Peak Limiter** (already live in `audio_write_block`!).
+### Stage 4: Upgraded 2× Oversampled Stereo Distortion + Stock-Layout Stereo EQ — BUILT & GHIDRA-VERIFIED (READY FOR HARDWARE TEST)
+- #### Stage 4 Scoped Guardrails (Locked)
+  - **Distortion + EQ Only (Synth Engine Part 1 `X:$04E2..$051D`):** Intentionally implements **2× Oversampled Stereo Distortion + Stock-Layout 3-Band Stereo EQ only**. Delay, Chorus, Reverb, and Audio Input 2 (Part 0 `X:$04A6..$04E1`) FX are deliberately omitted to preserve 8-voice polyphony CPU headroom and P-RAM for higher distortion fidelity.
+  - **Zero H8S Code Patches:** Uses only the existing stock H8S Part 1 parameter writers (`0x13C2E..0x13D82`) and preserves the zero-H8S-code-patch invariant.
+  - **Zero External SRAM:** All FX states and block-rate coefficients live in 0-wait internal Y-RAM (`Y:$1180..$11A7`, 40 words).
+  - **True Bypass:** Both Distortion and EQ skip completely (0 audio-rate cycles) when bypassed (`Distortion Level == 0`, or all 3 EQ bands == `0 dB`).
+- #### [NEW] `src/inc/fx_dist.inc` (Tail P-RAM, `180`w) & `src/inc/fx_eq.inc` (IVT Pocket `P:$0040..$00E3`, `164`w)
+  - Signal flow on `Y_MIX_BUF_L/R[16]` (between `render_block_8_voices` and `audio_write_block`): **Distortion → EQ**.
+  - **Upgraded 2× Oversampled Stereo Distortion (96 kHz):**
+    - Wired to Part 1 `X:$04EB` (Distortion Level), `X:$04EC` (Mod Wheel depth), and `X:$04ED` (Comp).
+    - Exact linear-phase 4-tap symmetric halfband FIR upsampler (48 kHz → 96 kHz, `9/16, -1/16`) and phase-aligned 4-tap halfband downsampler (96 kHz → 48 kHz, `1/2, 9/32, -1/32`).
+    - Asymmetric cubic soft-clipper (`G_in = 1..8×`, drive-proportional tube bias `0.28 * d` for warm 2nd-order even harmonics, static `bias_dc` zero-step cancellation), proportional makeup gain (`0.6667 - 0.34 * d`), and 1-pole ~15 Hz DC blocker (`R = $7FC000`).
+  - **Stock-Layout 3-Band Stereo TPT EQ:**
+    - Wired to Part 1 `X:$04F2` (Bass 200 Hz Low Shelf), `X:$04F3` (Treble 5.6 kHz High Shelf), and `X:$04F4` (Mid 2.0 kHz `Q=1.0` Cytomic TPT SVF Bell).
+    - Block-rate (`fs/16`) dirty-checked gain scaling (`-12 dB` cut / `+9.5 dB` boost), full 56-bit accumulator combine, and unconditional TPT stability.
 
 ---
 

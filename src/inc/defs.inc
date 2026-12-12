@@ -193,8 +193,15 @@ VX_LFO2_DELAY   equ     $5d
 VX_LFO2_DSYNC   equ     $5e
 VX_LFO2_SCALE   equ     $5f
 
-; Stock Part 1 Synth FX Pan Mod & Balance (X:$051A..$051D = $04DE+$3C)
-; Verified from stock DSP P:$0BF5 / V12 pan_ctrl_hook (Part 0=$04A6 Audio In, Part 1=$04E2 Synth!)
+; Stock Part 1 Synth FX Distortion, EQ, Pan Mod & Balance (X:$04E2..$051D = Part0+$3C)
+; Verified from stock H8S 0x13C2E..0x13D82 & DSP P:$0B4A..$0D37 (Part 0=Audio In, Part 1=Synth!)
+X_DIST_LVL      equ     $04eb       ; Synth Distortion Level (0..$7FFFFF, 0=True Bypass)
+X_DIST_MW       equ     $04ec       ; Synth Distortion Mod Wheel depth (signed Q23)
+X_DIST_COMP     equ     $04ed       ; Synth Distortion Output Compensation ($400000..$7F0000)
+X_DIST_OUTLVL   equ     $04f1       ; Synth Distortion/FX Output Level ($080A00=-12dB, $1FF600=0dB, $7F6600=+12dB)
+X_EQ_BASS       equ     $04f2       ; Synth EQ Bass Level ($C00000..$7E0000, 0=0 dB, 200 Hz)
+X_EQ_TREBLE     equ     $04f3       ; Synth EQ Treble Level ($C00000..$7E0000, 0=0 dB, 5.6 kHz)
+X_EQ_MID        equ     $04f4       ; Synth EQ Mid Range ($C00000..$7E0000, 0=0 dB, 2.0 kHz)
 X_PAN_RATE      equ     $051a       ; Synth Pan Mod Rate (free; 0 when Rate==0 or Sync!=Off)
 X_PAN_SYNC      equ     $051b       ; Synth Pan Mod Sync Rate mult (0 when Sync==Off)
 X_PAN_DEPTH     equ     $051c       ; Synth Pan Mod Depth / Spread Width (0..$7FFF9C)
@@ -232,7 +239,28 @@ Y_MIX_BUF_L     equ     $1140       ; Stereo Synth Bus L (16 words: Y:$1140..$11
 Y_MIX_BUF_R     equ     $1150       ; Stereo Synth Bus R (16 words: Y:$1150..$115F)
 Y_VOICE_MIX     equ     $1160       ; Per-voice oscillator sum (16 words: Y:$1160..$116F)
 Y_SS_ACC        equ     $1170       ; Supersaw 5-saw accumulator (16 words: Y:$1170..$117F)
-; Y:$1180..$1BFF (2,688 words) free internal Y-RAM for Stage 3/4!
+; Stage 4 Stereo Distortion + 3-Band TPT EQ State in 0-Wait Internal Y-RAM (Y:$1180..$11AB)
+Y_FX_DIST_CUR   equ     $1180       ; Smoothed Distortion drive amount (0..$7FFFFF)
+Y_FX_DIST_GIN   equ     $1181       ; Pre-gain G_in/8 (Q20: $100000=1x .. $7FFFFF=8x)
+Y_FX_DIST_BIAS  equ     $1182       ; Asymmetric tube bias (0.18 * d_cur)
+Y_FX_DIST_BDC   equ     $1183       ; Precomputed static bias DC f(bias) for zero-step onset
+Y_FX_DIST_GOUT  equ     $1184       ; Proportional makeup gain G_out (Q23)
+Y_FX_DIST_WAS   equ     $1185       ; Non-zero if Distortion was active last block (for clean clear)
+Y_FX_EQ_LAST_B  equ     $1186       ; Cached X_EQ_BASS for dirty-check
+Y_FX_EQ_LAST_T  equ     $1187       ; Cached X_EQ_TREBLE for dirty-check
+Y_FX_EQ_LAST_M  equ     $1188       ; Cached X_EQ_MID for dirty-check
+Y_FX_EQ_KB      equ     $1189       ; Bass half-gain k_lo/2 (Q23: [-0.375..+0.984])
+Y_FX_EQ_KT      equ     $118a       ; Treble half-gain k_hi/2 (Q23: [-0.375..+0.984])
+Y_FX_EQ_KM      equ     $118b       ; Mid half-gain k_mid/2 (Q23: [-0.375..+0.984])
+
+; Distortion per-channel state (10 words/ch: x1,x2,x3,we1,we2,wo1,wo2,wo3,dc_x1,dc_y1)
+Y_FX_DIST_L     equ     $118c       ; Left channel Distortion state  (Y:$118C..$1195)
+Y_FX_DIST_R     equ     $1196       ; Right channel Distortion state (Y:$1196..$119F)
+
+; 3-Band TPT EQ per-channel state (4 words/ch: s_lo, s_hi, ic1_mid, ic2_mid)
+Y_FX_EQ_L       equ     $11a0       ; Left channel EQ state  (Y:$11A0..$11A3)
+Y_FX_EQ_R       equ     $11a4       ; Right channel EQ state (Y:$11A4..$11A7)
+; Y:$11A8..$1BFF (2,648 words) free internal Y-RAM!
 
 Y_SM_MAIN_VOL   equ     $0062       ; Smoothed X:$0021..$0027 (7 words)
 Y_SM_PHONES_VOL equ     $0063
