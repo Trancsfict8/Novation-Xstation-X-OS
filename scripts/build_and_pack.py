@@ -30,10 +30,45 @@ import unpack_syx
 DSP_STAGE2_HEADER_OFFSET = 0x0E00C
 DSP_STAGE2_END_OFFSET = 0x10AF6
 DSP_STAGE2_MAX_WORDS = 0x0E4C  # 3660 words (10,980 payload bytes + 6 header bytes = 10,986 bytes)
+ROM_VERSION_BYTES_OFFSET = 0x001B8  # Stock: 0x18 0x03 -> (major<<3)|minor, patch
 DEFAULT_GHIDRA = Path(r"E:\User\Documents\ghidra_12.1.4_PUBLIC\support\analyzeHeadless.bat")
 
 
-def apply_lcd_overrides(rom: bytearray, overrides_path: Path) -> int:
+def load_version(version_path: Path) -> tuple[str, int, int, int, bytes]:
+    """Read semver MAJOR.MINOR.PATCH from VERSION and encode Novation bootloader tag bytes."""
+    ver_str = version_path.read_text(encoding="utf-8").strip()
+    parts = ver_str.split(".")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+        raise ValueError(f"Invalid VERSION {ver_str!r} in {version_path}: expected MAJOR.MINOR.PATCH")
+    major, minor, patch = (int(p) for p in parts)
+    if not (0 <= major <= 15 and 0 <= minor <= 7 and 0 <= patch <= 99):
+        raise ValueError(
+            f"VERSION {ver_str!r} out of Novation bootloader range (major 0..15, minor 0..7, patch 0..99)"
+        )
+    ver_b0 = (major << 3) | minor
+    ver_b1 = patch
+    assert ver_b0 < 0x80 and ver_b1 < 0x80, "Encoded version bytes must be 7-bit MIDI-safe"
+    tag = bytes([0x00, ver_b0, ver_b1, 0x00, 0x00])
+    return ver_str, major, minor, patch, tag
+
+
+def apply_rom_version_bytes(rom: bytearray, ver_str: str, tag: bytes) -> None:
+    """Update H8S bootloader header version bytes at 0x001B8..0x001B9 (stock 0x18 0x03 = 3.0.03)."""
+    actual = bytes(rom[ROM_VERSION_BYTES_OFFSET : ROM_VERSION_BYTES_OFFSET + 2])
+    if actual != bytes([0x18, 0x03]):
+        raise ValueError(
+            f"Unexpected stock version bytes at 0x{ROM_VERSION_BYTES_OFFSET:05X}: "
+            f"found {actual.hex(' ')}, expected '18 03'"
+        )
+    rom[ROM_VERSION_BYTES_OFFSET] = tag[1]
+    rom[ROM_VERSION_BYTES_OFFSET + 1] = tag[2]
+    print(
+        f"Updated ROM bootloader version @ 0x{ROM_VERSION_BYTES_OFFSET:05X}: "
+        f"18 03 (3.0.03) -> {tag[1]:02x} {tag[2]:02x} ({ver_str} / RCVE {tag[1]>>3}.{tag[1]&7}.{tag[2]:02d})"
+    )
+
+
+def apply_lcd_overrides(rom: bytearray, overrides_path: Path, version_str: str | None = None) -> int:
     if not overrides_path.exists():
         return 0
     cfg = json.loads(overrides_path.read_text(encoding="utf-8"))
@@ -44,6 +79,13 @@ def apply_lcd_overrides(rom: bytearray, overrides_path: Path) -> int:
         max_len = int(entry["max_length"])
         expected = entry.get("expected_stock")
         replacement = entry["replacement"]
+        if version_str is not None:
+            if replacement == "{VERSION_CENTERED_16}":
+                # Visually center on the 16-char LCD (matching stock '     3.0.03') within max_len
+                pad_left = min(max(0, (16 - len(version_str)) // 2), max(0, max_len - len(version_str)))
+                replacement = (" " * pad_left) + version_str
+            else:
+                replacement = replacement.replace("{VERSION}", version_str)
 
         # Reject non-ASCII characters
         try:
@@ -164,6 +206,7 @@ def main() -> None:
     parser.add_argument("--src", type=Path, default=Path("src/main.asm"))
     parser.add_argument("--stock-syx", type=Path, default=Path("XS3003 OS.syx"))
     parser.add_argument("--lcd-overrides", type=Path, default=Path("config/lcd_overrides.json"))
+    parser.add_argument("--version-file", type=Path, default=Path("VERSION"))
     parser.add_argument("-o", "--output", type=Path, default=Path("dist/xstation_helloworld.syx"))
     parser.add_argument("--verify-ghidra", action="store_true", help="Run Ghidra Headless round-trip disassembly check")
     args = parser.parse_args()
@@ -212,8 +255,12 @@ def main() -> None:
         f"(header+payload={len(blob)} bytes, zero-padded {slot_len - len(blob)} bytes)"
     )
 
-    # 3. Apply optional safe in-place LCD string overrides + V12 Spread Mode LCD hook
-    n_overrides = apply_lcd_overrides(rom, args.lcd_overrides)
+    # 3. Inject single-source-of-truth VERSION (ROM header + Global LCD + SysEx tag) & LCD overrides
+    ver_str, major, minor, patch, version_tag = load_version(args.version_file)
+    print(f"Firmware VERSION: {ver_str} (SysEx tag={version_tag.hex(' ')}, flash screen='RCVE {major}.{minor}.{patch:02d}')")
+    apply_rom_version_bytes(rom, ver_str, version_tag)
+
+    n_overrides = apply_lcd_overrides(rom, args.lcd_overrides, version_str=ver_str)
     if n_overrides:
         print(f"Applied {n_overrides} safe in-place LCD string override(s) from {args.lcd_overrides}")
     apply_spread_lcd_hook(rom)
@@ -221,10 +268,8 @@ def main() -> None:
     patched_rom_path = build_dir / "xstation_helloworld_rom.bin"
     patched_rom_path.write_bytes(rom)
 
-    # 4. Repack into valid .syx with freshly computed packet & grand checksums
-    meta = json.loads(stock_meta_path.read_text(encoding="utf-8"))
-    tag = bytes.fromhex(meta["tag_hex"])
-    repack_syx.repack_syx(patched_rom_path, args.output, tag=tag)
+    # 4. Repack into valid .syx with version-encoded tag & freshly computed packet/grand checksums
+    repack_syx.repack_syx(patched_rom_path, args.output, tag=version_tag)
 
     # 5. Sanity-verify the generated .syx unpacks cleanly with valid checksums!
     verify_bin = build_dir / "verify_roundtrip_rom.bin"

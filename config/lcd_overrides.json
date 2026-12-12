@@ -1,59 +1,243 @@
 {
-  "description": "In-place H8S LCD ASCII overrides for clean-room Stage 2 modern oscillator waveform names (Waves 8..16). Strictly length-checked against stock ROM null terminators by scripts/build_and_pack.py.",
+  "description": "In-place H8S LCD ASCII overrides for X-Station X-OS: (1) Global firmware identity & {VERSION}, (2) modern oscillator waveform names (Waves 8..16), and (3) 'no control' labels for permanently bypassed FX blocks (Delay, Reverb, Chorus/Phaser, Compressor). Strictly length-checked against stock ROM null terminators by scripts/build_and_pack.py.",
   "overrides": [
     {
+      "category": "version",
+      "rom_offset": "0x03502",
+      "max_length": 12,
+      "expected_stock": "    XStation",
+      "replacement": "XStation XOS"
+    },
+    {
+      "category": "version",
+      "rom_offset": "0x0350F",
+      "max_length": 11,
+      "expected_stock": "     3.0.03",
+      "replacement": "{VERSION_CENTERED_16}"
+    },
+    {
+      "category": "osc_waves",
       "rom_offset": "0x095E9",
       "max_length": 5,
       "expected_stock": "ORGAN",
       "replacement": "SSAW5"
     },
     {
+      "category": "osc_waves",
       "rom_offset": "0x095EF",
       "max_length": 10,
       "expected_stock": "HARPSICORD",
       "replacement": "VIRUS SAW"
     },
     {
+      "category": "osc_waves",
       "rom_offset": "0x095FA",
       "max_length": 9,
       "expected_stock": "ELECPIANO",
       "replacement": "WAVEFOLD"
     },
     {
+      "category": "osc_waves",
       "rom_offset": "0x09604",
       "max_length": 9,
       "expected_stock": "SLAP BASS",
       "replacement": "THRU-Z FM"
     },
     {
+      "category": "osc_waves",
       "rom_offset": "0x0960E",
       "max_length": 9,
       "expected_stock": "RHODPIANO",
       "replacement": "WT:GLASS"
     },
     {
+      "category": "osc_waves",
       "rom_offset": "0x09618",
       "max_length": 9,
       "expected_stock": "RHOD TINE",
       "replacement": "WT:VOCAL"
     },
     {
+      "category": "osc_waves",
       "rom_offset": "0x09622",
       "max_length": 9,
       "expected_stock": "WHURLY EP",
       "replacement": "WT:BRASS"
     },
     {
+      "category": "osc_waves",
       "rom_offset": "0x0962C",
       "max_length": 8,
       "expected_stock": "CLAVINET",
       "replacement": "WT:METAL"
     },
     {
+      "category": "osc_waves",
       "rom_offset": "0x09635",
       "max_length": 8,
       "expected_stock": "ANA BASS",
       "replacement": "WT:ACID"
+    },
+    {
+      "category": "bypassed_fx_delay",
+      "rom_offset": "0x0A512",
+      "max_length": 12,
+      "expected_stock": "Delay Level:",
+      "replacement": "no control"
+    },
+    {
+      "category": "bypassed_fx_delay",
+      "rom_offset": "0x0A5AE",
+      "max_length": 11,
+      "expected_stock": "Delay Time:",
+      "replacement": "no control"
+    },
+    {
+      "category": "bypassed_fx_delay",
+      "rom_offset": "0x0A5BA",
+      "max_length": 11,
+      "expected_stock": "Feedback  :",
+      "replacement": "no control"
+    },
+    {
+      "category": "bypassed_fx_delay",
+      "rom_offset": "0x0A602",
+      "max_length": 13,
+      "expected_stock": "Stereo Width:",
+      "replacement": "no control"
+    },
+    {
+      "category": "bypassed_fx_delay",
+      "rom_offset": "0x0A610",
+      "max_length": 10,
+      "expected_stock": "L/R Ratio:",
+      "replacement": "no control"
+    },
+    {
+      "category": "bypassed_fx_reverb",
+      "rom_offset": "0x0A67A",
+      "max_length": 13,
+      "expected_stock": "Reverb Level:",
+      "replacement": "no control"
+    },
+    {
+      "category": "bypassed_fx_reverb",
+      "rom_offset": "0x0A6AE",
+      "max_length": 9,
+      "expected_stock": "Rev Type:",
+      "replacement": "bypassed"
+    },
+    {
+      "category": "bypassed_fx_reverb",
+      "rom_offset": "0x0A6B8",
+      "max_length": 10,
+      "expected_stock": "Rev Decay:",
+      "replacement": "no control"
+    },
+    {
+      "category": "bypassed_fx_chorus",
+      "rom_offset": "0x0A73C",
+      "max_length": 13,
+      "expected_stock": "Chorus Level:",
+      "replacement": "no control"
+    },
+    {
+      "category": "bypassed_fx_chorus",
+      "rom_offset": "0x0A770",
+      "max_length": 10,
+      "expected_stock": "Chor Type:",
+      "replacement": "no control"
+    },
+    {
+      "category": "bypassed_fx_chorus",
+      "rom_offset": "0x0A77B",
+      "max_length": 10,
+      "expected_stock": "Rate     :",
+      "replacement": "no control"
+    },
+    {
+      "category": "bypassed_fx_chorus",
+      "rom_offset": "0x0A7FA",
+      "max_length": 11,
+      "expected_stock": "Mod Depth :",
+      "replacement": "no control"
+    },
+    {
+      "category": "bypassed_fx_chorus",
+      "rom_offset": "0x0A806",
+      "max_length": 11,
+      "expected_stock": "Mod Centre:",
+      "replacement": "no control"
+    },
+    {
+      "category": "bypassed_fx_chorus",
+      "rom_offset": "0x0A846",
+      "max_length": 11,
+      "expected_stock": "Feedback  :",
+      "replacement": "no control"
+    },
+    {
+      "category": "bypassed_fx_compressor",
+      "rom_offset": "0x0A886",
+      "max_length": 15,
+      "expected_stock": "Compress Ratio:",
+      "replacement": "no control"
+    },
+    {
+      "category": "bypassed_fx_compressor",
+      "rom_offset": "0x0A934",
+      "max_length": 12,
+      "expected_stock": "Threshold dB",
+      "replacement": "no control"
+    },
+    {
+      "category": "bypassed_fx_compressor",
+      "rom_offset": "0x0A941",
+      "max_length": 12,
+      "expected_stock": "Auto Gain   ",
+      "replacement": "no control"
+    },
+    {
+      "category": "bypassed_fx_compressor",
+      "rom_offset": "0x0A98C",
+      "max_length": 9,
+      "expected_stock": "Attack  :",
+      "replacement": "bypassed"
+    },
+    {
+      "category": "bypassed_fx_compressor",
+      "rom_offset": "0x0A996",
+      "max_length": 9,
+      "expected_stock": "Release :",
+      "replacement": "bypassed"
+    },
+    {
+      "category": "bypassed_fx_compressor",
+      "rom_offset": "0x0A9D4",
+      "max_length": 10,
+      "expected_stock": "Hold time:",
+      "replacement": "no control"
+    },
+    {
+      "category": "bypassed_fx_compressor",
+      "rom_offset": "0x0AA14",
+      "max_length": 11,
+      "expected_stock": "Peak Sens :",
+      "replacement": "no control"
+    },
+    {
+      "category": "bypassed_fx_compressor",
+      "rom_offset": "0x0AA20",
+      "max_length": 11,
+      "expected_stock": "Auto gain :",
+      "replacement": "no control"
+    },
+    {
+      "category": "bypassed_fx_compressor",
+      "rom_offset": "0x0AA60",
+      "max_length": 12,
+      "expected_stock": "Manual Gain:",
+      "replacement": "no control"
     }
   ]
 }
