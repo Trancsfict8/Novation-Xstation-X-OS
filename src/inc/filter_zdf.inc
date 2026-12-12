@@ -23,22 +23,27 @@ filter_zdf_block:
         ; =====================================================================
         move    x:(r5+VS_FILT_CUR),x0
         move    x0,y:<Y_TMP0            ; Running G = g / (1 + g)
+        move    x:(r5+VS_FILT_STEP),x0
+        move    x0,y:<Y_TMP2            ; Hoisted G step (1-cycle inside loop)
+        move    x:(r5+VS_FILT_K),x0
+        move    x0,y:<Y_TMP5            ; Hoisted k/4 (1-cycle inside loop)
         ; Copy s1..s4 (VS_FILT_S1..S4) -> zero-page Y_TMP6..Y_TMP9
         move    r5,a
         add     #>VS_FILT_S1,a
         move    a1,r1
         move    #>Y_TMP6,r2
-        nop
-        nop
+        move    #>$000004,n2            ; Stride to rewind r2 -> Y_TMP6 in 1 cyc
+        move    #>$000005,n0            ; Stride to rewind r0 -> X_OSC_BUF in 1 cyc
         do      #$04,fz_ld_s
         move    x:(r1)+,x0
         move    x0,y:(r2)+
 fz_ld_s:
+        move    (r2)-n2                 ; r2 = Y_TMP6
 
         do      #$10,fz_24_end
-        ; 1. Ramp G by VS_FILT_STEP (0 when static!)
+        ; 1. Ramp G by hoisted Y_TMP2 (0 when static!)
         move    y:<Y_TMP0,a
-        move    x:(r5+VS_FILT_STEP),x0
+        move    y:<Y_TMP2,x0
         add     x0,a
         move    a,y:<Y_TMP0
         move    a,y1                    ; y1 = current G (in [0.002, 0.80])
@@ -50,38 +55,33 @@ fz_ld_s:
         asl     a
         move    a,y:<Y_TMP1             ; Save driven input x_in
 
-        ; 3. Exact ZDF 4-pole feedback sum:
+        ; 3. Exact ZDF 4-pole feedback sum (parallel MACs via r2=Y_TMP6..9):
         ;    lp4 = G^4*u + (1 - G) * (G^3*s1 + G^2*s2 + G*s3 + s4)
-        ;    The (1 - G) factor is ESSENTIAL for unconditional TPT stability when G >= 0.5 (>12 kHz)!
-        move    y:<Y_TMP6,x0            ; s1
-        move    y:<Y_TMP7,a             ; s2
-        mac     x0,y1,a
+        move    y:(r2)+,x0              ; s1
+        move    y:(r2)+,a               ; s2
+        mac     x0,y1,a   y:(r2)+,b     ; a = G*s1 + s2; b = s3
         move    a,x0
-        move    y:<Y_TMP8,a             ; s3
-        mac     x0,y1,a
-        move    a,x0
-        move    y:<Y_TMP9,a             ; s4
+        mac     x0,y1,b   y:(r2)+,a     ; b = G^2*s1 + G*s2 + s3; a = s4
+        move    b,x0
         mac     x0,y1,a                 ; raw S = G^3*s1 + G^2*s2 + G*s3 + s4
+        move    (r2)-n2                 ; rewind r2 -> Y_TMP6 (1 cyc!)
         move    a,x0
         move    #>$7fffff,b             ; 1.0
         sub     y1,b                    ; 1 - G
         move    b,y0
         mpy     x0,y0,a                 ; S_exact = (1 - G) * S
 
-        ; Solve u = (x_in - 4*k_q21*S_exact) * inv_den with 2-bit Q21 headroom so
-        ; (x_in - k*S_exact) NEVER clips before multiplying by inv_den!
-        ;   u = 4 * (0.25*x_in - k_q21*S_exact) * inv_den
+        ; Solve u = 4 * (0.25*x_in - (k/4)*S_exact) * inv_den (2-bit Q21 headroom)
         move    a,x0                    ; S_exact
-        move    x:(r5+VS_FILT_K),y0     ; k / 4
+        move    y:<Y_TMP5,y0            ; Hoisted k / 4
         move    y:<Y_TMP1,a             ; x_in
-        asr     #$02,a,a                ; 0.25 * x_in (2 bits headroom!)
-        mac     -x0,y0,a                ; 0.25*x_in - (k/4)*S_exact (never clips!)
+        asr     #$02,a,a                ; 0.25 * x_in
+        mac     -x0,y0,a                ; 0.25*x_in - (k/4)*S_exact
         move    a,x0
         move    x:(r5+VS_FILT_DEN),y0   ; Hoisted 1 / (1 + k * G^4)
         mpy     x0,y0,a
         asl     #$02,a,a                ; u0 = (x_in - k*S_exact) * inv_den!
         ; Single-point inlined unity-gain soft-clipper on feedback node u:
-        ;   u = u - 0.25*u^3  (slope=1.0 at small signal -> unconditional stability!)
         jclr    #$03,y:<Y_TMP3,fz_24_st1
         move    a,x0
         mpy     x0,x0,b
@@ -91,11 +91,8 @@ fz_ld_s:
         sub     b,a
 
 fz_24_st1:
-        move    #>X_OSC_BUF,r0
-        move    #>Y_TMP6,r2
-        move    a,x:(r0)+               ; X_OSC_BUF[0] = u0
+        move    a,x:(r0)+               ; X_OSC_BUF[0] = u0 (r0 already = X_OSC_BUF!)
         ; 4. Cascade 4 Trapezoidal TPT 1-Pole Integrators via compact DO #$04!
-        ;    Writes lp1..lp4 into X_OSC_BUF[1..4], updates s1..s4 in Y_TMP6..9
         do      #$04,fz_4p_end
         move    y:(r2),b                ; s_j
         sub     b,a                     ; u - s_j
@@ -109,9 +106,10 @@ fz_24_st1:
         tfr     x1,a                    ; Feed lp_j -> next stage
         move    x1,x:(r0)+              ; X_OSC_BUF[1..4] = lp1..lp4
 fz_4p_end:
+        move    (r2)-n2                 ; rewind r2 -> Y_TMP6
+        move    (r0)-n0                 ; rewind r0 -> X_OSC_BUF
 
         ; 5. Select 24 dB Filter Type (0=LP, 1=BP, 2=HP)
-        move    #>X_OSC_BUF,r0
         move    y:<Y_TMP3,b
         and     #$03,b
         jeq     <fz_24_st               ; 0=LP: a ALREADY holds lp4!
@@ -128,10 +126,11 @@ fz_4p_end:
         add     b,a
         move    x:(r0)+,b               ; lp3
         sub     b,a
-        move    x:(r0),b                ; lp4
+        move    x:(r0)+,b               ; lp4 (total 5 post-inc -> rewind via -n0!)
         asr     #$02,b,b
         add     b,a
         asl     #$02,a,a
+        move    (r0)-n0                 ; rewind r0 -> X_OSC_BUF
         jmp     <fz_24_st
 fz_24_bp:
         ; 24 dB BP (12/12 dB): (lp2 - 2*lp3 + lp4) << 1
@@ -142,8 +141,8 @@ fz_24_bp:
         add     x1,a                    ; + lp4
         asl     a
 fz_24_st:
-        nop                             ; Keep target <= LA-2!
-        move    a,y:(r4)+
+        move    a,y:(r4)+               ; Store output sample (target <= LA-2!)
+        nop
         nop
 fz_24_end:
         ; Commit final G & s1..s4 back to X_VSTATE
@@ -152,7 +151,6 @@ fz_24_end:
         move    r5,a
         add     #>VS_FILT_S1,a
         move    a1,r1
-        move    #>Y_TMP6,r2
         nop
         nop
         do      #$04,fz_st_s
@@ -185,14 +183,14 @@ fz_12db_entry:
         ; v3 = x_in - ic2eq
         move    y:<Y_TMP7,b             ; ic2eq
         sub     b,a
-        move    a,x1
-        move    x1,x:(r0+$00)           ; Save v3
+        move    a,x1                    ; x1 = v3
+        move    x1,y:<Y_TMP9            ; Save v3 (1-word zero-page, only needed if NL)
 
         ; v1 = a1 * ic1eq + a2 * v3 (Band-Pass)
-        move    y:<Y_TMP6,x0            ; ic1eq
+        move    y:<Y_TMP6,x0            ; x0 = old ic1eq
         move    y:<Y_TMP0,y0            ; a1
         mpy     x0,y0,a
-        move    y:<Y_TMP1,y1            ; a2
+        move    y:<Y_TMP1,y1            ; y1 = a2
         mac     x1,y1,a
         jclr    #$03,y:<Y_TMP3,fz_12_v1_ok
         ; Unity-gain cubic limiter: v1 = v1 - 0.25*v1^3 (zero DC latch, smooth self-osc!)
@@ -202,53 +200,46 @@ fz_12db_entry:
         mpy     x1,x0,b
         asr     #$02,b,b
         sub     b,a
+        move    y:<Y_TMP6,x0            ; Restore old ic1eq
+        move    y:<Y_TMP9,x1            ; Restore v3
 fz_12_v1_ok:
-        move    a,x:(r0+$01)            ; Save v1 (BP)
-
-        ; v2 = ic2eq + a2 * ic1eq + a3 * v3 (Low-Pass)
-        move    y:<Y_TMP7,a             ; ic2eq
-        move    y:<Y_TMP6,x0            ; ic1eq
-        mac     x0,y1,a                 ; + a2 * ic1eq
-        move    x:(r0+$00),x1           ; Reload v3
-        move    y:<Y_TMP2,y0            ; a3
-        mac     x1,y0,a                 ; + a3 * v3
-        move    a,x:(r0+$02)            ; Save v2 (LP)
-
-        ; Update states: ic1eq = 2*v1 - ic1eq, ic2eq = 2*v2 - ic2eq
-        move    x:(r0+$01),a
-        asl     a
-        sub     x0,a
+        move    a,y:<Y_TMP5             ; Save v1 (BP, 1-word zero-page)
+        asl     a                       ; 2 * v1 (computed directly from a!)
+        sub     x0,a                    ; ic1eq_new = 2*v1 - old_ic1eq
         move    a,y:<Y_TMP6
-        move    x:(r0+$02),a
-        asl     a
-        move    y:<Y_TMP7,b
-        sub     b,a
+
+        ; v2 = ic2eq + a2 * old_ic1eq + a3 * v3 (Low-Pass; x0=old_ic1eq, y1=a2, x1=v3!)
+        move    y:<Y_TMP7,a             ; old ic2eq
+        tfr     a,b                     ; b = old ic2eq
+        mac     x0,y1,a                 ; + a2 * old_ic1eq
+        move    y:<Y_TMP2,y0            ; a3
+        mac     x1,y0,a                 ; a = v2 (LP)
+        move    a,x0                    ; x0 = v2 (LP)
+        asl     a                       ; 2 * v2 (computed directly from a!)
+        sub     b,a                     ; ic2eq_new = 2*v2 - old_ic2eq
         move    a,y:<Y_TMP7
 
         ; Select 12 dB Filter Type (0=LP, 1=BP, 2=HP)
         move    y:<Y_TMP3,b
         and     #$03,b
-        jeq     <fz_12_lp
+        tfr     x0,a                    ; Default: a = v2 (LP)!
+        jeq     <fz_12_st
         cmp     #$01,b
-        jeq     <fz_12_bp
+        jne     <fz_12_hp
+        move    y:<Y_TMP5,a             ; 1=BP: a = v1
+        jmp     <fz_12_st
+fz_12_hp:
         ; 12 dB HP: x_in - (2R)*v1 - v2 (VS_FILT_K = 2R/4 -> <<2)
-        move    x:(r0+$01),x0
+        move    y:<Y_TMP5,x1            ; v1
         move    x:(r5+VS_FILT_K),y0
-        mpy     x0,y0,b
+        mpy     x1,y0,b
         asl     #$02,b,b
-        move    y:<Y_TMP8,a
+        move    y:<Y_TMP8,a             ; x_in
         sub     b,a
-        move    x:(r0+$02),b
-        sub     b,a
-        jmp     <fz_12_st
-fz_12_bp:
-        move    x:(r0+$01),a
-        jmp     <fz_12_st
-fz_12_lp:
-        move    x:(r0+$02),a
+        sub     x0,a                    ; - v2 (still in x0!)
 fz_12_st:
-        nop                             ; Keep target <= LA-2!
-        move    a,y:(r4)+
+        move    a,y:(r4)+               ; Store output sample (target <= LA-2!)
+        nop
         nop
 fz_12_end:
         ; Commit ic1eq, ic2eq, and advance smoothed VS_FILT_CUR

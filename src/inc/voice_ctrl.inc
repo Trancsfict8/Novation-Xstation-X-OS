@@ -30,9 +30,7 @@ ctrl_update_block:
         cmpm    x1,a
         clr     a ifle
         add     x0,a
-        nop
         move    a,y:(r4)+
-        nop
 cub_pots_end:
 
         ; Compute 16-sample linear ramp steps for Main & Phones Volume
@@ -82,7 +80,6 @@ cub_pan_lfo:
         move    a,x0
         move    x:>X_PAN_DEPTH,y0
         mpy     x0,y0,a
-        nop
         move    a,y:>Y_PAN_VAL
 
         ; --- 3. Two-Tier Dynamic CPU Guard (Tier 1 >83%, Tier 2 >91%) ---
@@ -93,47 +90,20 @@ cub_cpu_guard_chk:
         jle     <cub_voices_go
         jsr     <vc_cpu_guard
 
-        ; --- 4. Update All 8 Voices (v = 0..7, fast early-exit on idle voices) ---
+        ; --- 4. Update All 8 Voices (v = 0..7, stride-stepped r0/r3/r4/r5) ---
 cub_voices_go:
         clr     a
         move    a,y:<Y_TMP4             ; v = 0
+        move    #>X_VOICE_BASE,r0
+        move    #>X_VOICE_STRIDE,n0
+        move    #>Y_VOICE_BASE,r4
+        move    #>Y_VOICE_STRIDE,n4
+        move    #>Y_VOICE_BASE+VY_GATE_FLAGS,r3
+        move    #>Y_VOICE_STRIDE,n3
+        move    #>X_VSTATE_BASE,r5
+        move    #>X_VSTATE_STRIDE,n5
 
 cub_voice_loop:
-        clr     a
-        move    y:<Y_TMP4,a1
-        cmp     #$08,a
-        jge     <cub_done
-        move    a1,x0                   ; x0 = v (0..7)
-
-        ; r0 = X_VOICE_BASE + v * $64
-        move    #>$000064,y0
-        mpy     x0,y0,b
-        asr     b
-        clr     a
-        move    b0,a1
-        add     #>X_VOICE_BASE,a
-        move    a1,r0
-
-        ; r4 = Y_VOICE_BASE + v * $15, r3 = r4 + VY_GATE_FLAGS
-        move    #>$000015,y0
-        mpy     x0,y0,b
-        asr     b
-        clr     a
-        move    b0,a1
-        add     #>Y_VOICE_BASE,a
-        move    a1,r4
-        add     #>VY_GATE_FLAGS,a
-        move    a1,r3
-
-        ; r5 = X_VSTATE_BASE + (v << 6)  [stride $40 = 64 words/voice]
-        clr     b
-        move    x0,b1
-        lsl     #$06,b
-        add     #>X_VSTATE_BASE,b
-        move    b1,r5
-        nop
-        nop
-
         ; --- Fast Idle-Voice Early Exit (!trig && !gate && env1==0 && amp==0) ---
         jset    #$07,x:(r0),vc_active
         jset    #$03,y:(r3),vc_active
@@ -234,12 +204,10 @@ vc_no_trig:
         move    a,x1
         add     x0,a
         mac     -y1,x1,a
-        nop
         move    a,y:(r4+VY_PORTA_CUR)   ; H8S reads Y:$0085 + v*$15 for legato glide
         move    a,x0
         move    #>$555555,y0            ; 2/3: 12 semitones ($0C0000) -> 1 oct ($080000)
         mpy     y0,x0,b
-        nop
         move    b,y:(r4+VY_PORTA_DELTA)
 
         ; --- 4c. Amp Env (Env 1) & Mod Env (Env 2) via Shared vc_env_step ---
@@ -256,7 +224,6 @@ vc_no_trig:
         move    a,x0
         move    x:(r0+VX_VOICE_LVL),y0
         mpy     y0,x0,a
-        nop
         move    a,x:(r5+VS_AMP_TGT)
 
         ; Compute Stereo Pan Position (Spread Mode or Standard Pan Mod + Balance)
@@ -365,52 +332,30 @@ vc_env2:
         ;   b0=O1, b1=O2, b2=O3, b3=Ring, b4=Noise, b5=Sync, b6=FM
         clr     b
         move    x:(r0+VX_MIX_O1),a
-        tst     a
-        clr     a ifmi
+        move    #>$000001,x0
+        jsr     <vc_mix_chk
         move    a,x:(r5+VS_LVL1)
-        tst     a
-        jeq     <vc_f_o2
-        bset    #$00,b1
 
-vc_f_o2:
         move    x:(r0+VX_MIX_O2),a
-        tst     a
-        clr     a ifmi
+        move    #>$000002,x0
+        jsr     <vc_mix_chk
         move    a,x:(r5+VS_LVL2)
-        tst     a
-        jeq     <vc_f_o3
-        bset    #$01,b1
 
-vc_f_o3:
         move    x:(r0+VX_MIX_O3),a
-        tst     a
-        clr     a ifmi
+        move    #>$000004,x0
+        jsr     <vc_mix_chk
         move    a,x:(r5+VS_LVL3)
-        tst     a
-        jeq     <vc_f_ring
-        bset    #$02,b1
 
-vc_f_ring:
         move    x:(r0+VX_MIX_RING),a
-        tst     a
-        clr     a ifmi
+        move    #>$00000b,x0            ; Ring requires O1 (b0) + O2 (b1) + Ring (b3)
+        jsr     <vc_mix_chk
         move    a,x:(r5+VS_MIX_RING)
-        tst     a
-        jeq     <vc_f_noise
-        bset    #$03,b1
-        bset    #$00,b1
-        bset    #$01,b1
 
-vc_f_noise:
         move    x:(r0+VX_MIX_NOISE),a
-        tst     a
-        clr     a ifmi
+        move    #>$000010,x0
+        jsr     <vc_mix_chk
         move    a,x:(r5+VS_MIX_NOISE)
-        tst     a
-        jeq     <vc_f_sync
-        bset    #$04,b1
 
-vc_f_sync:
         move    x:(r0+VX_SYNC_MODE),a
         cmp     #$03,a                  ; Stock H8S 0x12228: $03 = Sync ON, $06 = Sync OFF!
         jne     <vc_f_fm
@@ -424,13 +369,9 @@ vc_f_fm:
         move    x:(r0+VX_FM_LFO2),x0
         move    y:(r4+VY_LFO2_OUT),y0
         mac     x0,y0,a
-        tst     a
-        clr     a ifmi
+        move    #>$000042,x0            ; FM requires O2 (b1) + FM (b6)
+        jsr     <vc_mix_chk
         move    a,x:(r5+VS_FM_LVL)
-        tst     a
-        jeq     <vc_f_store
-        bset    #$06,b1
-        bset    #$01,b1
 
 vc_f_store:
         move    b1,x:(r5+VS_FLAGS)
@@ -504,12 +445,27 @@ vc_osc3:
         move    x0,x:(r5+VS_WAVE3)
 
 cub_next_voice:
+        move    (r0)+n0
+        move    (r4)+n4
+        move    (r3)+n3
+        move    (r5)+n5
         clr     a
         move    y:<Y_TMP4,a1
         add     #$01,a
         move    a1,y:<Y_TMP4
-        jmp     <cub_voice_loop
+        cmp     #$08,a
+        jlt     <cub_voice_loop
 cub_done:
+        rts
+
+; Compact Mixer Clamp + Flag Bitmask Helper (a = level, x0 = flag mask -> b |= x0 if a > 0)
+vc_mix_chk:
+        tst     a
+        clr     a ifmi
+        tst     a
+        jeq     <vmc_ret
+        or      x0,b
+vmc_ret:
         rts
 
 ; -----------------------------------------------------------------------------
@@ -530,7 +486,6 @@ vc_env_step:
         move    x:(r1+$04),x0           ; sus
         move    x:(r1+$02),x1           ; dec
         mac     -y0,x0,a
-        nop
         move    a,y1
         mac     -y1,x1,a
         mac     y0,x0,a
@@ -722,7 +677,6 @@ vls_scale:
         move    a,y0
         move    x:(r1+$03),x0           ; r1 is at +$04, so +$03 = +$07 (VX_LFOx_SCALE)!
         mpy     y0,x0,a
-        nop
         rts
 
 ; -----------------------------------------------------------------------------
@@ -1156,7 +1110,6 @@ vco_idx_ok:
         move    a,x0
         move    #>$733333,y0            ; 0.90 Q23 -> 5%..95% PWM
         mpy     x0,y0,a
-        nop
         move    a,x:(r6+OSC_PW)
 
         ; Compute modulated concert pitch ($080000 = 1 octave)

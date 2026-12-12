@@ -266,18 +266,35 @@ rb_noise:
 rb_voice_amp:
         jsr     <filter_zdf_block
 
-        ; 6. Linear-Ramped Stereo Voice Amplitude -> Y_MIX_BUF_L/R[16]
+        ; 6. Fused Stereo Linear-Ramped Voice Amplitude -> Y_MIX_BUF_L/R[16]
+        move    #>Y_VOICE_MIX,r0
         move    #>Y_MIX_BUF_L,r4
+        move    #>Y_MIX_BUF_R,r1
         move    x:(r5+VS_AMP_CUR),b
         move    x:(r5+VS_AMP_STEP),y1
-        jsr     <va_amp_mix_ch
+        move    x:(r5+VS_AMP_R_CUR),x0
+        move    x0,y:<Y_TMP0
+        move    x:(r5+VS_AMP_R_STEP),x1
+        do      #$10,rb_amp_end
+        move    y:(r0)+,x0              ; Read voice sample ONCE for both L & R!
+        add     y1,b
+        clr     b ifmi
+        move    b,y0
+        move    y:(r4),a
+        mac     x0,y0,a
+        move    a,y:(r4)+               ; Y_MIX_BUF_L[i] += v * amp_L
+        move    y:<Y_TMP0,a
+        add     x1,a
+        clr     a ifmi
+        move    a,y:<Y_TMP0
+        move    a,y0
+        move    y:(r1),a
+        mac     x0,y0,a
+        move    a,y:(r1)+               ; Y_MIX_BUF_R[i] += v * amp_R
+rb_amp_end:
         move    b,x:(r5+VS_AMP_CUR)
-
-        move    #>Y_MIX_BUF_R,r4
-        move    x:(r5+VS_AMP_R_CUR),b
-        move    x:(r5+VS_AMP_R_STEP),y1
-        jsr     <va_amp_mix_ch
-        move    b,x:(r5+VS_AMP_R_CUR)
+        move    y:<Y_TMP0,x0
+        move    x0,x:(r5+VS_AMP_R_CUR)
 
 rb_next_voice:
         clr     a
@@ -322,24 +339,4 @@ va_mix_osc_block:
         mac     x0,y0,a
         move    a,y:(r4)+
 vmo_end:
-        rts
-
-; -----------------------------------------------------------------------------
-; Shared 16-Sample Linear-Ramped Voice Channel Accumulator (L or R)
-; Inputs: r4 = Y_MIX_BUF_L or Y_MIX_BUF_R, b = amp_cur, y1 = amp_step
-; Output: b  = updated amp_cur after 16 samples
-; -----------------------------------------------------------------------------
-va_amp_mix_ch:
-        move    #>Y_VOICE_MIX,r0
-        nop
-        nop
-        do      #$10,vam_end
-        add     y1,b
-        clr     b ifmi
-        move    b,y0
-        move    y:(r0)+,x0
-        move    y:(r4),a
-        mac     x0,y0,a
-        move    a,y:(r4)+
-vam_end:
         rts

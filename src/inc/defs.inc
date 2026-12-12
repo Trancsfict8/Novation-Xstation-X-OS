@@ -239,28 +239,29 @@ Y_MIX_BUF_L     equ     $1140       ; Stereo Synth Bus L (16 words: Y:$1140..$11
 Y_MIX_BUF_R     equ     $1150       ; Stereo Synth Bus R (16 words: Y:$1150..$115F)
 Y_VOICE_MIX     equ     $1160       ; Per-voice oscillator sum (16 words: Y:$1160..$116F)
 Y_SS_ACC        equ     $1170       ; Supersaw 5-saw accumulator (16 words: Y:$1170..$117F)
-; Stage 4 Stereo Distortion + 3-Band TPT EQ State in 0-Wait Internal Y-RAM (Y:$1180..$11AB)
+; Stage 4 Stereo Distortion + 3-Band TPT EQ State in 0-Wait Internal Y-RAM (Y:$1180..$11AF)
 Y_FX_DIST_CUR   equ     $1180       ; Smoothed Distortion drive amount (0..$7FFFFF)
-Y_FX_DIST_GIN   equ     $1181       ; Pre-gain G_in/8 (Q20: $100000=1x .. $7FFFFF=8x)
-Y_FX_DIST_BIAS  equ     $1182       ; Asymmetric tube bias (0.18 * d_cur)
-Y_FX_DIST_BDC   equ     $1183       ; Precomputed static bias DC f(bias) for zero-step onset
-Y_FX_DIST_GOUT  equ     $1184       ; Proportional makeup gain G_out (Q23)
-Y_FX_DIST_WAS   equ     $1185       ; Non-zero if Distortion was active last block (for clean clear)
-Y_FX_EQ_LAST_B  equ     $1186       ; Cached X_EQ_BASS for dirty-check
-Y_FX_EQ_LAST_T  equ     $1187       ; Cached X_EQ_TREBLE for dirty-check
-Y_FX_EQ_LAST_M  equ     $1188       ; Cached X_EQ_MID for dirty-check
-Y_FX_EQ_KB      equ     $1189       ; Bass half-gain k_lo/2 (Q23: [-0.375..+0.984])
-Y_FX_EQ_KT      equ     $118a       ; Treble half-gain k_hi/2 (Q23: [-0.375..+0.984])
-Y_FX_EQ_KM      equ     $118b       ; Mid half-gain k_mid/2 (Q23: [-0.375..+0.984])
+Y_FX_DIST_WAS   equ     $1181       ; Non-zero if Distortion was active last block (for clean clear)
+Y_FX_EQ_LAST_B  equ     $1182       ; Cached X_EQ_BASS for dirty-check
+Y_FX_EQ_LAST_T  equ     $1183       ; Cached X_EQ_TREBLE for dirty-check
+Y_FX_EQ_LAST_M  equ     $1184       ; Cached X_EQ_MID for dirty-check
+Y_FX_EQ_KB      equ     $1185       ; Bass half-gain k_lo/2 (Q23: [-0.375..+0.984])
+Y_FX_EQ_KT      equ     $1186       ; Treble half-gain k_hi/2 (Q23: [-0.375..+0.984])
+Y_FX_EQ_KM      equ     $1187       ; Mid half-gain k_mid/2 (Q23: [-0.375..+0.984])
 
-; Distortion per-channel state (10 words/ch: x1,x2,x3,we1,we2,wo1,wo2,wo3,dc_x1,dc_y1)
-Y_FX_DIST_L     equ     $118c       ; Left channel Distortion state  (Y:$118C..$1195)
-Y_FX_DIST_R     equ     $1196       ; Right channel Distortion state (Y:$1196..$119F)
+; Distortion 4-word hardware modulo ring buffers (strictly 4-aligned: addr & 3 == 0 for m=3!)
+; Contiguous $1190..$11A7 (24 words) cleared in one DO #$18 on bypass!
+Y_FX_DIST_L_UP  equ     $1190       ; L 4-tap upsample ring buffer (Y:$1190..$1193, 4-aligned)
+Y_FX_DIST_L_DO  equ     $1194       ; L 4-tap downsample odd ring  (Y:$1194..$1197, 4-aligned)
+Y_FX_DIST_L_ST  equ     $1198       ; L state [we1,we2,dc_x1,dc_y1](Y:$1198..$119B)
+Y_FX_DIST_R_UP  equ     $119c       ; R 4-tap upsample ring buffer (Y:$119C..$119F, 4-aligned)
+Y_FX_DIST_R_DO  equ     $11a0       ; R 4-tap downsample odd ring  (Y:$11A0..$11A3, 4-aligned)
+Y_FX_DIST_R_ST  equ     $11a4       ; R state [we1,we2,dc_x1,dc_y1](Y:$11A4..$11A7)
 
 ; 3-Band TPT EQ per-channel state (4 words/ch: s_lo, s_hi, ic1_mid, ic2_mid)
-Y_FX_EQ_L       equ     $11a0       ; Left channel EQ state  (Y:$11A0..$11A3)
-Y_FX_EQ_R       equ     $11a4       ; Right channel EQ state (Y:$11A4..$11A7)
-; Y:$11A8..$1BFF (2,648 words) free internal Y-RAM!
+Y_FX_EQ_L       equ     $11a8       ; Left channel EQ state  (Y:$11A8..$11AB)
+Y_FX_EQ_R       equ     $11ac       ; Right channel EQ state (Y:$11AC..$11AF)
+; Y:$11B0..$1BFF (2,640 words) free internal Y-RAM!
 
 Y_SM_MAIN_VOL   equ     $0062       ; Smoothed X:$0021..$0027 (7 words)
 Y_SM_PHONES_VOL equ     $0063
@@ -381,7 +382,9 @@ VS_FILT_DEN     equ     $3d         ; Hoisted 1/(1+k*G^4) [24dB] or a2=g*a1 [12d
 VS_LFO1_SH      equ     $3e         ; Per-voice LFO 1 latched S&H value
 VS_LFO2_SH      equ     $3f         ; Per-voice LFO 2 latched S&H value
 
-; X:$2200..$2BFF (2,560 words) free internal X-RAM (X_MIP_CLEAN shared by Waves 8 & 9!)
+; X:$2200..$2204: Boot-initialized 3-Band TPT EQ constants (0-wait X-RAM for parallel moves!)
+X_EQ_CONSTS     equ     $2200       ; [G_lo, G_hi, a1, a2, a3] (X:$2200..$2204)
+; X:$2205..$2BFF (2,555 words) free internal X-RAM (X_MIP_CLEAN shared by Waves 8 & 9!)
 
 ; External 256K SRAM (X:$040000..$07FFFF):
 X_WT_BASE       equ     $040000     ; 5 Morphing Spectral Wavetables x 4 frames x 256 ($040000..$0413FF)

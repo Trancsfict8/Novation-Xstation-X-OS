@@ -91,6 +91,14 @@ fxeq_scale_k:
 fxeq_sk_done:
         rts
 
+; 3-Band TPT EQ constants copied to X_EQ_CONSTS ($2200..$2204) at boot
+p_eq_consts:
+        dc      $01a76a                 ; G_lo (200 Hz 1-pole TPT)
+        dc      $238160                 ; G_hi (5.6 kHz 1-pole TPT)
+        dc      $6f6716                 ; a1   (2.0 kHz Q=1.0 SVF)
+        dc      $0eaa9c                 ; a2
+        dc      $01ee4e                 ; a3
+
 ; -----------------------------------------------------------------------------
 ; Shared mono 16-sample in-place 3-band TPT EQ kernel
 ;   In: r4 = Y_MIX_BUF_L/R, r5 = Y_FX_EQ_L/R (4 words: s_lo, s_hi, ic1, ic2)
@@ -99,8 +107,8 @@ fxeq_sk_done:
 fx_eq_ch:
         move    r5,r6                   ; Save state base for writeback
         move    #>Y_TMP6,r2
-        nop
-        nop
+        move    #>X_EQ_CONSTS,r0        ; 0-wait X-RAM coeffs [G_lo,G_hi,a1,a2,a3]
+        move    #>$000005,n0            ; 1-cycle rewind stride
         do      #$04,fxeq_ld_st
         move    y:(r5)+,x0
         move    x0,y:(r2)+
@@ -110,11 +118,10 @@ fxeq_ld_st:
         move    y:(r4),a                ; a = x
         move    a,y:<Y_TMP3             ; save x
 
-        ; 1. Low Shelf @ 200 Hz (1-pole TPT, G_lo = $01A76A)
+        ; 1. Low Shelf @ 200 Hz (1-pole TPT, G_lo from X_EQ_CONSTS[0])
         move    y:<Y_TMP6,x1            ; s_lo
-        sub     x1,a                    ; x - s_lo
+        sub     x1,a      x:(r0)+,y0    ; x - s_lo | parallel load G_lo!
         move    a,x0
-        move    #>$01a76a,y0            ; G_lo
         mpy     x0,y0,a                 ; v = (x - s_lo) * G_lo
         move    a,x0
         add     x1,a                    ; lp = v + s_lo
@@ -122,12 +129,11 @@ fxeq_ld_st:
         add     x0,a                    ; s_lo_new = lp + v
         move    a,y:<Y_TMP6
 
-        ; 2. High Shelf @ 5.6 kHz (1-pole TPT, G_hi = $238160)
+        ; 2. High Shelf @ 5.6 kHz (1-pole TPT, G_hi from X_EQ_CONSTS[1])
         move    y:<Y_TMP3,a             ; x
         move    y:<Y_TMP7,x1            ; s_hi
-        sub     x1,a                    ; x - s_hi
+        sub     x1,a      x:(r0)+,y0    ; x - s_hi | parallel load G_hi!
         move    a,x0
-        move    #>$238160,y0            ; G_hi
         mpy     x0,y0,a                 ; v = (x - s_hi) * G_hi
         move    a,x0
         add     x1,a                    ; lp_h = v + s_hi
@@ -135,18 +141,16 @@ fxeq_ld_st:
         add     x0,a                    ; s_hi_new = lp_h + v
         move    a,y:<Y_TMP7
         move    y:<Y_TMP3,a             ; x
-        sub     y1,a                    ; hp = x - lp_h
+        sub     y1,a      x:(r0)+,y0    ; hp = x - lp_h | parallel load a1!
         move    a,y:<Y_TMP5             ; save hp
 
-        ; 3. Mid Bell @ 2.0 kHz, Q=1.0 (Cytomic TPT SVF)
+        ; 3. Mid Bell @ 2.0 kHz, Q=1.0 (Cytomic TPT SVF, a1/a2/a3 from X_EQ_CONSTS)
         move    y:<Y_TMP3,a             ; x
         move    y:<Y_TMP9,x1            ; ic2
-        sub     x1,a                    ; v3 = x - ic2
+        sub     x1,a      x:(r0)+,y1    ; v3 = x - ic2 | parallel load a2!
         move    a,x0                    ; x0 = v3
         move    y:<Y_TMP8,x1            ; x1 = ic1
-        move    #>$6f6716,y0            ; a1 = 0.870333
         mpy     x1,y0,a                 ; a1 * ic1
-        move    #>$0eaa9c,y1            ; a2 = 0.114582
         mac     x0,y1,a                 ; v1 = a1*ic1 + a2*v3 (unity BP)
         move    a,y0                    ; y0 = v1
         asl     a                       ; 2 * v1
@@ -154,13 +158,13 @@ fxeq_ld_st:
         move    a,y:<Y_TMP8
 
         move    y:<Y_TMP9,b             ; ic2
-        mac     x1,y1,b                 ; ic2 + a2*ic1 (y1 = a2)
-        move    #>$01ee4e,y1            ; a3 = 0.015085
+        mac     x1,y1,b   x:(r0)+,y1    ; ic2 + a2*ic1 | parallel load a3!
         mac     x0,y1,b                 ; v2 = ic2 + a2*ic1 + a3*v3
         asl     b                       ; 2 * v2
         move    y:<Y_TMP9,x1            ; old ic2
         sub     x1,b                    ; ic2_new = 2*v2 - ic2
         move    b,y:<Y_TMP9
+        move    (r0)-n0                 ; Rewind r0 -> X_EQ_CONSTS (1 cyc!)
 
         ; 4. Combine in 56-bit accumulator: y = x + 2*(k_lo/2*lp + k_hi/2*hp + k_mid/2*v1)
         move    y:<Y_TMP2,x1            ; k_mid/2 (y0 still = v1!)

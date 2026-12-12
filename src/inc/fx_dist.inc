@@ -55,10 +55,10 @@ fxd_chk_active:
         tst     b
         jeq     <fxd_byp_outlvl
         move    a,y:>Y_FX_DIST_WAS
-        move    #>Y_FX_DIST_L,r4
+        move    #>Y_FX_DIST_L_UP,r4
         nop
         nop
-        do      #$14,fxd_clr_end
+        do      #$18,fxd_clr_end
         move    a,y:(r4)+
 fxd_clr_end:
 
@@ -151,15 +151,15 @@ fxd_ol_ok:
 
         ; 4. Run 2x oversampled distortion on Left & Right channels
         move    #>Y_MIX_BUF_L,r4
-        move    #>Y_FX_DIST_L,r5
-        nop
-        nop
+        move    #>Y_FX_DIST_L_UP,r5
+        move    #>Y_FX_DIST_L_DO,r1
+        move    #>Y_FX_DIST_L_ST,r2
         jsr     <fx_dist_ch
 
         move    #>Y_MIX_BUF_R,r4
-        move    #>Y_FX_DIST_R,r5
-        nop
-        nop
+        move    #>Y_FX_DIST_R_UP,r5
+        move    #>Y_FX_DIST_R_DO,r1
+        move    #>Y_FX_DIST_R_ST,r2
         jsr     <fx_dist_ch
         rts
 
@@ -187,35 +187,30 @@ fxd_clip:
 
 ; -----------------------------------------------------------------------------
 ; Shared mono 16-sample 2x oversampled distortion + 15 Hz DC blocker
-;   In: r4 = Y_MIX_BUF_L/R, r5 = Y_FX_DIST_L/R (10 words: x1..x3,we1,we2,wo1..wo3,dc_x1,dc_y1)
+;   In: r4 = Y_MIX_BUF_L/R, r5 = 4-aligned upsample ring (m5=3),
+;       r1 = 4-aligned downsample odd ring (m1=3), r2 = [we1,we2,dc_x1,dc_y1]
+;   Because 16 % 4 == 0, both modulo ring buffers return to base+0 after DO #$10!
 ; -----------------------------------------------------------------------------
 fx_dist_ch:
-        move    r5,r6                   ; Save channel state base
+        movec   #>$000003,m5            ; Hardware modulo-4 on 4-aligned upsample ring
+        movec   #>$000003,m1            ; Hardware modulo-4 on 4-aligned downsample ring
+        move    r2,r6                   ; Working state ptr (reset from r2 each sample)
 
         do      #$10,fxd_loop_end
-        ; Load x[n] (2 instructions also hide AGU latency of `move r6,r5`!)
-        move    y:(r4),x0               ; x0 = x[n]
-        move    x0,y:<Y_TMP5            ; save x[n]
-
-        ; Shift 3-word upsample history [x1, x2, x3]
-        move    y:(r5),y0               ; y0 = x[n-1] (= u_even!)
-        move    x0,y:(r5)+              ; x1_new = x[n]
-        move    y:(r5),y1               ; y1 = x[n-2]
-        move    y0,y:(r5)+              ; x2_new = x[n-1]
-        move    y:(r5),x1               ; x1 = x[n-3]
-        move    y1,y:(r5)+              ; x3_new = x[n-2]
-        move    y0,y:<Y_TMP4            ; save u_even = x[n-1]
-        move    x1,y:<Y_TMP6            ; save x[n-3]
-
-        ; 1. Halfband 4-tap upsample: u_odd = 9/16*(x1+x2) - 1/16*(x0+x3)
-        move    #>$480000,x0            ; +9/16
-        mpy     x0,y0,a                 ; 9/16 * x[n-1]
-        mac     x0,y1,a                 ; + 9/16 * x[n-2]
+        ; 1. Ring-buffer update + 4-tap halfband upsample:
+        ;    u_odd = 9/16*(x[n-1]+x[n-2]) - 1/16*(x[n]+x[n-3]), u_even = x[n-1]
+        move    y:(r4),x0               ; x[n]
+        move    x0,y:(r5)+              ; Overwrite oldest; r5 -> x[n-3]
         move    #>$080000,x0            ; +1/16
-        move    y:<Y_TMP5,y0            ; x[n]
-        mac     -x0,y0,a                ; - 1/16 * x[n]
-        move    y:<Y_TMP6,y0            ; x[n-3]
-        mac     -x0,y0,a                ; - 1/16 * x[n-3]
+        move    y:(r5)+,y0              ; x[n-3]
+        mpy     -x0,y0,a  y:(r5)+,y1    ; -1/16*x[n-3], y1 = x[n-2]
+        move    y:(r5)+,y0              ; y0 = x[n-1] (= u_even!)
+        move    y0,y:<Y_TMP4            ; Save u_even
+        move    y:(r5)+,x1              ; x1 = x[n] (r5 now at oldest for n+1!)
+        mac     -x0,x1,a                ; -1/16*x[n]
+        move    #>$480000,x0            ; +9/16
+        mac     x0,y1,a                 ; +9/16*x[n-2]
+        mac     x0,y0,a                 ; +9/16*x[n-1] -> a = u_odd
 
         ; 2. 96 kHz Waveshape odd & even samples via shared fxd_clip
         move    a,x0                    ; x0 = u_odd
@@ -225,47 +220,42 @@ fx_dist_ch:
         move    y:<Y_TMP4,x0            ; x0 = u_even
         jsr     <fxd_clip               ; a = w_even
 
-        ; 3. Shift 5-word downsample history [we1, we2, wo1, wo2, wo3] (r5 @ +$03)
-        move    y:(r5),y0               ; y0 = we1 (n-2.0)
-        move    a,y:(r5)+               ; we1_new = w_even (n-1.0)
-        move    y:(r5),x1               ; x1 = we2 (n-3.0, exact center tap!)
-        move    y0,y:(r5)+              ; we2_new = old we1
-        move    y:<Y_TMP5,x0            ; x0 = w_odd (n-1.5)
-        move    y:(r5),y0               ; y0 = wo1 (n-2.5)
-        move    x0,y:(r5)+              ; wo1_new = w_odd
-        move    y:(r5),y1               ; y1 = wo2 (n-3.5)
-        move    y0,y:(r5)+              ; wo2_new = wo1
-        move    y:(r5),b                ; b  = wo3 (n-4.5)
-        move    y1,y:(r5)+              ; wo3_new = wo2
-        move    b,y:<Y_TMP6             ; save wo3
-
-        ; 4. Halfband 4-tap downsample: y_raw = 0.5*we2 + 9/32*(wo1+wo2) - 1/32*(wo+wo3)
+        ; 3. Shift 2-word even history [we1,we2] & 4-tap odd ring + halfband downsample
+        ;    y_raw = 0.5*we2 + 9/32*(wo1+wo2) - 1/32*(w_odd+wo3)
+        move    y:(r6),y0               ; we1 (n-2.0)
+        move    a,y:(r6)+               ; we1_new = w_even (n-1.0)
+        move    y:(r6),x1               ; we2 (n-3.0, exact center tap!)
+        move    y0,y:(r6)+              ; we2_new = old we1
+        move    y:<Y_TMP5,x0            ; w_odd (n-1.5)
+        move    x0,y:(r1)+              ; Overwrite oldest; r1 -> wo3
         move    #>$400000,x0            ; 0.5
-        mpy     x0,x1,a                 ; 0.5 * we2
-        move    #>$240000,x0            ; 9/32
-        mac     x0,y0,a                 ; + 9/32 * wo1
-        mac     x0,y1,a                 ; + 9/32 * wo2
+        mpy     x0,x1,a   y:(r1)+,y0    ; 0.5*we2, y0 = wo3
         move    #>$040000,x0            ; 1/32
-        move    y:<Y_TMP5,y0            ; w_odd
-        mac     -x0,y0,a                ; - 1/32 * w_odd
-        move    y:<Y_TMP6,y0            ; wo3
-        mac     -x0,y0,a                ; - 1/32 * wo3 -> y_raw
+        mac     -x0,y0,a  y:(r1)+,y1    ; -1/32*wo3, y1 = wo2
+        move    y:(r1)+,y0              ; y0 = wo1
+        move    y:(r1)+,x1              ; x1 = w_odd (r1 now at oldest for n+1!)
+        mac     -x0,x1,a                ; -1/32*w_odd
+        move    #>$240000,x0            ; 9/32
+        mac     x0,y1,a                 ; +9/32*wo2
+        mac     x0,y0,a                 ; +9/32*wo1 -> a = y_raw
 
-        ; 5. Comp * OutLvl/4 (DC blocker headroom!) -> 15 Hz DC Blocker -> *4 Output
+        ; 4. Comp * OutLvl/4 (DC blocker headroom!) -> 15 Hz DC Blocker -> *4 Output
         move    a,x0
-        move    y:<Y_TMP3,y0            ; g_out / 4 (<= 0.6667 -> DC blocker never clips!)
+        move    y:<Y_TMP3,y0            ; g_out / 4
         mpy     x0,y0,a
         move    a,x0                    ; Exact 24-bit y_scaled
-        move    y:(r5),x1               ; dc_x1
-        move    x0,y:(r5)+              ; dc_x1_new = y_scaled
+        move    y:(r6),x1               ; dc_x1
+        move    x0,y:(r6)+              ; dc_x1_new = y_scaled
         tfr     x0,a                    ; a = exact 24-bit y_scaled
         sub     x1,a                    ; y_scaled - dc_x1
-        move    y:(r5),y1               ; dc_y1
+        move    y:(r6),y1               ; dc_y1
         move    #>$7fc000,y0            ; R = 0.998047 (~14.9 Hz @ 48 kHz)
         mac     y1,y0,a                 ; y_dc = y_scaled - dc_x1 + R * dc_y1
-        move    a,y:(r5)                ; dc_y1_new = y_dc
+        move    a,y:(r6)                ; dc_y1_new = y_dc
         asl     #$02,a,a                ; * 4 restores exact -12..+12 dB Output Level!
         move    a,y:(r4)+               ; Store in-place into Y_MIX_BUF_L/R
-        move    r6,r5                   ; Reset channel state ptr for next sample
+        move    r2,r6                   ; Reset [we1,we2,dc_x1,dc_y1] ptr for next sample
 fxd_loop_end:
+        movec   #>$00ffff,m5            ; Restore linear addressing
+        movec   #>$00ffff,m1
         rts

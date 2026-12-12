@@ -81,32 +81,25 @@ isr_dax_cs:
         lsr     #$04,a                  ; Exact 1-sample period (~$0714 @ 48k, ~$07B4 @ 44.1k)
         move    a1,y:>Y_TMR_PERIOD
 
-        ; Toggle active DMA half (0 <-> 1) and reload DMA0..4 + Y_DAX_PTR
+        ; Toggle active DMA half (0 <-> 1) and reload DMA0..4 + Y_DAX_PTR branchlessly
+        ; (RX0=$1000, RX1=$1040, TX0=$1080, TX1=$10C0, TX2=$1100; H1 = H0 + $20)
         clr     a
         move    y:<Y_DMA_HALF,a1
         eor     #$01,a
         move    a1,y:<Y_DMA_HALF
-        tst     a
-        jne     <isr_load_h1
-
-        movep   #>Y_DMA_RX0_H0,x:<<M_DDR0
-        movep   #>Y_DMA_RX1_H0,x:<<M_DDR4
-        movep   #>Y_DMA_TX0_H0,x:<<M_DSR1
-        movep   #>Y_DMA_TX1_H0,x:<<M_DSR2
-        movep   #>Y_DMA_TX2_H0,x:<<M_DSR3
-        move    #>Y_DMA_TX1_H0,x0
-        jmp     <isr_set_ready
-
-isr_load_h1:
-        movep   #>Y_DMA_RX0_H1,x:<<M_DDR0
-        movep   #>Y_DMA_RX1_H1,x:<<M_DDR4
-        movep   #>Y_DMA_TX0_H1,x:<<M_DSR1
-        movep   #>Y_DMA_TX1_H1,x:<<M_DSR2
-        movep   #>Y_DMA_TX2_H1,x:<<M_DSR3
-        move    #>Y_DMA_TX1_H1,x0
-
-isr_set_ready:
-        move    x0,y:<Y_DAX_PTR
+        lsl     #$05,a                  ; $0000 (Half 0) or $0020 (Half 1)
+        add     #>Y_DMA_RX0_H0,a
+        move    #>$000040,x0
+        movep   a1,x:<<M_DDR0           ; RX0
+        add     x0,a
+        movep   a1,x:<<M_DDR4           ; RX1
+        add     x0,a
+        movep   a1,x:<<M_DSR1           ; TX0
+        add     x0,a
+        movep   a1,x:<<M_DSR2           ; TX1
+        move    a1,y:<Y_DAX_PTR         ; DAX feeds from active TX1 half
+        add     x0,a
+        movep   a1,x:<<M_DSR3           ; TX2
         move    #>$000001,x0
         move    x0,y:<Y_BLOCK_READY     ; Signal main_block_loop that 16-sample half is ready!
 
@@ -139,24 +132,21 @@ audio_write_block:
         ; Select INACTIVE ping-pong half (write Half 1 while DMA plays Half 0, and vice versa)
         clr     a
         move    y:<Y_DMA_HALF,a1
-        tst     a
-        jne     <awb_use_h0
-        move    #>Y_DMA_TX0_H1,r1
-        move    #>Y_DMA_TX1_H1,r2
-        move    #>Y_DMA_TX2_H1,r3
-        jmp     <awb_lim_go
-awb_use_h0:
-        move    #>Y_DMA_TX0_H0,r1
-        move    #>Y_DMA_TX1_H0,r2
-        move    #>Y_DMA_TX2_H0,r3
+        eor     #$01,a
+        lsl     #$05,a                  ; $0000 or $0020
+        add     #>Y_DMA_TX0_H0,a
+        move    #>$000040,x0
+        move    a1,r1                   ; TX0
+        add     x0,a
+        move    a1,r2                   ; TX1
+        add     x0,a
+        move    a1,r3                   ; TX2
 
-awb_lim_go:
         ; Pass 1: True Stereo Cubic Soft-Clip Limiter (shared fz_sat) on
         ; Y_MIX_BUF_L/R[16], track stereo peak in Y_BLK_PEAK, write TX0 L/R!
         move    #>Y_MIX_BUF_L,r4
         move    #>Y_MIX_BUF_R,r0
         clr     b                       ; b = running stereo block peak
-        nop
         do      #$10,awb_tx0_end
         move    y:(r4),a
         jsr     <fz_sat
@@ -187,10 +177,9 @@ awb_tx0_end:
         move    b,y:>Y_VOL_PH_CUR
 
         ; --- Front-Panel Activity & 16-Sample Block M_TCR1 CPU-Load LEDs ---
-        bclr    #$00,x:<<M_PRRC
-        bclr    #$01,x:<<M_PRRC
-        bclr    #$02,x:<<M_PRRC
-        bclr    #$05,x:<<M_PRRC
+        movep   x:<<M_PRRC,a
+        and     #>$ffffd8,a             ; Clear LED bits 0, 1, 2, 5 in one mask
+        movep   a,x:<<M_PRRC
         move    y:<Y_BLK_PEAK,a
         cmp     #>$000400,a
         jle     <awb_cpu_chk
@@ -257,11 +246,9 @@ awb_scale_stereo:
         add     y1,b
         move    b,y0
         move    y:(r4)+,x0
-        mpy     x0,y0,a
-        move    y:(r0)+,x0
+        mpy     x0,y0,a   y:(r0)+,x0
         move    a,y:(r2)+               ; Out L
         mpy     x0,y0,a
-        nop
         move    a,y:(r2)+               ; Out R
 awb_ss_end:
         rts

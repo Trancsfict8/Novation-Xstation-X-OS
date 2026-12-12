@@ -101,7 +101,6 @@ osc_w0_sine:
         move    a,x1
         move    x0,a
         mac     x1,y0,a
-        nop
         move    a,x:(r3)+
 ow0_end:
         movec   #>$00ffff,m2            ; Restore linear addressing
@@ -176,14 +175,11 @@ osc_blamp_res:
         sub     a,b                     ; u = 1 - t
         move    b,x0
         mpy     x0,x0,b
-        nop
         move    b,x1
         mpy     x1,x0,b
-        nop
         move    b,x0
         move    x:(r6+OSC_INC),x1
         mpy     x1,x0,b
-        nop
         move    b,x0
         move    #>$555555,x1            ; 2/3 Q23
         mpy     x1,x0,b
@@ -204,7 +200,6 @@ osc_w2_saw:
         jsr     <osc_polyblep           ; b = PolyBLEP residual (0 on ~15/16 samples)
         move    y:<Y_TMP8,a
         sub     b,a
-        nop
         move    a,x:(r3)+
 ow2_end:
         rts
@@ -243,7 +238,6 @@ ow3_naive_ok:
         jsr     <osc_polyblep           ; Falling edge at phase = pw_u24
         move    y:<Y_TMP9,a
         sub     b,a
-        nop
         move    a,x:(r3)+
 ow3_end:
         rts
@@ -310,13 +304,18 @@ ow4_end:
         move    a1,y:<Y_LFSR_STATE
         rts
 
-; Wave 5: High-Pass Colored Noise (hoisted c & z1 across all 16 samples!)
-osc_w5_hp:
-        move    r3,y:<Y_TMP7            ; Save dst ptr
-        jsr     <osc_w4_wht             ; Fill dst[0..15] with white noise
+; Shared preamble for Waves 5..7 colored noise: fill dst with white noise & scale PW
+ow_noise_pre:
+        move    r3,y:<Y_TMP7
+        jsr     <osc_w4_wht
         move    y:<Y_TMP7,r3
         move    y1,b
         asr     #$02,b,b
+        rts
+
+; Wave 5: High-Pass Colored Noise (hoisted c & z1 across all 16 samples!)
+osc_w5_hp:
+        jsr     <ow_noise_pre
         add     #>$280000,b             ; c in [0.08..0.54]
         move    b,y0
         move    x:(r5+VS_NOISE_Z1),b    ; z1 in register!
@@ -333,11 +332,7 @@ ow5_end:
 
 ; Wave 6: Band-Pass Colored Noise (1-pole LP -> 1-pole HP, hoisted coeffs)
 osc_w6_bp:
-        move    r3,y:<Y_TMP7
-        jsr     <osc_w4_wht
-        move    y:<Y_TMP7,r3
-        move    y1,b
-        asr     #$02,b,b
+        jsr     <ow_noise_pre
         add     #>$2c0000,b             ; c in [0.12..0.57]
         move    b,y0                    ; y0 = c_lp
         asr     b
@@ -368,11 +363,7 @@ ow6_end:
 
 ; Wave 7: High-Band-Pass / Air Noise (2-pole cascaded HPF, hoisted coeff)
 osc_w7_hbp:
-        move    r3,y:<Y_TMP7
-        jsr     <osc_w4_wht
-        move    y:<Y_TMP7,r3
-        move    y1,b
-        asr     #$02,b,b
+        jsr     <ow_noise_pre
         add     #>$300000,b             ; c in [0.15..0.60]
         move    b,y0
         move    x:(r5+VS_NOISE_Z1),b    ; z1 in register!
@@ -631,19 +622,18 @@ ow9_clr_end:
 ow9_mip_loop:
         move    #>Y_SS_ACC,r1
         move    x:(r0),b                   ; b = ph_a or ph_b
-        nop
+        move    y:<Y_TMP9,y1               ; Hoisted saw increment in register y1!
         do      #$10,ow9_mip_end
-        move    y:<Y_TMP9,x0               ; Current saw increment
-        add     x0,b                       ; b = ph[k]
+        add     y1,b                       ; b = ph[k]
         tfr     b,a
         lsr     #$10,a                     ; 8-bit table idx (0..255)
-        move    r4,r2                      ; Band base
-        move    a1,n2
+        move    r4,x0                      ; Band base
+        add     x0,a                       ; Band base + idx (no n2 stall!)
+        move    a1,r2
         tfr     b,a                        ; AGU slot 1
         and     #>$00ffff,a                ; AGU slots 2-3 (16-bit frac)
-        move    (r2)+n2                    ; r2 = band + idx
-        lsl     #$07,a                     ; AGU slot 1 (Q23 frac [0..1))
-        move    a1,y0                      ; AGU slot 2
+        lsl     #$07,a                     ; Q23 frac [0..1)
+        move    a1,y0
         move    x:(r2)+,x0                 ; s0 (hw mod 256!)
         move    x:(r2),a                   ; s1
         sub     x0,a
@@ -703,7 +693,6 @@ ow9_tilt:
         move    a,x1
         move    x0,a
         mac     x1,y0,a                    ; y = x + 0.14 * (x^2 - 1/24)
-        nop
         move    a,x:(r3)+
 ow9_tilt_end:
         rts
@@ -737,22 +726,13 @@ osc_w10_wavefold:
         jsr     <owf_fold_1
         jsr     <owf_fold_1
 
-        ; Cubic Buchla warmth: 0.72 * (1.5*(2*a) - 0.5*(2*a)^3)
+        ; Cubic Buchla warmth: 0.72 * fz_sat(2*a) via shared fz_sat!
         asl     a
-        move    a,x0
-        mpy     x0,x0,a
-        nop
-        move    a,b
-        move    b,y0
-        mpy     -y0,x0,a                   ; -x^3
-        asr     a                          ; -0.5 * x^3
-        move    #>$600000,y0               ; 0.75 Q23
-        mac     x0,y0,a
-        mac     x0,y0,a
+        jsr     <fz_sat
         move    a,x0
         move    #>$5c28f5,y0               ; 0.72 Q23
         mpy     x0,y0,a
-        nop
+        move    #>$400000,x1               ; Restore +0.5 fold threshold (clobbered by fz_sat)
         move    a,x:(r3)+
 ow10_end:
         rts
@@ -809,7 +789,6 @@ osc_w11_tzfm:
         move    x:(r2+n2),a                ; Carrier sine (±0.5)
         move    a,x0
         mac     x0,y1,a                    ; 1.45 * sine
-        nop
         move    a,x:(r3)+
 ow11_end:
         rts
@@ -868,7 +847,6 @@ osc_wt_common:
         move    a,x1
         move    x0,a
         mac     x1,y0,a                    ; sA + frac * (sB - sA)
-        nop
         move    a,x:(r3)+
 owt_end:
         rts
@@ -882,14 +860,17 @@ boot_init_osc_tables:
         move    #>$ace123,x0
         move    x0,y:<Y_LFSR_STATE
 
-        ; 2. Copy 5 asymmetric Supersaw detune ratios from P-RAM -> Y_SS_RATIOS ($0530)
+        ; 2. Copy 5 asymmetric Supersaw detune ratios (P -> Y_SS_RATIOS)
+        ;    and 5 TPT EQ constants (P -> X_EQ_CONSTS)
         move    #>p_ss_ratios,r0
         move    #>Y_SS_RATIOS,r4
-        nop
-        nop
+        move    #>p_eq_consts,r1
+        move    #>X_EQ_CONSTS,r2
         do      #$05,bio_ss_rat_end
         movem   p:(r0)+,x0
         move    x0,y:(r4)+
+        movem   p:(r1)+,x0
+        move    x0,x:(r2)+
 bio_ss_rat_end:
 
         ; 3. Initialize staggered deterministic Supersaw phases & safe default ptrs
