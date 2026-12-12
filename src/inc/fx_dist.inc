@@ -33,10 +33,10 @@ fx_dist_block:
         clr     a       ifmi
         move    a,x0                    ; x0 = d_tgt
 
-        ; 2. Smooth d_cur toward d_tgt (>> 3, ~3 ms @ 3 kHz block rate)
+        ; 2. Smooth d_cur toward d_tgt (>> 5, ~11 ms @ 3 kHz block rate for smooth engage)
         move    y:>Y_FX_DIST_CUR,b
         sub     b,a
-        asr     #$03,a,a
+        asr     #$05,a,a
         add     b,a
         tfr     x0,b
         tst     b                       ; If d_tgt == 0 and d_cur < $000800 -> snap 0
@@ -105,8 +105,9 @@ fxd_active:
 
         ;    Stock-matched Distortion Compensation (X_DIST_COMP: $400000..$7F0000):
         ;      c_curve   = 1 - (1 - d_cur)^4  (fast onset matching +72 dB drive!)
-        ;      comp_raw  = max($080000, 1.0 - c_curve * X_DIST_COMP)
-        ;      comp_gain = comp_raw^2  -> -12 dB (C=0), -24 dB (C=64), -48 dB (C=127)!
+        ;      eff_comp  = 0.5*X_DIST_COMP + 0.4375  (tames turn-on jump by >8 dB!)
+        ;      comp_raw  = max($080000, 1.0 - c_curve * eff_comp)
+        ;      comp_gain = comp_raw^2  -> -20 dB (C=0), -29 dB (C=64), -47 dB (C=127)!
         move    #>$7fffff,a
         sub     x0,a                    ; 1 - d_cur
         move    a,x1
@@ -119,9 +120,12 @@ fxd_active:
         move    #>$7fffff,a
         sub     x1,a                    ; c_curve = 1 - (1 - d)^4
         move    a,x1
-        move    x:>X_DIST_COMP,y0       ; $400000 (Comp=0) .. $7F0000 (Comp=127)
+        move    x:>X_DIST_COMP,a        ; $400000 (Comp=0) .. $7F0000 (Comp=127)
+        asr     a                       ; 0.5 * X_DIST_COMP
+        add     #>$380000,a             ; + 0.4375 -> [0.6875 .. 0.9335]
+        move    a,y0
         move    #>$7fffff,a
-        mac     -x1,y0,a                ; 1.0 - c_curve * X_DIST_COMP
+        mac     -x1,y0,a                ; 1.0 - c_curve * eff_comp
         move    #>$080000,b             ; Floor = 0.0625 (squared -> -48 dB!)
         cmp     b,a
         tfr     b,a     iflt

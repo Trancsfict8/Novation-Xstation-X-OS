@@ -856,9 +856,11 @@ owt_end:
 ; Calls hi08_poll once per mipmap band / wavetable frame to keep HI08 responsive!
 ; =============================================================================
 boot_init_osc_tables:
-        ; 1. Seed 24-bit Galois LFSR (must be non-zero!)
+        ; 1. Seed 24-bit Galois LFSR (must be non-zero!) & init Master Limiter gain = 1.0
         move    #>$ace123,x0
         move    x0,y:<Y_LFSR_STATE
+        move    #>$7fffff,x0
+        move    x0,y:>Y_LIM_GAIN
 
         ; 2. Copy 5 asymmetric Supersaw detune ratios (P -> Y_SS_RATIOS)
         ;    and 5 TPT EQ constants (P -> X_EQ_CONSTS)

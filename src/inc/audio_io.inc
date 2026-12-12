@@ -142,6 +142,9 @@ audio_write_block:
         add     x0,a
         move    a1,r3                   ; TX2
 
+        ; Pass 0: Master Output Brickwall Safety Limiter (-6 dBFS ceiling, instant atk)
+        jsr     <awb_master_limiter
+
         ; Pass 1: True Stereo Cubic Soft-Clip Limiter (shared fz_sat) on
         ; Y_MIX_BUF_L/R[16], track stereo peak in Y_BLK_PEAK, write TX0 L/R!
         move    #>Y_MIX_BUF_L,r4
@@ -177,9 +180,10 @@ awb_tx0_end:
         move    b,y:>Y_VOL_PH_CUR
 
         ; --- Front-Panel Activity & 16-Sample Block M_TCR1 CPU-Load LEDs ---
-        movep   x:<<M_PRRC,a
-        and     #>$ffffd8,a             ; Clear LED bits 0, 1, 2, 5 in one mask
-        movep   a,x:<<M_PRRC
+        bclr    #$00,x:<<M_PRRC
+        bclr    #$01,x:<<M_PRRC
+        bclr    #$02,x:<<M_PRRC
+        bclr    #$05,x:<<M_PRRC
         move    y:<Y_BLK_PEAK,a
         cmp     #>$000400,a
         jle     <awb_cpu_chk

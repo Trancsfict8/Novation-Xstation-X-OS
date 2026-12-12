@@ -267,7 +267,8 @@ Y_FX_DIST_R_ST  equ     $11a4       ; R state [we1,we2,dc_x1,dc_y1](Y:$11A4..$11
 ; 3-Band TPT EQ per-channel state (4 words/ch: s_lo, s_hi, ic1_mid, ic2_mid)
 Y_FX_EQ_L       equ     $11a8       ; Left channel EQ state  (Y:$11A8..$11AB)
 Y_FX_EQ_R       equ     $11ac       ; Right channel EQ state (Y:$11AC..$11AF)
-; Y:$11B0..$1BFF (2,640 words) free internal Y-RAM!
+Y_LIM_GAIN      equ     $11b0       ; Master output brickwall safety limiter gain (init $7FFFFF)
+; Y:$11B1..$1BFF (2,639 words) free internal Y-RAM!
 
 Y_SM_MAIN_VOL   equ     $0062       ; Smoothed X:$0021..$0027 (7 words)
 Y_SM_PHONES_VOL equ     $0063

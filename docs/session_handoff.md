@@ -1,9 +1,21 @@
-# Session Handoff — Novation X-Station X-OS v1.1.0 (Dev / Hardware-Test Gate)
+# Session Handoff — Novation X-Station X-OS v1.1.1 (Dev / Hardware-Test Gate)
 
 **Date:** 2026-12-12  
 **Branch:** `dev` (**PENDING HARDWARE VERIFICATION — do NOT merge/push to `x-os/main` until hardware-verified!**)  
 **Previous Verified v1.0.0 Baseline:** `feat/cleanroom-engine` (`1f36c61`)  
-**Current Flash Artifact:** `dist/xstation_xos_v1.1.0.syx` (Grand Checksum **`0x038F2C3A4`**, SysEx Tag **`00 09 00 00 00`** → hardware flash screen **`RCVE 1.1.00`**, Global screen **`XStation XOS` / `1.1.0`**)
+**Current Flash Artifact:** `dist/xstation_xos_v1.1.1.syx` (Grand Checksum **`0x0390A5F14`**, SysEx Tag **`00 09 01 00 00`** → hardware flash screen **`RCVE 1.1.01`**, Global screen **`XStation XOS` / `1.1.1`**)
+
+---
+
+## 0. v1.1.1 Patch Fixes (from Hardware Test Feedback on v1.1.0)
+1. **Pegged CPU LEDs Fixed (`src/inc/audio_io.inc`):**
+   - Root cause: `movep x:<<M_PRRC,a` (`M_PRRC = $FFFFBE` in `$FFFF80..$FFFFBF`) assembled as `044EBE` (`movec la,a`) instead of reading/writing `M_PRRC`, so LED bits 0/1/2/5 were never cleared once lit.
+   - Fix: Restored the 4 verified 1-word `bclr #$00/$01/$02/$05,x:<<M_PRRC` (`013E00..013E05`) instructions (Ghidra & `DSP56300Emu` verified: LEDs clear cleanly to `0x00` once hold expires).
+2. **Master Output Brickwall Safety Limiter (`awb_master_limiter`, `P:$0004..$0033` IVT pocket):**
+   - Added stereo-linked peak-tracking brickwall safety limiter at **`-6 dBFS` (`$400000`)** right before `fz_sat` in `audio_write_block`: 100% transparent (`0` audio-rate multiply cycles) below `-6 dBFS`, instant attack (`0` overshoot on sudden Distortion/chord bursts), smooth ~21 ms release (`>> 6`), followed by `fz_sat` soft-clip protection.
+3. **Distortion Turn-On Jump Tamed (`src/inc/fx_dist.inc`):**
+   - Rescaled Distortion Compensation floor (`0.5*X_DIST_COMP + 0.4375`, `-20 dB .. -47 dB` across Comp `0..127`) and slowed `Y_FX_DIST_CUR` engage slew (`>> 5`, ~11 ms) so jumping Distortion on from 0 stays level-matched and never blasts the output.
+- **P-RAM Footprint:** **`3,653 / 3,660` P-words (`99.8%`)** (`7`w tail + `30`w in `P:$00E2..$00FF` + `10`w in `P:$0034..$003D` = `47`w free, `0` undecoded Ghidra words).
 
 ---
 

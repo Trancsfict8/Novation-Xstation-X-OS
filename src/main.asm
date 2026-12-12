@@ -20,6 +20,55 @@
         bset    #$04,x:<<M_HCR          ; Set HF3 = 1 immediately on reset (boot busy)
         jmp     <start                  ; Jump to P:$0100
 
+; =============================================================================
+; Master Output Brickwall Safety Limiter in Unused IVT Pocket (P:$0004 .. P:$003D)
+; Stereo-linked peak detector on Y_MIX_BUF_L/R[16], -6 dBFS ($400000) ceiling,
+; instant attack (0 overshoot), ~21 ms smooth release. Preserves r1, r2, r3!
+; =============================================================================
+        org     P:$0004
+awb_master_limiter:
+        move    #>Y_MIX_BUF_L,r4
+        clr     b                       ; b = max(|L|, |R|) across 32 words
+        nop
+        do      #$20,aml_pk_end
+        move    y:(r4)+,a
+        abs     a
+        max     a,b
+aml_pk_end:
+        move    #>$7fffff,a             ; Default g_tgt = 1.0 (transparent!)
+        cmp     #>$400000,b             ; Peak > -6 dBFS ($400000)?
+        jle     <aml_env
+        tfr     b,a                     ; a = blk_peak (> 0.5)
+        move    #>$400000,b             ; b = ceiling (0.5)
+        move    r2,y:<Y_TMP8            ; Preserve r2 (TX1 ptr clobbered by vc_div_q23!)
+        jsr     <vc_div_q23             ; a = 0.5 / blk_peak in (0.5, 1.0)
+        move    y:<Y_TMP8,r2
+aml_env:
+        move    y:>Y_LIM_GAIN,x0        ; Current limiter gain
+        cmp     x0,a                    ; g_tgt < cur? (Attack!)
+        jlt     <aml_st
+        sub     x0,a                    ; Release: cur += (g_tgt - cur) >> 6 (~21 ms)
+        asr     #$06,a,a
+        add     x0,a
+        cmp     #>$7ff800,a
+        jlt     <aml_st
+        move    #>$7fffff,a
+aml_st:
+        move    a,y:>Y_LIM_GAIN
+        cmp     #>$7fffff,a
+        jeq     <aml_done               ; Unity gain -> 0 audio-rate cycles!
+        move    a,y0
+        move    #>Y_MIX_BUF_L,r4
+        nop
+        nop
+        do      #$20,aml_app_end
+        move    y:(r4),x0
+        mpy     x0,y0,a
+        move    a,y:(r4)+
+aml_app_end:
+aml_done:
+        rts
+
         org     P:$003e
         jsr     >audio_isr              ; ESAI Transmit Last Slot Interrupt (TLIE)
 
