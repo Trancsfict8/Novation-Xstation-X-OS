@@ -19,6 +19,7 @@
 ; =============================================================================
 
 fx_process_block:
+        jsr     <synth_bus_boost        ; +12 dB (4x) synth bus makeup gain pre-FX
         jsr     <fx_dist_block
         jsr     <fx_eq_block
         rts
@@ -173,9 +174,9 @@ fxd_ol_ok:
 ;   Out: a  = 1.5*s - 0.5*s^3, asymmetric triode/diode drive (+512x / -256x)
 ; -----------------------------------------------------------------------------
 fxd_clip:
-        move    y:<Y_TMP0,y0            ; G_in / 4096 (Q11)
+        move    y:<Y_TMP0,y0            ; G_in / 1024 (pre-FX bus is +12 dB hotter!)
         mpy     x0,y0,a
-        asl     #$0c,a,a                ; G_in * u (up to 4096x = +72 dB in 56-bit!)
+        asl     #$0a,a,a                ; G_in * u (up to 1024x on +12 dB bus = same +72 dB!)
         tst     a
         asr     a       ifmi            ; Asymmetric triode/diode knee (+4096x / -2048x)!
         move    a,x0                    ; Hardware saturate to [-1, +1)!

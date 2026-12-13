@@ -190,3 +190,18 @@ fxeq_loop_end:
         move    x0,y:(r6)+
 fxeq_st_st:
         rts
+
+; -----------------------------------------------------------------------------
+; +12 dB (x4) Pre-FX Synth Bus Make-Up Gain on Y_MIX_BUF_L/R[16] (IVT pocket)
+; Brings nominal single-voice level from -30 dBFS -> -18 dBFS (chords -6..-3 dBFS)
+; -----------------------------------------------------------------------------
+synth_bus_boost:
+        move    #>Y_MIX_BUF_L,r4
+        nop
+        nop
+        do      #$20,sbb_end
+        move    y:(r4),a
+        asl     #$02,a,a                ; +12 dB (4x) w/ hardware saturation
+        move    a,y:(r4)+
+sbb_end:
+        rts

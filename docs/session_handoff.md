@@ -1,13 +1,20 @@
-# Session Handoff — Novation X-Station X-OS v1.1.1 (Dev / Hardware-Test Gate)
+# Session Handoff — Novation X-Station X-OS v1.1.2 (Dev / Hardware-Test Gate)
 
-**Date:** 2026-12-12  
+**Date:** 2026-12-13  
 **Branch:** `dev` (**PENDING HARDWARE VERIFICATION — do NOT merge/push to `x-os/main` until hardware-verified!**)  
 **Previous Verified v1.0.0 Baseline:** `feat/cleanroom-engine` (`1f36c61`)  
-**Current Flash Artifact:** `dist/xstation_xos_v1.1.1.syx` (Grand Checksum **`0x0390A5F14`**, SysEx Tag **`00 09 01 00 00`** → hardware flash screen **`RCVE 1.1.01`**, Global screen **`XStation XOS` / `1.1.1`**)
+**Current Flash Artifact:** `dist/xstation_xos_v1.1.2.syx` (Grand Checksum **`0x039029686`**, SysEx Tag **`00 09 02 00 00`** → hardware flash screen **`RCVE 1.1.02`**, Global screen **`XStation XOS` / `1.1.2`**)
 
 ---
 
-## 0. v1.1.1 Patch Fixes (from Hardware Test Feedback on v1.1.0)
+## 0. v1.1.2 Gain Staging Update (+12 dB Default Loudness)
+- **Pre-FX `+12 dB` (`×4`) Synth Bus Make-Up (`synth_bus_boost`, `fx_eq.inc` IVT pocket):**
+  - Boosts `Y_MIX_BUF_L/R[16]` by `+12 dB` (`asl #$02`) right at the top of `fx_process_block`, bringing nominal single-voice output from `-30 dBFS` → **`-18 dBFS`** (`4×` louder) and 4-voice chords to `-6 dBFS`, naturally level-matching dry synth with Distortion and improving EQ fixed-point SNR.
+- **Matched Distortion Drive (`fx_dist.inc`):** Adjusted `fxd_clip` shift `asl #$0c` → `asl #$0a` (`1024×` on `+12 dB` bus = identical `+72 dB` total drive).
+- **Raised Brickwall Limiter Ceiling (`awb_master_limiter`, `main.asm`):** Raised ceiling from `-6 dBFS` (`$400000`) to **`-3 dBFS` (`$5A8279` = `0.7071`)** for punchier overall output while preserving 3 dB of brickwall headroom before `fz_sat`.
+- **P-RAM Footprint:** **`3,654 / 3,660` P-words (`99.8%`)** (`6`w tail + `20`w in `P:$00EC..$00FF` + `10`w in `P:$0034..$003D` = `36`w free, `0` undecoded Ghidra words).
+
+## 0b. v1.1.1 Patch Fixes (from Hardware Test Feedback on v1.1.0)
 1. **Pegged CPU LEDs Fixed (`src/inc/audio_io.inc`):**
    - Root cause: `movep x:<<M_PRRC,a` (`M_PRRC = $FFFFBE` in `$FFFF80..$FFFFBF`) assembled as `044EBE` (`movec la,a`) instead of reading/writing `M_PRRC`, so LED bits 0/1/2/5 were never cleared once lit.
    - Fix: Restored the 4 verified 1-word `bclr #$00/$01/$02/$05,x:<<M_PRRC` (`013E00..013E05`) instructions (Ghidra & `DSP56300Emu` verified: LEDs clear cleanly to `0x00` once hold expires).

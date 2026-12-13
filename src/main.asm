@@ -36,12 +36,12 @@ awb_master_limiter:
         max     a,b
 aml_pk_end:
         move    #>$7fffff,a             ; Default g_tgt = 1.0 (transparent!)
-        cmp     #>$400000,b             ; Peak > -6 dBFS ($400000)?
+        cmp     #>$5a8279,b             ; Peak > -3 dBFS ($5A8279 = 0.7071)?
         jle     <aml_env
-        tfr     b,a                     ; a = blk_peak (> 0.5)
-        move    #>$400000,b             ; b = ceiling (0.5)
+        tfr     b,a                     ; a = blk_peak (> 0.7071)
+        move    #>$5a8279,b             ; b = ceiling (-3 dBFS)
         move    r2,y:<Y_TMP8            ; Preserve r2 (TX1 ptr clobbered by vc_div_q23!)
-        jsr     <vc_div_q23             ; a = 0.5 / blk_peak in (0.5, 1.0)
+        jsr     <vc_div_q23             ; a = 0.7071 / blk_peak in (0.707, 1.0)
         move    y:<Y_TMP8,r2
 aml_env:
         move    y:>Y_LIM_GAIN,x0        ; Current limiter gain
