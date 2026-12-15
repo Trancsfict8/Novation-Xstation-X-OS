@@ -180,27 +180,35 @@ vc_lfo2_zero:
 
 vc_chk_phrst:
         ; Bits 15..8: oscillator phase start (0 = free-run, non-zero = reset phases
-        ; + filter states, matching stock DSP P:$09BB..$09C9 — extended to SSAW5 & Virus Saw!)
+        ; + filter states, matching stock DSP P:$09BB..$09C9 — extended to SSAW7 & Virus Saw!)
         and     #>$00ff00,a
         jeq     <vc_no_trig
         lsl     #$08,a
         move    a1,x:(r5+VS_PH1)
         move    a1,x:(r5+VS_PH2)
         move    a1,x:(r5+VS_PH3)
-        ; Also phase-lock Supersaw 1/2 & Virus Fat Saw 3 phases to a1
+        ; Phase-lock Virus Fat Saw 1/2/3 (+$20..+$25) & 7-Saw Supersaw 1/2 (X_SS_PH_BASE+v*$10)
         move    a1,x0
         move    r5,b
-        add     #>VS_SS1_PH0,b
+        add     #>VS_FS1_PH0,b
         move    b1,r2
         nop
+        do      #$06,vc_fs_phrst_end    ; +$20..+$25 (FS1_PH0..1, FS2_PH0..1, FS3_PH0..1)
+        move    x0,x:(r2)+
+vc_fs_phrst_end:
+        clr     b
+        move    y:<Y_TMP4,b1
+        lsl     #$04,b
+        add     #>X_SS_PH_BASE,b
+        move    b1,r2
         nop
-        do      #$0d,vc_ss_phrst_end    ; +$20..+$2C (SS1_PH0..4, FS3_PH0..1, SS2_PH0..4)
+        do      #$10,vc_ss_phrst_end    ; X_SS_PH_BASE+v*$10 +$00..+$0F (SS1/2 PH0..6 + HPF)
         move    x0,x:(r2)+
 vc_ss_phrst_end:
-        ; Match stock P:$09C5..$09C9: zero filter & Supersaw HPF states on phase-locked start
+        ; Match stock P:$09C5..$09C9: zero Supersaw HPF (+$07/+$0F) & filter states
         clr     a
-        move    a,x:(r5+VS_SS1_HPF)
-        move    a,x:(r5+VS_SS2_HPF)
+        move    a,x:(r2-$09)            ; SS1_HPF (base + $07)
+        move    a,x:(r2-$01)            ; SS2_HPF (base + $0F)
         move    a,x:(r5+VS_FILT_S1)
         move    a,x:(r5+VS_FILT_S2)
         move    a,x:(r5+VS_FILT_S3)
@@ -1068,7 +1076,7 @@ vcf_12_r_ok:
         rts
 
 ; -----------------------------------------------------------------------------
-; Precompute 5 Asymmetric Detuned Phase Increments into Y_SS_INC_BASE+v*16+(r6-r5)
+; Precompute 7 Asymmetric Detuned Phase Increments into Y_SS_INC_BASE+v*16+(r6-r5)
 ; Inputs:  r5 = X_VSTATE voice base, r6 = Osc 1 or Osc 2 block, Y_TMP4 = voice v
 ; -----------------------------------------------------------------------------
 vc_calc_ss_incs:
@@ -1090,7 +1098,7 @@ vc_calc_ss_incs:
         move    #>Y_SS_RATIOS,r2
         move    a,y0
         nop
-        do      #$05,vc_ss_inc_end
+        do      #$07,vc_ss_inc_end
         move    y:(r2)+,x0
         move    x1,a
         mac     x0,y0,a

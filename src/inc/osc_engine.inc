@@ -30,7 +30,7 @@ p_wave_jt:
         dc      osc_w5_hp               ; 5:  HP Colored Noise (DO #16)
         dc      osc_w6_bp               ; 6:  BP Colored Noise (DO #16)
         dc      osc_w7_hbp              ; 7:  HBP / Air Colored Noise (DO #16)
-        dc      osc_w8_supersaw         ; 8:  Inverted 5-Saw Supersaw (for saw 0..4 / DO #16)
+        dc      osc_w8_supersaw         ; 8:  Loop-Inverted 7-Saw Supersaw (DO #$07 x DO #$10)
         dc      osc_w9_fatsaw           ; 9:  Virus TI-Style Fat Saw (DO #16)
         dc      osc_w10_wavefold        ; 10: West-Coast Wavefolder (DO #16)
         dc      osc_w11_tzfm            ; 11: Thru-Zero Linear FM (2-op, DO #16)
@@ -40,13 +40,15 @@ p_wave_jt:
         dc      osc_w15_wt              ; 15: Morphing Wavetable 3 (WT:METAL)
         dc      osc_w16_wt              ; 16: Morphing Wavetable 4 (WT:ACID)
 
-; Asymmetric 5-Saw Supersaw Detune Ratios (Q23 signed, derived from JP-8000 curve)
-; Index 0 = center (0.0, 2x weight); indices 1..4 = asymmetric outer/inner detune pairs
+; Asymmetric 7-Saw JP-8000 Supersaw Detune Ratios (Q23 signed, Adam Szabo JP-8000 curve)
+; Index 0 = center (0.0); indices 1..6 = 3 asymmetric outer/mid/inner detune pairs
 p_ss_ratios:
-        dc      $000000                 ;  0.00000000 (center — 2x weight)
+        dc      $000000                 ;  0.00000000 (center)
         dc      $f1eac3                 ; -0.11002313 (outer -)
-        dc      $fb5415                 ; -0.03650000 (inner -)
-        dc      $04c2f8                 ; +0.03720000 (inner +)
+        dc      $f7f368                 ; -0.06288439 (mid -)
+        dc      $fd8041                 ; -0.01952356 (inner -)
+        dc      $028c7c                 ; +0.01991221 (inner +)
+        dc      $07f509                 ; +0.06216538 (mid +)
         dc      $0dc100                 ; +0.10745242 (outer +)
 
 ; 5 Morphing Spectral Wavetable Banks x 4 Frames (packed (k<<16)|amp16, 0-terminated)
@@ -378,184 +380,139 @@ ow7_end:
         jmp     <ow6_done
 
 ; =============================================================================
-; Wave 8: Inverted 5-Saw Supersaw (Low-Register Naive Bypass + Mipmap + HPF)
-; Phase & increment stay in registers for ALL 16 samples; zero nested DO loops.
-;   - inc < $010000 (< 187.5 Hz @ 48k): 5-saw naive-saw bypass (full 24 kHz
-;     bass bite, 0 extra RAM, even faster than mipmap!).
-;   - inc >= $010000: pipelined DO #15 + epilogue reading Welch-windowed rising
-;     X_MIP_CLEAN (exact polarity & amplitude match across 187.5 Hz crossover!).
+; Wave 8: Loop-Inverted 7-Saw Supersaw (SSAW7: DO #$07 x Pipelined DO #$10)
+;   - Outer hardware DO #$07 over 7 saws (1 center + 6 JP-8000 sidebands)
+;     accumulating directly into destination X:(r3)[16] (X_OSC_BUF / X_OSC2_BUF).
+;   - Balanced 0-clip JP-8000 Mix Law (rebalanced for 6 sideband dominance):
+;       center_gain = 0.80 - 0.58*u  (0.77 @ min -> 0.51 @ mid -> 0.25 @ max)
+;       side_gain   = 0.03 + 0.27*u  (0.044 @ min -> 0.165 @ mid -> 0.286 @ max)
+;       -> 88.8% (+9.0 dB) sideband energy share @ max, worst-case peak 0.984!
+;   - inc < $010000 (< 187.5 Hz @ 48k): 4-cyc/sample naive-saw bypass (full 24k bite).
+;   - inc >= $010000: 6-cyc/sample pipelined DO #$0F + epilogue reading X_MIP_CLEAN.
+;   - In-place 1-pole sub-fundamental HPF directly on X:(r3)[16].
 ; =============================================================================
 osc_w8_supersaw:
         ; Pointer setup (ONCE per 16-sample block!):
-        ;   r4 = Y_SS_INC_BASE + v*$10 + (r6 - r5)   [5 detuned increments]
-        ;   r0 = r6 + VS_SS1_PH0                     [5 phases, +5 = VS_SS*_HPF]
-        ;   r1 = Y_SS_ACC                            [16-sample accumulator]
+        ;   offset = v*$10 + (r6 - r5)  [0 for Osc 1, 8 for Osc 2]
+        ;   r4 = Y_SS_INC_BASE + offset [7 detuned increments]
+        ;   r0 = X_SS_PH_BASE  + offset [7 phases, +7 = SS*_HPF]
         move    r6,b
         move    r5,x0
         sub     x0,b                    ; b1 = 0 (Osc 1) or 8 (Osc 2)
         clr     a
         move    y:<Y_TMP4,a1            ; Voice index v (0..7)
         lsl     #$04,a
-        add     #>Y_SS_INC_BASE,a
         add     b,a
+        tfr     a,b
+        add     #>Y_SS_INC_BASE,a
         move    a1,r4
-        move    r6,a
-        add     #>VS_SS1_PH0,a
-        move    a1,r0
-        move    #>Y_SS_ACC,r1
+        add     #>X_SS_PH_BASE,b
+        move    b1,r0
 
-        ; Hoisted JP-8000 Mix Law (computed ONCE per 16-sample block from PW y1!):
+        ; Hoisted Balanced JP-8000 7-Saw Mix Law (computed ONCE per block from PW y1!):
         ;   u = (y1 >> 1) + 0.5 in [0.05..0.95]
-        ;   center_gain = 0.75 - 0.45*u  (0.73 @ min -> 0.525 @ ctr -> 0.32 @ max)
-        ;   side_gain   = 0.06 + 0.23*u  (0.07 @ min -> 0.175 @ ctr -> 0.28 @ max)
+        ;   center_gain = 0.80 - 0.58*u  ($666666 - $4A3D71*u)
+        ;   side_gain   = 0.03 + 0.27*u  ($03D70A + $228F5C*u)
         move    y1,a
         asr     a
         add     #>$400000,a
         move    a,x0
-        move    #>$600000,a                ; 0.75 Q23
-        move    #>$399999,y0               ; 0.45 Q23
+        move    #>$666666,a                ; 0.80 Q23
+        move    #>$4a3d71,y0               ; 0.58 Q23
         mac     -x0,y0,a
         move    a,y:<Y_TMP7                ; Y_TMP7 = center_gain (±0.5 mipmap scale)
-        move    #>$07ae14,a                ; 0.06 Q23
-        move    #>$1d70a4,y0               ; 0.23 Q23
+        move    #>$03d70a,a                ; 0.03 Q23
+        move    #>$228f5c,y0               ; 0.27 Q23
         mac     x0,y0,a
         move    a,y:<Y_TMP8                ; Y_TMP8 = side_gain (±0.5 mipmap scale)
+
+        ; Clear 16-sample destination accumulator X:(r3)[0..15] (X_OSC_BUF or X_OSC2_BUF)
+        move    r3,r1
+        move    #<0,x0
+        nop
+        do      #$10,oss_clr_end
+        move    x0,x:(r1)+
+oss_clr_end:
 
         ; Low-register (< 187.5 Hz @ 48k / < 172 Hz @ 44.1k) naive-saw bypass!
         move    x:(r6+OSC_INC),a
         cmp     #>$010000,a
         jlt     <oss_naive_path
 
-        ; --- Mipmap Path (inc >= $010000): Shared Flat-Top X_MIP_CLEAN ---
+        ; --- Mipmap Path (inc >= $010000): Loop-Inverted DO #$07 x 6-Cyc DO #$0F ---
         move    x:(r6+OSC_MIP),r2
-        move    y:<Y_TMP7,x1               ; JP-8000 center saw gain
-
-        ; Saw 0 (Center -> initializes Y_SS_ACC[0..15])
-        move    x:(r0),b        y:(r4)+,y0 ; b = PH0, y0 = INC0
-        add     y0,b                       ; b = ph[0]
-        tfr     b,a
-        lsr     #$10,a
-        move    a1,n2                      ; n2 = idx[0]
-        nop                                ; AGU slot 1
-        nop                                ; AGU slot 2
-
-        do      #$0f,oss_s0_end
-        add     y0,b                       ; 1: b = ph[k+1]
-        tfr     b,a     x:(r2+n2),x0       ; 1: a = ph[k+1], x0 = tbl[idx[k]]
-        lsr     #$10,a                     ; 1: a1 = idx[k+1]
-        move    a1,n2                      ; 1: n2 = idx[k+1]
-        mpy     x0,x1,a                    ; 1: (AGU slot 1) center_gain * tbl[idx[k]]
-        move    a,y:(r1)+                  ; 1: (AGU slot 2) store Y_SS_ACC[k]
-oss_s0_end:
-        ; Epilogue sample 15 (b is ALREADY exact ph[15], n2 is ALREADY idx[15]!)
-        move    b1,x:(r0)+                 ; Store exact ph[15], r0 -> PH1
-        move    x:(r2+n2),x0               ; Read sample[15] (3 insns after n2!)
-        mpy     x0,x1,a
-        nop
-        move    a,y:(r1)+
-
-        ; Saws 1..4 (JP-8000 side gain -> accumulate into Y_SS_ACC[0..15])
-        move    y:<Y_TMP8,x1               ; JP-8000 detuned side saw gain
-        move    #>$000004,a
-        move    a1,y:<Y_TMP6               ; Remaining saws = 4
-
-oss_det_loop:
-        move    #>Y_SS_ACC,r1
+        move    y:<Y_TMP7,x1               ; Saw 0 uses center_gain
+        do      #$07,oss_mip_end
+        move    r3,r1
         move    x:(r0),b        y:(r4)+,y0 ; b = PH[s], y0 = INC[s]
         add     y0,b                       ; b = ph[0]
         tfr     b,a
         lsr     #$10,a
         move    a1,n2                      ; n2 = idx[0]
-        nop                                ; AGU slot 1
-        nop                                ; AGU slot 2
-
-        do      #$0f,oss_sN_end
-        add     y0,b                       ; 1: b = ph[k+1]
-        tfr     b,a     x:(r2+n2),x0       ; 1: a = ph[k+1], x0 = tbl[idx[k]]
-        lsr     #$10,a                     ; 1: a1 = idx[k+1]
-        move    a1,n2                      ; 1: n2 = idx[k+1]
-        move    y:(r1),a                   ; 1: (AGU slot 1) Y_SS_ACC[k]
-        mac     x0,x1,a                    ; 1: (AGU slot 2) += side_gain * tbl[idx[k]]
-        move    a,y:(r1)+                  ; 1: (AGU slot 3) store Y_SS_ACC[k]
-oss_sN_end:
-        move    b1,x:(r0)+                 ; Store exact ph[15] (after saw 4: r0 -> HPF!)
-        move    x:(r2+n2),x0               ; Read sample[15]
-        move    y:(r1),a
-        mac     x0,x1,a
-        nop
-        move    a,y:(r1)+
-
-        clr     a
-        move    y:<Y_TMP6,a1
-        sub     #$01,a
-        move    a1,y:<Y_TMP6
-        tst     a
-        jne     <oss_det_loop
+        add     y0,b                       ; b = ph[1] (AGU slot 1!)
+        nop                                ; AGU slot 2!
+        do      #$0f,oss_s_end
+        tfr     b,a     x:(r2+n2),x0       ; 1c: a = ph[k+1], x0 = tbl[idx[k]]
+        lsr     #$10,a                     ; 1c: a1 = idx[k+1]
+        move    a1,n2                      ; 1c: n2 = idx[k+1]
+        move    x:(r1),a                   ; 1c: (AGU slot 1) acc[k]
+        mac     x0,x1,a                    ; 1c: (AGU slot 2) += gain * tbl[idx[k]]
+        add     y0,b    a,x:(r1)+          ; 1c: (AGU slot 3) b = ph[k+2], store acc[k]
+oss_s_end:
+        sub     y0,b    x:(r2+n2),x0       ; 1c: b1 = ph[15], x0 = tbl[idx[15]]
+        move    b1,x:(r0)+                 ; 1c: commit ph[15] (after saw 6: r0 -> HPF!)
+        move    x:(r1),a                   ; 1c: acc[15]
+        mac     x0,x1,a                    ; 1c: += gain * tbl[idx[15]]
+        move    y:<Y_TMP8,x1               ; 1c: switch x1 -> side_gain for saws 1..6!
+        move    a,x:(r1)+                  ; 1c: store acc[15]
+oss_mip_end:
         jmp     <oss_hpf
 
-        ; --- Low-Register Naive-Saw Bypass (inc < $010000: full 24 kHz bite!) ---
+        ; --- Low-Register Naive-Saw Bypass (inc < $010000: DO #$07 x 4-Cyc DO #$10) ---
         ; Raw 24-bit phase b1 is a [-1, +1) rising naive saw; halve JP-8000 gains
         ; (>> 1) to match ±0.5 X_MIP_CLEAN amplitude & mix law identically!
 oss_naive_path:
-        move    y:<Y_TMP7,a
-        asr     a
-        move    a,x1                       ; JP-8000 center_gain / 2 (for ±1.0 naive)
-        move    x:(r0),b        y:(r4)+,y0 ; b = PH0, y0 = INC0
-        nop
-        do      #$10,oss_ns0_end
-        add     y0,b                       ; Advance 24-bit phase (wraps mod 2^24)
-        move    b1,x0                      ; Raw rising naive saw in [-1.0, +1.0)
-        mpy     x0,x1,a                    ; (center_gain/2) * naive
-        move    a,y:(r1)+
-oss_ns0_end:
-        move    b1,x:(r0)+                 ; Commit ph0, r0 -> PH1
-
         move    y:<Y_TMP8,a
         asr     a
-        move    a,x1                       ; JP-8000 side_gain / 2 (for ±1.0 naive)
-        move    #>$000004,a
-        move    a1,y:<Y_TMP6               ; Remaining saws = 4
-oss_ndet_loop:
-        move    #>Y_SS_ACC,r1
-        move    x:(r0),b        y:(r4)+,y0
+        move    a,y:<Y_TMP8                ; side_gain / 2 (for ±1.0 naive saw)
+        move    y:<Y_TMP7,a
+        asr     a
+        move    a,x1                       ; center_gain / 2 (for saw 0)
+        do      #$07,oss_nv_end
+        move    r3,r1
+        move    x:(r0),b        y:(r4)+,y0 ; b = PH[s], y0 = INC[s]
         nop
-        do      #$10,oss_nsN_end
-        add     y0,b
-        move    b1,x0
-        move    y:(r1),a
-        mac     x0,x1,a
-        move    a,y:(r1)+
-oss_nsN_end:
-        move    b1,x:(r0)+                 ; After saw 4: r0 -> VS_SS*_HPF!
-        clr     a
-        move    y:<Y_TMP6,a1
-        sub     #$01,a
-        move    a1,y:<Y_TMP6
-        tst     a
-        jne     <oss_ndet_loop
+        do      #$10,oss_nvin_end
+        add     y0,b    x:(r1),a           ; 1c: advance ph AND load acc[k]!
+        move    b1,x0                      ; 1c: raw rising naive saw in [-1, +1)
+        mac     x0,x1,a                    ; 1c: += (gain/2) * naive
+        move    a,x:(r1)+                  ; 1c: store acc[k]
+oss_nvin_end:
+        move    b1,x:(r0)+                 ; commit ph[15] (after saw 6: r0 -> HPF!)
+        move    y:<Y_TMP8,x1               ; switch x1 -> side_gain/2 for saws 1..6!
+oss_nv_end:
 
-        ; --- Gentle 1-Pole Sub-Fundamental HPF (DO #16, c & lp_z1 in registers) ---
-        ; r0 ALREADY points to VS_SS1_HPF (+$25) or VS_SS2_HPF (+$2D)!
+        ; --- Gentle 1-Pole Sub-Fundamental HPF (in-place on X:(r3)[0..15]) ---
+        ; r0 ALREADY points to X_SS_PH_BASE + v*$10 + 7 (Osc 1) or + 15 (Osc 2)!
 oss_hpf:
-        move    #>Y_SS_ACC,r1
         move    x:(r6+OSC_INC),a
         asr     #$02,a,a                   ; c = base_inc >> 2 (fc = f0/12.6, clean sub-HPF)
         move    a,x1                       ; x1 = c
         move    x:(r0),a                   ; a = lp_z1
         nop
         do      #$10,oss_hpf_end
-        move    y:(r1)+,b                  ; b = raw[k]
+        move    x:(r3),b                   ; b = raw[k]
         sub     a,b                        ; b = y = raw - lp_z1
         move    b,x0                       ; x0 = HPF output
         mac     x0,x1,a                    ; lp_z1 += c * y
-        move    x0,x:(r3)+                 ; Write to X_OSC_BUF / X_OSC2_BUF!
+        move    x0,x:(r3)+                 ; Write in-place to X_OSC_BUF / X_OSC2_BUF!
 oss_hpf_end:
         move    a,x:(r0)                   ; Store updated lp_z1 ONCE
         rts
 
 ; =============================================================================
 ; Wave 9: Virus TI-Style Fat Saw (Always-On 2-Saw Slow Beat + Low-Reg Bypass)
-; Reuses 2 Supersaw phase slots (VS_SS1_PH0..1 / VS_SS2_PH0..1 / VS_FS3_PH0..1)
+; Uses dedicated contiguous phase pairs VS_FS1_PH0..1 / VS_FS2_PH0..1 / VS_FS3_PH0..1
 ; with constant slow beat offset inc_b = inc_a + ($000030 + (u >> 16)):
 ;   ~0.15 Hz (PW min) -> ~0.32 Hz (PW center) -> ~0.48 Hz (PW max) @ 48 kHz.
 ; Rendered via low-register naive-saw bypass (< 187.5 Hz) or linear-interp
@@ -563,19 +520,14 @@ oss_hpf_end:
 ; y = x + 0.14*(x^2 - 1/24) for authentic analog 2nd-harmonic ramp curvature!
 ; =============================================================================
 osc_w9_fatsaw:
-        ; Resolve 2-saw phase pointer r0 (Osc1=$20, Osc2=$28, Osc3=$26)
-        move    r6,b
-        move    r5,x0
-        sub     x0,b
-        cmp     #$10,b
-        jne     <ow9_ph_12
-        move    r5,a
-        add     #>VS_FS3_PH0,a
-        jmp     <ow9_ph_set
-ow9_ph_12:
+        ; Branchless 2-saw phase ptr: r0 = r5 + VS_FS1_PH0 + ((r6 - r5) >> 2)
+        ;   (Osc1: r6-r5=0 -> +$20, Osc2: 8 -> +$22, Osc3: 16 -> +$24)
         move    r6,a
-        add     #>VS_SS1_PH0,a
-ow9_ph_set:
+        move    r5,x0
+        sub     x0,a
+        lsr     #$02,a
+        add     x0,a
+        add     #>VS_FS1_PH0,a
         move    a1,r0                      ; r0 -> phase_a, r0+1 -> phase_b
 
         ; Compute always-on slow beat increment inc_b = inc_a + ($000030 + (u>>16))
@@ -851,25 +803,30 @@ boot_init_osc_tables:
         move    #>$7fffff,x0
         move    x0,y:>Y_LIM_GAIN
 
-        ; 2. Copy 5 asymmetric Supersaw detune ratios (P -> Y_SS_RATIOS)
+        ; 2. Copy 7 asymmetric JP-8000 Supersaw detune ratios (P -> Y_SS_RATIOS)
         ;    and 5 TPT EQ constants (P -> X_EQ_CONSTS)
         move    #>p_ss_ratios,r0
         move    #>Y_SS_RATIOS,r4
-        move    #>p_eq_consts,r1
-        move    #>X_EQ_CONSTS,r2
-        do      #$05,bio_ss_rat_end
+        do      #$07,bio_ss_rat_end
         movem   p:(r0)+,x0
         move    x0,y:(r4)+
+bio_ss_rat_end:
+        move    #>p_eq_consts,r1
+        move    #>X_EQ_CONSTS,r2
+        do      #$05,bio_eq_end
         movem   p:(r1)+,x0
         move    x0,x:(r2)+
-bio_ss_rat_end:
+bio_eq_end:
 
-        ; 3. Initialize staggered deterministic Supersaw phases, safe ptrs & LFO delay=1.0
+        ; 3. Initialize staggered deterministic 7-Saw Supersaw phases (X_SS_PH_BASE),
+        ;    FatSaw 180-deg phase pairs, safe ptrs & LFO delay=1.0
         move    #>X_VSTATE_BASE,r5
         move    #>X_VSTATE_STRIDE,n5
         move    #>Y_VOICE_BASE,r4
         move    #>Y_VOICE_STRIDE,n4
-        move    #>$333333,x1               ; 1/5 cycle phase stagger
+        move    #>X_SS_PH_BASE,r0          ; Linear walk: 8 voices x 16 words ($2210..$228F)
+        move    #>$000009,n0               ; Advance +$07 (HPF1) + 9 -> next voice +$10!
+        move    #>$249249,x1               ; 1/7 cycle phase stagger (51.4 deg)
         move    #>osc_w0_sine,y0           ; Safe default handler ptr
         move    #>X_MIP_CLEAN,y1           ; Safe default mipmap ptr
         do      #$08,bio_ss_ph_v_end
@@ -884,23 +841,16 @@ bio_ss_rat_end:
         move    y1,x:(r5+VS_MIP_PTR2)
         move    y1,x:(r5+VS_MIP_PTR3)
         clr     a
-        move    r5,b
-        add     #>VS_SS1_PH0,b
-        move    b1,r0
-        move    r5,b
-        add     #>VS_SS2_PH0,b
-        move    b1,r1
-        nop
-        nop
-        do      #$05,bio_ss_ph_s_end
-        move    a1,x:(r0)+
-        move    a1,x:(r1)+
+        do      #$07,bio_ss_ph_s_end
+        move    a1,x:(r0+$08)              ; Osc 2 PH[s]
+        move    a1,x:(r0)+                 ; Osc 1 PH[s]
         add     x1,a
 bio_ss_ph_s_end:
-        ; Stagger Osc 3 Fat Saw phases (0 & 180 deg)
-        move    #<0,x0
-        move    x0,x:(r5+VS_FS3_PH0)
+        move    (r0)+n0                    ; Skip HPF1/Osc2/HPF2 (already 0 from hw_init)
+        ; Stagger Osc 1/2/3 Fat Saw phase B by 180 deg (phase A already 0 from hw_init!)
         move    #>$800000,x0
+        move    x0,x:(r5+VS_FS1_PH1)
+        move    x0,x:(r5+VS_FS2_PH1)
         move    x0,x:(r5+VS_FS3_PH1)
         move    (r5)+n5
         nop

@@ -1,13 +1,28 @@
-# Session Handoff — Novation X-Station X-OS v1.2.2 (Hardware-Verified Release)
+# Session Handoff — Novation X-Station X-OS v1.3.0 (Stage-Verified on `dev`, Pending Hardware Test)
 
-**Date:** 2026-12-14  
-**Status:** **HARDWARE-VERIFIED & RELEASED** (merged to `main` and pushed to `x-os` `main`; active development remains on `dev`)  
-**Previous Verified v1.0.0 Baseline:** `feat/cleanroom-engine` (`1f36c61`)  
-**Verified Flash Artifact:** `dist/xstation_xos_v1.2.2.syx` (code commit `7291811`, Grand Checksum **`0x0394849A6`**, SysEx Tag **`00 0a 02 00 00`** → hardware flash screen **`RCVE 1.2.02`**, Global screen **`XStation XOS` / `1.2.2`**)
+**Date:** 2026-12-15  
+**Status:** **BUILT, GHIDRA-VERIFIED & EMU-BENCHMARKED ON `dev`** *(pending physical X-Station hardware verification before merging to `main` / pushing to `x-os`)*  
+**Previous Hardware-Verified Release (`main`):** `v1.2.2` (commit `7291811`, Grand Checksum `0x0394849A6`)  
+**Current Flash Test Artifact (`dev`):** `dist/xstation_xos_v1.3.0.syx` (Grand Checksum **`0x0391EE457`**, SysEx Tag **`00 0b 00 00 00`** → hardware flash screen **`RCVE 1.3.00`**, Global screen **`XStation XOS` / `1.3.0`**)
 
 ---
 
-## 0. v1.2.2 Update (Distortion Type Threshold Fix + Reverb Line 2 `Dst Level:` Duplicate Controller)
+## 0. v1.3.0 Update (Loop-Inverted 7-Saw `SSAW7` + JP-8000 Mix Rebalance & Parallel Distortion Dry/Wet Mix)
+- **7-Saw Supersaw (`SSAW7`, `src/inc/osc_engine.inc`, `src/inc/voice_ctrl.inc`, `src/inc/defs.inc`, `config/lcd_overrides.json`):**
+  - Replaced unrolled 5-saw `SSAW5` (`147w`) with loop-inverted 7-saw **`SSAW7`** (`102w`, **`-45w`** in kernel / **`-42w`** net across all files): nested hardware `DO #$07` outer saw loop around a pipelined **`6`-cycle** `DO #$0F` mipmap inner loop (`add y0,b  a,x:(r1)+`) and **`4`-cycle** `DO #$10` `< 187.5 Hz` naive-saw bypass (`add y0,b  x:(r1),a`), accumulating directly into destination `X:(r3)[16]` (`X_OSC_BUF` / `X_OSC2_BUF`) with branchless `center_gain → side_gain` handoff and in-place 1-pole sub-fundamental HPF.
+  - Restored all **7 asymmetric JP-8000 detune ratios** (`[0, -0.1100, -0.0629, -0.0195, +0.0199, +0.0622, +0.1075]`) with `1/7`-cycle boot stagger (`$249249`).
+  - Rebalanced the **JP-8000 Mix Law** to the **0-clip Balanced curve**: `center_gain = 0.80 - 0.58*u` (`0.77 → 0.51 → 0.25`) and `side_gain = 0.03 + 0.27*u` (`0.044 → 0.165 → 0.286`), delivering **`88.8%` (`+9.0 dB`) sideband power share** at max Mix with worst-case coherent peak `0.984 < 1.0` (`+0.10 dB` F3/G3 crossover continuity in `dsp_sim.py`).
+  - Relocated per-voice 7-saw phases + HPF states out of full 64-word `X_VSTATE` into dedicated 0-wait internal X-RAM **`X_SS_PH_BASE = $2210`** (`X:$2210..$228F`, stride `$10`: Osc 1 `PH0..6`+`HPF`, Osc 2 `PH0..6`+`HPF`; `2,416w` still free below `X:$2BFF`), packed Virus Fat Saw phases contiguously (`VS_FS1..3` at `+$20..+$25`, freeing `8w`/voice in `X_VSTATE` `+$26..+$2D` and saving `-5w` in `osc_w9_fatsaw`), and updated `vc_chk_phrst` & `vc_calc_ss_incs` (`DO #$07`).
+  - Relabeled Wave 8 (`0x095E9`) from `SSAW5` → **`SSAW7`**.
+- **Parallel Distortion Dry/Wet Mix (`src/inc/fx_dist.inc`, `src/inc/defs.inc`, `config/lcd_overrides.json`, `+22w`):**
+  - Remapped always-live Part 1 Reverb Level **`X_DIST_MIX = X:$04FE`** (`$000000..$7F0000` = `0..127 << 16`) as a dedicated **Distortion Dry/Wet Mix** control (`0` = 100% Dry / True Bypass, `127` = 100% Wet via `sat(mix + (mix >> 6))` → exact `$7FFFFF` with `dry_gain == 0`), relabeled at `0x0A67A` → **`Dist Mix    :`** alongside `Dst Type:` and `Dst Level:` on the Reverb FX page.
+  - **Exact 3.0-sample phase-aligned blend (zero comb filtering, zero extra RAM):** Captures `x[n-3]` already read from `Y_FX_DIST_*_UP` (`Y_TMP6`) and blends `Y_TMP6 * ((1 - wet) * outlvl / 4)` (`Y_TMP7`) into the Q21 post-DC-blocker accumulator right before `asl #$02` (`50/50 @ 8 kHz = -0.36 dB`, zero notch).
+  - Updated `fxd_chk_active` to trigger **True Bypass** whenever **either** `Distortion Level == 0` **or** `Dist Mix == 0` (`4.4 cyc/s` bit-exact dry pass-through). *(UX note: Init patches default `Reverb Level` = `0`, so raise `Dist Mix:` > 0 to engage Distortion.)*
+- **P-RAM Footprint:** **`3,637 / 3,660` P-words (`99.4%`, `23`w Main Tail free — gained `+20w` over v1.2.2!)**, **`0` undecoded Ghidra words**, **`0` `lra` instructions**, `PASS` on `test_asm56367.py`, `dsp_sim.py --check`, `DSP56300Emu` functional checks, and `.syx` round-trip verification.
+
+---
+
+## 0a. v1.2.2 Baseline (Hardware-Verified on `main`)
 - **Hardware Verified on v1.2.1:**
   - Clean boot (`RCVE 1.2.01`, `XStation XOS` / `1.2.1`).
   - **Filter (~19.8 kHz max cutoff + Wide-Open LP Bypass + HF resonance stability): HARDWARE VERIFIED!**
@@ -52,35 +67,43 @@
 
 ---
 
-## 1. P-Word Breakdown (v1.1.0 → v1.2.2)
+## 1. P-Word Breakdown (v1.2.2 → v1.3.0)
 
-| Module | v1.1.0 | v1.2.2 | Net Delta |
+| Module | v1.2.2 | v1.3.0 | Net Delta |
 |---|---:|---:|---:|
-| `src/main.asm` (incl. `awb_master_limiter` + `fz_sat`) | 19 | 77 | +58 *(IVT1)* |
-| `src/inc/fx_eq.inc` (incl. `synth_bus_boost` + IVT2 helpers) | 162 | 192 | +30 *(IVT2)* |
-| `src/inc/hw_init.inc` | 209 | 201 | -8 |
+| `src/main.asm` (incl. `awb_master_limiter` + `fz_sat`) | 77 | 77 | 0 *(IVT1)* |
+| `src/inc/fx_eq.inc` (incl. `synth_bus_boost` + IVT2 helpers) | 192 | 192 | 0 *(IVT2)* |
+| `src/inc/hw_init.inc` | 201 | 201 | 0 |
 | `src/inc/hi08.inc` | 49 | 49 | 0 |
-| `src/inc/audio_io.inc` | 223 | 224 | +1 |
-| `src/inc/voice_ctrl.inc` | 1,120 | 1,092 | -28 |
-| `src/inc/osc_engine.inc` | 1,033 | 1,015 | -18 |
-| `src/inc/filter_zdf.inc` | 218 | 210 | -8 |
-| `src/inc/voice_audio.inc` | 295 | 267 | -28 |
-| `src/inc/fx_dist.inc` | 226 | 328 | +102 |
-| **Total Span (incl. IVT & `2`w reset gap)** | **3,644 / 3,660** | **3,657 / 3,660** | **+13 (`3w` free)** |
+| `src/inc/audio_io.inc` | 224 | 224 | 0 |
+| `src/inc/voice_ctrl.inc` | 1,092 | 1,101 | +9 |
+| `src/inc/osc_engine.inc` | 1,015 | 964 | -51 |
+| `src/inc/filter_zdf.inc` | 210 | 210 | 0 |
+| `src/inc/voice_audio.inc` | 267 | 267 | 0 |
+| `src/inc/fx_dist.inc` | 328 | 350 | +22 |
+| **Total Span (incl. IVT & `2`w reset gap)** | **3,657 / 3,660** | **3,637 / 3,660** | **-20 (`23w` free)** |
 
 ---
 
 ## 2. DSP56300Emu Apples-to-Apples Benchmarks (`×1.36` Est. Silicon @ 48 kHz = `3,625` cyc/sample)
 
-| Scenario | v1.1.2 | v1.2.0 | Net Delta |
+*(Main-loop block cycles/sample excluding `audio_isr` `57.2 cyc/s` / `2.15%`, matching v1.2.0 baseline methodology; total incl. ISR shown in parentheses for key v1.3.0 rows.)*
+
+| Scenario | v1.2.0 (`SSAW5`) | v1.3.0 (`SSAW7` + Mix) | Net Delta |
 |---|---:|---:|---:|
-| Idle (0v, FX off) | 114.7 cyc/s (4.30%) | **114.7 cyc/s (4.30%)** | **0.0 cyc/s (0.00%)** |
-| 8v SSAW5 (mipmap) + 12 dB SVF Lin | 1444.2 cyc/s (54.18%) | **1452.8 cyc/s (54.50%)** | +8.5 cyc/s (+0.32%) |
-| 8v SSAW5 (mipmap) + Wide-Open LP (`fc=127, res=0, drv=0`) | 1913.2 cyc/s (71.78%) | **1134.8 cyc/s (42.57%)** | **-778.5 cyc/s (-29.21%)** |
-| 8v SSAW5 (mipmap) + 24 dB Lad NL + Dist + EQ | 2241.9 cyc/s (84.11%) | **2275.8 cyc/s (85.38%)** | +33.9 cyc/s (+1.27%) |
-| FX Only: 2× OS Dist (Tube) | 183.2 cyc/s (6.87%) | **212.2 cyc/s (7.96%)** | +28.9 cyc/s (+1.09%) |
-| FX Only: 2× OS Dist (H-Clip / Rectif / SRR) | — | **192.5 / 236.7 / 180.4 cyc/s** | **(7.22% / 8.88% / 6.77%)** |
-| FX Only: 3-Band TPT EQ | 117.8 cyc/s (4.42%) | **117.8 cyc/s (4.42%)** | **0.0 cyc/s (0.00%)** |
+| Idle (0v, FX off) | 114.7 cyc/s (4.30%) | **117.2 cyc/s (4.40%)** *(incl. ISR: 174.4 / 6.54%)* | +2.5 cyc/s (+0.10%) |
+| 8v Single SSAW (mip) + Wide-Open LP Bypass | 1134.8 cyc/s (42.57%) | **1222.6 cyc/s (45.87%)** *(incl. ISR: 1279.8 / 48.01%)* | +87.8 cyc/s (+3.30%) |
+| 8v Single SSAW (mip) + 12 dB SVF Lin | 1452.8 cyc/s (54.50%) | **1539.1 cyc/s (57.74%)** *(incl. ISR: 1596.3 / 59.89%)* | +86.3 cyc/s (+3.24%) |
+| 8v Single SSAW (naive `<188 Hz`) + 24 dB NL + Dist(Tube)+Mix+EQ | — | **2251.2 cyc/s (84.46%)** *(incl. ISR: 2308.4 / 86.61%)* | — |
+| 8v Single SSAW (mip) + 24 dB NL + Dist(Tube)+Mix+EQ | 2275.8 cyc/s (85.38%) | **2376.5 cyc/s (89.16%)** *(incl. ISR: 2433.7 / 91.31%)* | +100.7 cyc/s (+3.78%) |
+| 8v Single SSAW (mip) + 24 dB NL + Dist(Rectif)+Mix+EQ | — | **2401.0 cyc/s (90.08%)** *(incl. ISR: 2458.2 / 92.23%)* | — |
+| 8v Dual SSAW7 (mip) + Wide-Open LP Bypass | — | **1828.9 cyc/s (68.62%)** *(incl. ISR: 1886.1 / 70.76%)* | — |
+| 8v Dual SSAW7 (mip) + 12 dB SVF Lin + Dist(Tube)+Mix+EQ | — | **2474.2 cyc/s (92.83%)** *(incl. ISR: 2531.4 / 94.97%)* | — |
+| 6v Dual SSAW7 (mip) + 24 dB NL + Dist(Tube)+Mix+EQ *(guarded)* | — | **2349.6 cyc/s (88.15%)** *(incl. ISR: 2406.8 / 90.30%)* | `vc_cpu_guard` 78%/87% |
+| 8v Dual SSAW7 (mip) + 24 dB NL + Dist(Tube)+Mix+EQ *(unguarded)* | — | **2979.0 cyc/s (111.76%)** *(incl. ISR: 3036.2 / 113.91%)* | Guard trims → 6v |
+| FX Only: 2× OS Dist + Mix (`Tube` / `H-Clip` / `Rectif` / `SRR`) | 212.2 / 192.5 / 236.7 / 180.4 | **222.4 / 202.7 / 246.9 / 194.8 cyc/s** | **(8.34% / 7.60% / 9.26% / 7.31%)** |
+| FX Only: Dist Mix == 0 True Bypass | — | **4.4 cyc/s (0.17%)** | Bit-exact dry |
+| FX Only: 3-Band TPT EQ | 117.8 cyc/s (4.42%) | **119.4 cyc/s (4.48%)** | +1.6 cyc/s (+0.06%) |
 
 ---
 
@@ -91,11 +114,10 @@
 
 ---
 
-## 4. Hardware Verification Sign-Off (PASSED)
-- **`dist/xstation_xos_v1.2.2.syx`** (Grand Checksum `0x0394849A6`, commit `7291811`) **hardware-verified on physical X-Station:**
-  1. Clean boot (`RCVE 1.2.02`, Global `XStation XOS` / `1.2.2`) and zero overruns.
-  2. Filter `~19.8 kHz` cutoff ceiling + Wide-Open LP Bypass + HF resonance stability verified.
-  3. Smooth Random LFO (`SMTH RAND`, Shape 5) verified.
-  4. 4-mode 2× OS Distortion (`Dst Type:` `Tube` / `H-Clip` / `Rectif` / `SRR`) and last-touched `Dst Level:` ↔ `Distort Level` handoff verified.
-  5. Stock preset incompatibility accepted and documented in `README.md` (Init patch recommended).
-- **Release Actions Completed:** Created `CHANGELOG.md`, updated `docs/RULES.md` (CHANGELOG updated only on hardware-verified `main` merges), refreshed `README.md` and `docs/ARCHITECTURE.md`, merged `dev` → `main`, and pushed the audited clean `Cleanroom/` subtree split to `x-os` `main`.
+## 4. Hardware Verification Gate (`v1.3.0` — Pending Physical Hardware Test)
+- **Flash Test Artifact:** **`dist/xstation_xos_v1.3.0.syx`** (Grand Checksum `0x0391EE457`, SysEx tag `00 0b 00 00 00` → `RCVE 1.3.00`, Global `XStation XOS` / `1.3.0`):
+  1. Clean boot (`RCVE 1.3.00`, Global `XStation XOS` / `1.3.0`) and zero overruns.
+  2. Wave 8 displays **`SSAW7`** with denser 7-saw JP-8000 stereo/harmonic spread across PW (`center → 0.25`, 6 sidebands dominant), seamless ~188 Hz naive/mipmap crossover, clean Osc Start Phase reset, and intact `VIRUS SAW` (Wave 9) across Osc 1/2/3.
+  3. Reverb FX page displays **`Dist Mix    :`** (`0..127`), **`Dst Type:`**, and **`Dst Level:`** together; `Dist Mix = 0` cleanly True-Bypasses Distortion, `50%` blends dry+wet with zero comb filtering, and `127` outputs 100% wet across all 4 modes (`Tube` / `H-Clip` / `Rectif` / `SRR`).
+  4. Verify 8-voice Single `SSAW7` + 24 dB NL + Dist + Mix + EQ and Dual `SSAW7` chords (`vc_cpu_guard` 78%/87%) on physical silicon for zero crackles/overruns.
+- **Next Steps After Hardware Sign-Off:** Update `CHANGELOG.md`, `README.md`, `docs/ARCHITECTURE.md`, merge `dev` → `main`, and push the clean `Cleanroom/` subtree split to `x-os` `main`.

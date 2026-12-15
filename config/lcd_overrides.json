@@ -20,7 +20,7 @@
       "rom_offset": "0x095E9",
       "max_length": 5,
       "expected_stock": "ORGAN",
-      "replacement": "SSAW5"
+      "replacement": "SSAW7"
     },
     {
       "category": "osc_waves",
@@ -163,11 +163,11 @@
       "replacement": "no control"
     },
     {
-      "category": "bypassed_fx_reverb",
+      "category": "dist_modes",
       "rom_offset": "0x0A67A",
       "max_length": 13,
       "expected_stock": "Reverb Level:",
-      "replacement": "no control"
+      "replacement": "Dist Mix    :"
     },
     {
       "category": "dist_modes",

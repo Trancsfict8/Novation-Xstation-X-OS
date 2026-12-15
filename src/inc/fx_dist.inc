@@ -8,6 +8,7 @@
 ;   - X_DIST_MW     (X:$04EC): Distortion Mod Wheel depth (signed Q23)
 ;   - X_DIST_COMP   (X:$04ED): Distortion Compensation ($400000..$7F0000)
 ;   - X_DIST_OUTLVL (X:$04F1): Output Level (-12..+12 dB; $1FF600 = 0 dB = 0.25)
+;   - X_DIST_MIX    (X:$04FE): Repurposed Rev Level -> Parallel Dry/Wet Mix (0=Dry/Bypass .. 127=Wet)
 ;   - X_DIST_DECAY  (X:$0500): Repurposed Rev Decay -> Duplicate Dst Level (last-touched!)
 ;   - X_DIST_TYPE   (X:$050C): Repurposed Part 1 Rev Type (ws[7], HI08 er1>>8) 4-Mode Selector:
 ;       * Slot 0 ('Tube')   [X:$050C <  $000340] : Asymmetric Tube Soft-Clip
@@ -20,7 +21,8 @@
 ;   - 4-tap symmetric halfband FIR upsample (48k -> 96k) & downsample (96k -> 48k)
 ;   - Stock-matched Compensation (X_DIST_COMP) + -24..+12 dB Output Level (X_DIST_OUTLVL)
 ;   - 1-pole ~15 Hz DC blocker (R = $7FC000) with guaranteed 6 dB headroom
-;   - True Bypass: 0 audio-rate cycles when Distortion == 0 & Output Level == 0 dB
+;   - 3.0-sample phase-aligned parallel Dry/Wet blend (x[n-3] from upsample ring)
+;   - True Bypass: 0 audio-rate cycles when (Dist Level == 0 || Dist Mix == 0) & OutLvl == 0 dB
 ; =============================================================================
 
 fx_process_block:
@@ -121,6 +123,10 @@ fxd_add_mw:
         clr     a
 
 fxd_chk_active:
+        ; True Bypass whenever either Distortion Level == 0 OR Dist Mix (X:$04FE) == 0!
+        move    x:>X_DIST_MIX,b
+        tst     b
+        clr     a       ifeq
         tst     a
         jne     <fxd_active
 
@@ -232,9 +238,22 @@ fxd_ol_chk:
         mpy     y0,y0,a                 ; (4*outlvl)^2 in [0.0625, 1.0) (-24..0 dB!)
         asr     #$02,a,a                ; back to Q21 (/4)
 fxd_ol_ok:
-        move    a,y0
-        mpy     x1,y0,a
-        move    a,y:<Y_TMP3             ; Y_TMP3 = comp_gain * outlvl / 4
+        move    a,y0                    ; y0 = outlvl / 4 (Q21)
+        mpy     x1,y0,a                 ; a = comp_gain * outlvl / 4
+        move    a,x1                    ; x1 = wet_base
+        ; Normalize X_DIST_MIX ($000000..$7F0000) -> exact [0.0 .. 1.0 ($7FFFFF at 127!)]
+        move    x:>X_DIST_MIX,a
+        tfr     a,b
+        asr     #$06,b,b
+        add     b,a                     ; sat(mix + mix>>6): 0->0, 63->0.500, 127->$7FFFFF
+        move    a,x0                    ; x0 = wet_mix
+        mpy     x1,x0,a                 ; Y_TMP3 = comp_gain * outlvl * wet_mix / 4
+        move    a,y:<Y_TMP3
+        move    #>$7fffff,a
+        sub     x0,a                    ; dry_mix = 1.0 - wet_mix (0 at 127!)
+        move    a,x0
+        mpy     x0,y0,a                 ; Y_TMP7 = (1 - wet_mix) * outlvl / 4
+        move    a,y:<Y_TMP7
 
         ; 4. Run 2x oversampled distortion on Left & Right channels
         move    #>Y_MIX_BUF_L,r4
@@ -321,7 +340,8 @@ fx_dist_ch:
         move    y:(r4),x0               ; x[n]
         move    x0,y:(r5)+              ; Overwrite oldest; r5 -> x[n-3]
         move    #>$080000,x0            ; +1/16
-        move    y:(r5)+,y0              ; x[n-3]
+        move    y:(r5)+,y0              ; x[n-3] (exact 3.0-sample phase-aligned dry!)
+        move    y0,y:<Y_TMP6            ; Save x[n-3] for parallel Dry/Wet mix
         mpy     -x0,y0,a  y:(r5)+,y1    ; -1/16*x[n-3], y1 = x[n-2]
         move    y:(r5)+,y0              ; y0 = x[n-1] (= u_even!)
         move    y0,y:<Y_TMP4            ; Save u_even
@@ -370,8 +390,12 @@ fx_dist_ch:
         move    y:(r6),y1               ; dc_y1
         move    #>$7fc000,y0            ; R = 0.998047 (~14.9 Hz @ 48 kHz)
         mac     y1,y0,a                 ; y_dc = y_scaled - dc_x1 + R * dc_y1
-        move    a,y:(r6)                ; dc_y1_new = y_dc
-        asl     #$02,a,a                ; * 4 restores exact -12..+12 dB Output Level!
+        move    a,y:(r6)                ; dc_y1_new = y_dc (wet-only DC blocker state)
+        ; 5. Parallel 3.0-sample phase-aligned Dry/Wet blend -> *4 restores exact Output Level
+        move    y:<Y_TMP6,x0            ; x[n-3] (aligned to we2 @ t = n - 3.0)
+        move    y:<Y_TMP7,y0            ; (1 - wet_mix) * outlvl / 4
+        mac     x0,y0,a                 ; (wet_dc + dry_aligned) / 4
+        asl     #$02,a,a                ; * 4 restores exact -24..+12 dB Output Level!
         move    a,y:(r4)+               ; Store in-place into Y_MIX_BUF_L/R
         move    r2,r6                   ; Reset [we1,we2,dc_x1,dc_y1] ptr for next sample
 fxd_loop_end:

@@ -208,6 +208,7 @@ X_DIST_OUTLVL   equ     $04f1       ; Synth Distortion/FX Output Level ($080A00=
 X_EQ_BASS       equ     $04f2       ; Synth EQ Bass Level ($C00000..$7E0000, 0=0 dB, 200 Hz)
 X_EQ_TREBLE     equ     $04f3       ; Synth EQ Treble Level ($C00000..$7E0000, 0=0 dB, 5.6 kHz)
 X_EQ_MID        equ     $04f4       ; Synth EQ Mid Range ($C00000..$7E0000, 0=0 dB, 2.0 kHz)
+X_DIST_MIX      equ     $04fe       ; Repurposed Part 1 Rev Level ($04C2+$3C) -> Parallel Dist Dry/Wet Mix (0..$7F0000)
 X_DIST_DECAY    equ     $0500       ; Repurposed Part 1 Rev Decay ($04C4+$3C) -> Duplicate Dst Level (Reverb page line 2)!
 X_DIST_TYPE     equ     $050c       ; Repurposed Part 1 Rev Type (ws[7], $0002A0..$000E4E) -> 4-Mode Dist Selector!
 X_PAN_RATE      equ     $051a       ; Synth Pan Mod Rate (free; 0 when Rate==0 or Sync!=Off)
@@ -246,7 +247,7 @@ Y_DMA_TX2_H1    equ     $1120       ; ESAI TX2 (Phones)   Half 1 (Y:$1120..$113F
 Y_MIX_BUF_L     equ     $1140       ; Stereo Synth Bus L (16 words: Y:$1140..$114F)
 Y_MIX_BUF_R     equ     $1150       ; Stereo Synth Bus R (16 words: Y:$1150..$115F)
 Y_VOICE_MIX     equ     $1160       ; Per-voice oscillator sum (16 words: Y:$1160..$116F)
-Y_SS_ACC        equ     $1170       ; Supersaw 5-saw accumulator (16 words: Y:$1170..$117F)
+Y_SS_ACC        equ     $1170       ; Virus FatSaw 2-saw accumulator (16 words: Y:$1170..$117F)
 ; Stage 4 Stereo Distortion + 3-Band TPT EQ State in 0-Wait Internal Y-RAM (Y:$1180..$11AF)
 Y_FX_DIST_CUR   equ     $1180       ; Smoothed Distortion drive amount (0..$7FFFFF)
 Y_FX_DIST_WAS   equ     $1181       ; Non-zero if Distortion was active last block (for clean clear)
@@ -376,12 +377,13 @@ VS_FM_LVL       equ     $1d         ; Modulated TZFM depth (Osc 2 -> Osc 3, 0..$
 VS_FLAGS        equ     $1e         ; Active bitmask: b0=O1,b1=O2,b2=O3,b3=Ring,b4=Noise,b5=Sync,b6=FM
 VS_NOISE_Z1     equ     $1f         ; Colored noise 1-pole state z1
 
-VS_SS1_PH0      equ     $20         ; Osc 1 5-Saw Supersaw / FatSaw phases ($20..$24)
-VS_SS1_HPF      equ     $25         ; Osc 1 Supersaw 1-pole fundamental HPF state
-VS_FS3_PH0      equ     $26         ; Osc 3 Virus FatSaw phase A ($26) & phase B ($27)
-VS_FS3_PH1      equ     $27
-VS_SS2_PH0      equ     $28         ; Osc 2 5-Saw Supersaw / FatSaw phases ($28..$2C)
-VS_SS2_HPF      equ     $2d         ; Osc 2 Supersaw 1-pole fundamental HPF state
+VS_FS1_PH0      equ     $20         ; Osc 1 Virus FatSaw phase A ($20) & phase B ($21)
+VS_FS1_PH1      equ     $21
+VS_FS2_PH0      equ     $22         ; Osc 2 Virus FatSaw phase A ($22) & phase B ($23)
+VS_FS2_PH1      equ     $23
+VS_FS3_PH0      equ     $24         ; Osc 3 Virus FatSaw phase A ($24) & phase B ($25)
+VS_FS3_PH1      equ     $25
+; +$26..+$2D (8 words/voice) free inside X_VSTATE (SSAW7 phases moved to X_SS_PH_BASE!)
 VS_AMP_R_CUR    equ     $2e         ; Right-ch smoothed voice amplitude (VS_AMP_CUR = Left)
 VS_AMP_R_STEP   equ     $2f         ; Right-ch 16-sample amplitude ramp step
 VS_NOISE_Z2     equ     $30         ; Colored noise 2nd-pole state z2
@@ -403,7 +405,11 @@ VS_LFO2_SH      equ     $3f         ; Per-voice LFO 2 latched S&H value
 
 ; X:$2200..$2204: Boot-initialized 3-Band TPT EQ constants (0-wait X-RAM for parallel moves!)
 X_EQ_CONSTS     equ     $2200       ; [G_lo, G_hi, a1, a2, a3] (X:$2200..$2204)
-; X:$2205..$2BFF (2,555 words) free internal X-RAM (X_MIP_CLEAN shared by Waves 8 & 9!)
+; Dedicated 7-Saw Supersaw phase + HPF state: X:$2210 + v*$10 (8 voices x 16 = 128w: $2210..$228F)
+;   +$00..+$06 = Osc 1 PH0..6, +$07 = Osc 1 HPF; +$08..+$0E = Osc 2 PH0..6, +$0F = Osc 2 HPF
+X_SS_PH_BASE    equ     $2210
+X_SS_PH_STRIDE  equ     $0010
+; X:$2290..$2BFF (2,416 words) free internal X-RAM (+ 11w at $2205..$220F)
 
 ; External 256K SRAM (X:$040000..$07FFFF):
 X_WT_BASE       equ     $040000     ; 5 Morphing Spectral Wavetables x 4 frames x 256 ($040000..$0413FF)
@@ -448,7 +454,7 @@ Y_DAX_PTR       equ     $0029       ; Running Y-RAM ptr into active TX1 half for
 Y_BLK_PEAK      equ     $002a       ; Peak |sample| in current 16-sample block (for LEDs)
 
 ; Clean-room private Y-RAM tables & smoothed master volume ramps (Y:$0530 .. Y:$055F)
-Y_SS_RATIOS     equ     $0530       ; 5 asymmetric Supersaw detune ratios (Y:$0530..$0534)
+Y_SS_RATIOS     equ     $0530       ; 7 asymmetric JP-8000 Supersaw detune ratios (Y:$0530..$0536)
 Y_VOL_MAIN_CUR  equ     $0538       ; Main Vol current ramp value for 16-sample block
 Y_VOL_MAIN_STEP equ     $0539       ; Main Vol per-sample delta ((Y_SM_MAIN_VOL - cur) >> 4)
 Y_VOL_PH_CUR    equ     $053a       ; Phones Vol current ramp value for 16-sample block

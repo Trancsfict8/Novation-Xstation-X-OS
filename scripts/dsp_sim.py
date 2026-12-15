@@ -173,21 +173,23 @@ def select_mipmap_band(inc_u24: int, num_bands: int = 8) -> int:
 # Modern Oscillators (Q23 Fixed-Point)
 # ---------------------------------------------------------------------------
 
-# Hardware 5-Saw Supersaw asymmetric detune ratios (center + 2 inner + 2 outer)
+# Hardware 7-Saw JP-8000 Supersaw asymmetric detune ratios (center + 3 outer/mid/inner pairs)
 JP8000_DETUNE = [
     0.0,
+    -0.11002313,
+    -0.06288439,
     -0.01952356,
     +0.01991221,
-    -0.06288439,
     +0.06216538,
+    +0.10745242,
 ]
 
 
 class SupersawOsc:
-    """5-Saw JP-8000 Supersaw matching hardware `osc_w8_supersaw`:
+    """7-Saw JP-8000 Supersaw matching hardware `osc_w8_supersaw` (v1.3.0 SSAW7):
       - Low-register naive-saw bypass for inc < $010000 (< 187.5 Hz @ 48 kHz)
       - Flat-top (top-20%) tapered mipmap tables for inc >= $010000
-      - JP-8000 mix law: center attenuates (0.73 -> 0.32) as 4 side saws rise (0.07 -> 0.28)
+      - Balanced 0-clip JP-8000 mix law: center ducks (0.77 -> 0.25) as 6 side saws rise (0.044 -> 0.286)
       - Gentle 1-pole fundamental HPF (alpha = 1 - base_inc/4).
     """
 
@@ -195,20 +197,20 @@ class SupersawOsc:
         self.mipmaps = mipmaps
         self.table_size = len(mipmaps[0])
         self.shift = 24 - int(math.log2(self.table_size))
-        self.phases = [(i * 0x333333) & 0xFFFFFF for i in range(5)]
+        self.phases = [(i * 0x249249) & 0xFFFFFF for i in range(7)]
         self.hpf_z1 = 0
         self.hpf_x1 = 0
 
     def process_sample(self, base_inc: int, detune_q23: int) -> int:
         # u in [0.05..0.95] from PW/detune control
         u = max(0.05, min(0.95, q2f(detune_q23)))
-        center_g = f2q(0.75 - 0.45 * u)
-        side_g = f2q(0.06 + 0.23 * u)
+        center_g = f2q(0.80 - 0.58 * u)
+        side_g = f2q(0.03 + 0.27 * u)
         use_naive = base_inc < 0x010000
         tbl = self.mipmaps[select_mipmap_band(base_inc, len(self.mipmaps))]
         acc = 0
         det_f = u
-        for i in range(5):
+        for i in range(7):
             d_inc = int(round(base_inc * (1.0 + JP8000_DETUNE[i] * det_f)))
             ph = (self.phases[i] + d_inc) & 0xFFFFFF
             self.phases[i] = ph
@@ -532,7 +534,7 @@ def run_checks(wav_dir: Path | None = None) -> None:
     delta_db = e_g3 - e_f3
     assert abs(delta_db) < 2.5, f"Audible 188 Hz crossover seam! F3={e_f3:.2f}dB vs G3={e_g3:.2f}dB (delta={delta_db:+.2f}dB)"
     print(
-        f"PASS: JP-8000 5-Saw Supersaw + ~188 Hz crossover continuity "
+        f"PASS: JP-8000 7-Saw Supersaw (SSAW7) + ~188 Hz crossover continuity "
         f"(F3 naive 6-20kHz={e_f3:+.2f}dB vs G3 Band0={e_g3:+.2f}dB, delta={delta_db:+.2f}dB; 440Hz peak={peak_ss:.3f})"
     )
     if wav_dir:
@@ -836,15 +838,16 @@ def run_checks(wav_dir: Path | None = None) -> None:
     if wav_dir:
         write_wav_16(wav_dir / "fdn_reverb_ir.wav", tail)
 
-    # 7. Stage 4: 4-Mode 2x Oversampled Stereo Distortion (96 kHz) & 3-Band TPT EQ
+    # 7. Stage 4: 4-Mode 2x Oversampled Stereo Distortion (96 kHz) + Parallel Mix & 3-Band TPT EQ
     def run_dist_2x_q23(
         samples: list[int],
         drive_q23: int,
         comp_q23: int = 0x680000,
         outlvl_q23: int = 0x1FF600,
         mode: int = 0,
+        mix_raw_q23: int = 0x7F0000,
     ) -> list[int]:
-        if drive_q23 <= 0:
+        if drive_q23 <= 0 or mix_raw_q23 <= 0:
             if outlvl_q23 == 0 or outlvl_q23 == 0x1FF600:
                 return list(samples)
             return [sat24(qmul(x, outlvl_q23) << 2) for x in samples]
@@ -862,7 +865,10 @@ def run_checks(wav_dir: Path | None = None) -> None:
         if ol < 0x1FF600:
             ol_lin = sat24(ol << 2)
             ol = qmul(ol_lin, ol_lin) >> 2
-        g_out_q21 = qmul(comp_g, ol)
+        wet_mix = sat24(mix_raw_q23 + (mix_raw_q23 >> 6))
+        dry_mix = 0x7FFFFF - wet_mix
+        g_out_q21 = qmul(qmul(comp_g, ol), wet_mix)
+        g_dry_q21 = qmul(dry_mix, ol)
 
         srr_state = [0, 0]
 
@@ -894,6 +900,7 @@ def run_checks(wav_dir: Path | None = None) -> None:
         x1 = x2 = x3 = we1 = we2 = wo1 = wo2 = wo3 = dc_x1 = dc_y1 = 0
         out = []
         for x0 in samples:
+            dry_aligned = x3
             u_even = x1
             u_odd = sat24(
                 qmul(0x480000, x1) + qmul(0x480000, x2)
@@ -912,7 +919,8 @@ def run_checks(wav_dir: Path | None = None) -> None:
             y_sc = qmul(y_raw, g_out_q21)
             y_dc = sat24(y_sc - dc_x1 + qmul(dc_y1, 0x7FC000))
             dc_x1, dc_y1 = y_sc, y_dc
-            out.append(sat24(y_dc << 2))
+            y_mix = sat24(y_dc + qmul(dry_aligned, g_dry_q21))
+            out.append(sat24(y_mix << 2))
         return out
 
     def dft_mag_db(buf: list[int], freq_hz: float, fs: float = 48000.0) -> float:
@@ -995,6 +1003,16 @@ def run_checks(wav_dir: Path | None = None) -> None:
         f"(H-Clip H3={hc_h3:.1f}dBc/H2={hc_h2:.1f}dBc, Rectif H2-H1={rect_h2-rect_h1:+.1f}dB/DC={rect_dc:.2e}, "
         f"SRR rms={srr_rms:.1f}dBFS/alias={srr_alias:.1f}dBFS)"
     )
+
+    # 7c3. v1.3.0 Parallel Distortion Dry/Wet Mix (X:$04FE): True Bypass @ 0 + 3.0-sample phase alignment @ 8 kHz!
+    sine_8k = [f2q(0.10 * math.sin(2.0 * math.pi * 8000.0 * i / FS_DEFAULT)) for i in range(n_test)]
+    mix_byp = run_dist_2x_q23(sine_8k, f2q(0.90), mode=0, mix_raw_q23=0x000000)
+    assert mix_byp == sine_8k, "Dist Mix == 0 did not True Bypass!"
+    # 50/50 blend with SRR at low drive (unity pass-through) at fs/6 = 8 kHz: unaligned 3-sample delay would notch to -inf!
+    mix_50 = run_dist_2x_q23(sine_8k, f2q(0.01), mode=3, mix_raw_q23=0x400000)[2400:]
+    mix_50_db = dft_mag_db(mix_50, 8000.0) - dft_mag_db(sine_8k[2400:], 8000.0)
+    assert abs(mix_50_db) < 1.0, f"Parallel Dist Mix phase misalignment at 8 kHz: {mix_50_db:+.2f} dB"
+    print(f"PASS: Stage 4 Parallel Distortion Dry/Wet Mix verified (Mix=0 True Bypass bit-exact, 50/50 @ 8kHz={mix_50_db:+.2f} dB, zero comb notch)")
 
     # 7d. Stage 4 Stock-Layout 3-Band Stereo TPT EQ response check
     def run_eq_q23(samples: list[int], bass_raw: int, treb_raw: int, mid_raw: int) -> list[int]:
