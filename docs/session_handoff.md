@@ -1,9 +1,9 @@
-# Session Handoff — Novation X-Station X-OS v1.2.2 (Dev / Hardware-Test Gate)
+# Session Handoff — Novation X-Station X-OS v1.2.2 (Hardware-Verified Release)
 
 **Date:** 2026-12-14  
-**Branch:** `dev` (**PENDING HARDWARE VERIFICATION OF DISTORTION MODES — do NOT merge/push to `x-os/main` until full v1.2.2 sign-off!**)  
+**Status:** **HARDWARE-VERIFIED & RELEASED** (merged to `main` and pushed to `x-os` `main`; active development remains on `dev`)  
 **Previous Verified v1.0.0 Baseline:** `feat/cleanroom-engine` (`1f36c61`)  
-**Current Flash Artifact:** `dist/xstation_xos_v1.2.2.syx` (Grand Checksum **`0x0394849A6`**, SysEx Tag **`00 0a 02 00 00`** → hardware flash screen **`RCVE 1.2.02`**, Global screen **`XStation XOS` / `1.2.2`**)
+**Verified Flash Artifact:** `dist/xstation_xos_v1.2.2.syx` (code commit `7291811`, Grand Checksum **`0x0394849A6`**, SysEx Tag **`00 0a 02 00 00`** → hardware flash screen **`RCVE 1.2.02`**, Global screen **`XStation XOS` / `1.2.2`**)
 
 ---
 
@@ -52,21 +52,21 @@
 
 ---
 
-## 1. P-Word Breakdown (v1.1.0 → v1.2.0)
+## 1. P-Word Breakdown (v1.1.0 → v1.2.2)
 
-| Module | v1.1.0 | v1.2.0 | Net Delta |
+| Module | v1.1.0 | v1.2.2 | Net Delta |
 |---|---:|---:|---:|
 | `src/main.asm` (incl. `awb_master_limiter` + `fz_sat`) | 19 | 77 | +58 *(IVT1)* |
-| `src/inc/fx_eq.inc` (incl. `synth_bus_boost` + `vc_div_q23`) | 162 | 182 | +20 *(IVT2)* |
-| `src/inc/hw_init.inc` | 209 | 196 | -13 |
+| `src/inc/fx_eq.inc` (incl. `synth_bus_boost` + IVT2 helpers) | 162 | 192 | +30 *(IVT2)* |
+| `src/inc/hw_init.inc` | 209 | 201 | -8 |
 | `src/inc/hi08.inc` | 49 | 49 | 0 |
 | `src/inc/audio_io.inc` | 223 | 224 | +1 |
-| `src/inc/voice_ctrl.inc` | 1,120 | 1,122 | +2 |
-| `src/inc/osc_engine.inc` | 1,033 | 1,021 | -12 |
+| `src/inc/voice_ctrl.inc` | 1,120 | 1,092 | -28 |
+| `src/inc/osc_engine.inc` | 1,033 | 1,015 | -18 |
 | `src/inc/filter_zdf.inc` | 218 | 210 | -8 |
-| `src/inc/voice_audio.inc` | 295 | 276 | -19 |
-| `src/inc/fx_dist.inc` | 226 | 286 | +60 |
-| **Total Span (incl. IVT)** | **3,644 / 3,660** | **3,655 / 3,660** | **+11 (`15w` free)** |
+| `src/inc/voice_audio.inc` | 295 | 267 | -28 |
+| `src/inc/fx_dist.inc` | 226 | 328 | +102 |
+| **Total Span (incl. IVT & `2`w reset gap)** | **3,644 / 3,660** | **3,657 / 3,660** | **+13 (`3w` free)** |
 
 ---
 
@@ -91,10 +91,11 @@
 
 ---
 
-## 4. Next Step — Hardware Verification Gate
-- Flash **`dist/xstation_xos_v1.2.2.syx`** (Grand Checksum `0x0394849A6`) onto physical X-Station hardware.
-- Verify:
-  1. SysEx flash screen shows **`RCVE 1.2.02`**; Global screen shows **`XStation XOS`** / **`1.2.2`**.
-  2. *(Already hardware-verified on v1.2.1)*: Filter ~19.8 kHz + Wide-Open LP Bypass + Smooth Random LFO (`SMTH RAND`).
-  3. **4-Mode Distortion & Dual Amount Control:** Open Reverb FX page 2 → Line 1 **`Dst Type:`** (`Tube`, `H-Clip`, `Rectif`, `SRR`, `--`, `--`) and Line 2 **`Dst Level:`** (`0..127`). Confirm all 4 distortion modes audibly switch cleanly, Line 2 adjusts distortion amount live while auditioning types without paging down, and turning the main `Distort Level` knob hands control back seamlessly.
-- **Only after hardware sign-off:** merge `dev` and push the clean `Cleanroom/` split to `x-os` `main`.
+## 4. Hardware Verification Sign-Off (PASSED)
+- **`dist/xstation_xos_v1.2.2.syx`** (Grand Checksum `0x0394849A6`, commit `7291811`) **hardware-verified on physical X-Station:**
+  1. Clean boot (`RCVE 1.2.02`, Global `XStation XOS` / `1.2.2`) and zero overruns.
+  2. Filter `~19.8 kHz` cutoff ceiling + Wide-Open LP Bypass + HF resonance stability verified.
+  3. Smooth Random LFO (`SMTH RAND`, Shape 5) verified.
+  4. 4-mode 2× OS Distortion (`Dst Type:` `Tube` / `H-Clip` / `Rectif` / `SRR`) and last-touched `Dst Level:` ↔ `Distort Level` handoff verified.
+  5. Stock preset incompatibility accepted and documented in `README.md` (Init patch recommended).
+- **Release Actions Completed:** Created `CHANGELOG.md`, updated `docs/RULES.md` (CHANGELOG updated only on hardware-verified `main` merges), refreshed `README.md` and `docs/ARCHITECTURE.md`, merged `dev` → `main`, and pushed the audited clean `Cleanroom/` subtree split to `x-os` `main`.

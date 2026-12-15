@@ -6,18 +6,21 @@ A clean-room, open-source **Motorola DSP56367** synthesis and effects engine for
 
 ## What Changed From Stock (`XS3003 OS`)
 
-| Subsystem | Stock `XS3003 OS` | **X-Station X-OS (v1.0)** |
+| Subsystem | Stock `XS3003 OS` | **X-Station X-OS (v1.2.2)** |
 |---|---|---|
-| **Audio Engine Architecture** | Sample-by-sample ISR | **16-sample ping-pong ESAI DMA block engine** (`0.33 ms` latency @ 48 kHz) with minimal 2.1% ISR overhead |
+| **Audio Engine Architecture** | Sample-by-sample ISR | **16-sample ping-pong ESAI DMA block engine** (`0.33 ms` latency @ 48 kHz) with minimal 2.1% ISR overhead, `+12 dB` pre-FX bus gain, and **`-3 dBFS` stereo brickwall safety limiter** |
 | **Oscillators (8-Voice Poly)** | Basic VA + static ROM waves | **17-slot modern oscillator engine**: PolyBLEP Saw/PWM, PolyBLAMP Triangle, **JP-8000 5-Saw Supersaw**, **Virus TI-style Fat Saw**, West-Coast Wavefolder, Thru-Zero Linear FM, 5 Morphing Spectral Wavetables, Hard Sync, Ring Mod |
 | **Anti-Aliasing** | Static tables | **Flat-Top (Top-20%) 8-band mipmaps** + `< 187.5 Hz` naive-saw bypass + tightened octave crossover (`< 0.18 dB` seam) |
-| **Filter** | Stock digital filter | **Zero-Delay Feedback (ZDF) Nonlinear Filter**: 24 dB Roland/Prophet 4-pole Ladder + 12 dB Cytomic TPT SVF (LP/BP/HP) with unity-gain feedback overdrive and zero high-frequency limit cycles |
-| **Stereo Imaging** | Standard Pan Mod | Standard Pan Mod + **Spread Mode** (`Pan Mod Rate == 0` & `Sync == Off` spreads alternating voices continuously L/R + live `'  0-Spread Mode-'` LCD label) |
+| **Filter** | Stock digital filter | **Zero-Delay Feedback (ZDF) Nonlinear Filter**: 24 dB Roland/Prophet 4-pole Ladder + 12 dB Cytomic TPT SVF (LP/BP/HP), **`~19.8 kHz` max cutoff**, zero HF limit cycles, and **Wide-Open LP Bypass** (`24 kHz` pass-through, `-29.2%` CPU) |
+| **Modulation & Stereo Imaging** | Standard LFOs & Pan Mod | 32 LFO shapes including **`SMTH RAND`** (Perlin-style smooth random), LFO 1/2 Delay/Fade/Mode, Mixer Level Mods, + **Spread Mode** (`Pan Mod Rate == 0` & `Sync == Off` spreads alternating voices L/R) |
 | **Overload Protection** | Fixed | **Two-Tier Dynamic CPU Guard** (`78% / 87%` via hardware `M_TCR1`) prevents audio crackles on worst-case 8-voice chords |
-| **FX Engine** | Multi-FX (Input + Synth) | **Focused Synth Part 1 FX**: **2× Oversampled (96 kHz) Asymmetric Stereo Distortion** (`+72 dB` drive, 36 dB Comp, 36 dB Output Level, 15 Hz DC blocker) → **3-Band Stereo TPT EQ**, both with True Bypass |
+| **FX Engine** | Multi-FX (Input + Synth) | **Focused Synth Part 1 FX**: **4-Mode 2× Oversampled (96 kHz) Stereo Distortion** (`Tube`, `H-Clip`, `Rectif`, `SRR` via `Dst Type:` / `Dst Level:`) → **3-Band Stereo TPT EQ**, both with True Bypass |
+
+> **Stock Preset Compatibility Note:**  
+> **Stock X-Station factory presets are not 100% compatible with X-OS** due to the custom VA oscillator core, `+12 dB` gain staging, ZDF filter response, and remapped FX controls (`Dst Type:` / `Dst Level:` on Reverb page 2; Delay, Chorus, Reverb, and Compressor bypassed). For best results, **start from an Init patch** when designing sounds on X-OS.
 
 > **Why Delay, Chorus, Reverb, and Audio Input 2 (Part 0) FX Are Excluded:**  
-> The DSP56367 Stage 2 slot is strictly capped at **3,660 P-words** and **3,625 cycles/sample @ 48 kHz**. X-OS intentionally dedicates that P-RAM and cycle budget to **8-voice modern oscillators, true ZDF nonlinear filtering, and 96 kHz 2× oversampled stereo distortion + stereo TPT EQ** rather than spreading it thin across time-based FX or external input FX.
+> The DSP56367 Stage 2 slot is strictly capped at **3,660 P-words** (`3,657 / 3,660` used in v1.2.2) and **3,625 cycles/sample @ 48 kHz**. X-OS intentionally dedicates that P-RAM and cycle budget to **8-voice modern oscillators, true ZDF nonlinear filtering, and 4-mode 96 kHz 2× oversampled stereo distortion + stereo TPT EQ** rather than spreading it thin across time-based FX or external input FX.
 
 ---
 
@@ -33,15 +36,17 @@ A clean-room, open-source **Motorola DSP56367** synthesis and effects engine for
   - Sub-sample **Hard Sync** (Osc 2 → Osc 1), **Ring Mod** (Osc 1 × Osc 2), Osc 2 → Osc 3 **TZFM**, and stock-matched **Osc Start Phase** reset.
 - **ZDF Nonlinear Filter:**
   - **24 dB/oct** Roland/Prophet 4-pole ZDF Ladder (LP/BP/HP) with exact `(1 - G) * S` TPT feedback, Q21 pre-division headroom, and conditional linear/nonlinear overdrive.
-  - **12 dB/oct** Cytomic TPT SVF (LP/BP/HP) with high-frequency resonance taming above ~11 kHz.
-  - Exact stock cutoff span (`19.5 Hz .. 17.5 kHz`), 10.7 ms cutoff knob smoother, and instant Note-On keytrack snap.
+  - **12 dB/oct** Cytomic TPT SVF (LP/BP/HP) with extended Q23 headroom and high-frequency resonance taming above ~12 kHz for zero limit cycles even at `Cutoff = 127`, `Res = 127`, `Overdrive = 127`.
+  - Wide upper cutoff span (`19.5 Hz .. ~19.8 kHz @ 48 kHz`), 10.7 ms cutoff knob smoother, instant Note-On keytrack snap, and **Wide-Open LP Bypass** (`Cutoff == 127`, `Res == 0`, `Overdrive == 0` passes full 24 kHz audio untouched and saves `-29.2%` CPU across 8 voices).
 - **Modulation, LFOs & Spread Mode:**
   - Dual ADSRs with click-free retrigger/voice-steal pickup and full H8S readback compatibility.
-  - All **32 Factory LFO shapes** (free rate + MIDI tempo sync + S&H).
+  - All **32 Factory LFO shapes** (free rate + MIDI tempo sync + S&H), with **LFO Shape 5 (`SMTH RAND`)** upgraded to a C1 cubic smoothstep Smooth Random wave on both LFO 1 & 2, plus full **LFO 1/2 Delay, Fade-In, Gate Delay, Bipolar/Unipolar Mode**, and **Mixer Level Modulations** (Osc 1/2/3, Noise, Ring).
   - **Spread Mode** on Part 1 Pan Mod (`Rate == 0`, `Sync == Off`): `Depth 0 → 127` smoothly widens alternating voices from mono to hard L/R.
-- **Stereo FX (Synth Part 1, `Distortion → EQ`):**
-  - **2× Oversampled (96 kHz) Stereo Distortion:** 4-tap linear-phase symmetric halfband FIR up/downsampling (`15.9 dB` 13 kHz alias suppression), `1×..4,096×` (`+72 dB`) `+4096× / -2048×` asymmetric triode/diode drive, 36 dB Compensation (`X:$04ED`), 36 dB Output Level (`-24..+12 dB`, `X:$04F1`), Mod Wheel depth (`X:$04EC`), 15 Hz DC blocker, and True Bypass.
-  - **3-Band Stereo TPT EQ:** Stock-layout Bass (`200 Hz` Low Shelf), Mid (`2.0 kHz` `Q=1.0` Bell), and Treble (`5.6 kHz` High Shelf), dirty-checked at block rate with True Bypass at center (`0 dB`).
+- **Stereo FX & Output Stage (Synth Part 1, `+12 dB Boost → Distortion → EQ → -3 dBFS Limiter`):**
+  - **4-Mode 2× Oversampled (96 kHz) Stereo Distortion:** 4-tap linear-phase symmetric halfband FIR up/downsampling (`15.9 dB` 13 kHz alias suppression), 4 selectable modes (**`Tube`** asymmetric soft-clip, **`H-Clip`** tight diode/fuzz, **`Rectif`** Virus-style full-wave rectifier, **`SRR`** sample rate reducer `48 kHz → 375 Hz`), 36 dB Compensation (`X:$04ED`), 36 dB Output Level (`-24..+12 dB`, `X:$04F1`), Mod Wheel depth (`X:$04EC`), 15 Hz DC blocker, and True Bypass.
+  - **Single-Screen Distortion Control (Reverb Page 2):** Line 1 **`Dst Type:`** (`X:$050C`) selects `Tube` / `H-Clip` / `Rectif` / `SRR` (`--` aliases to `Tube`), and Line 2 **`Dst Level:`** (`X:$0500`) mirrors Distortion Amount using **last-touched handoff** with `Distort Level` (`X:$04EB`).
+  - **3-Band Stereo TPT EQ:** Stock-layout Bass (`200 Hz` Low Shelf), Mid (`2.0 kHz` `Q=1.0` Bell), and Treble (`5.6 kHz` High Shelf) with True Bypass at center (`0 dB`).
+  - **Output Protection:** `+12 dB` pre-FX synth bus makeup gain + stereo-linked **`-3 dBFS` brickwall safety limiter** ahead of the ESAI DACs.
 
 ---
 
@@ -86,7 +91,9 @@ The packer verifies that the assembled DSP image fits within the `3,660`-word sl
 ---
 
 ## Documentation
+- **[CHANGELOG.md](CHANGELOG.md)** — Release history for all hardware-verified `main` releases (`v1.0.0`, `v1.2.2`).
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — Full technical architecture, memory map, DMA block engine, oscillator/ZDF/FX DSP math, and CPU budget.
+- **[docs/RULES.md](docs/RULES.md)** — Engineering invariants, `VERSION` single-source-of-truth rules, and hardware-verified release workflow.
 - **[docs/param_map.md](docs/param_map.md)** — Verified H8S ↔ DSP56367 X-RAM/Y-RAM parameter & knob map (including Part 1 Synth FX `X:$04E2..$051D`).
 - **[docs/voice_ram_contract.md](docs/voice_ram_contract.md)** — Word-for-word 8-voice H8S ↔ DSP RAM contract and exact concert-pitch LUT formula.
 - **[docs/hi08_protocol.md](docs/hi08_protocol.md)** & **[docs/hw_init.md](docs/hw_init.md)** — HI08 mailbox protocol, boot sequence, and hardware peripheral initialization.

@@ -53,8 +53,11 @@ The [`VERSION`](../VERSION) file at the root of `Cleanroom/` holds the current s
    - Stage and commit verified changes on `dev` with a clear message referencing the version/phase (e.g., `v1.1.0: Phase A cycle/P-RAM optimizations`).
 4. **Hardware Verification Gate:**
    - Flash `dist/xstation_xos_v<VERSION>.syx` onto physical X-Station hardware, verify the flash screen (`RCVE M.m.pp`), Global screen (`XStation XOS` / `M.m.p`), audio/FX behavior, and zero overruns.
-5. **Merge & Push Clean `Cleanroom/` Split to `x-os` (`main`) ONLY After Hardware Sign-Off:**
-   - Once hardware-verified, merge `dev` into the integration branch and push the clean subtree split from the repository root (parent of `Cleanroom/`) to `x-os` `main` (`https://github.com/Trancsfict8/Novation-Xstation-X-OS.git`):
+5. **Update `CHANGELOG.md` ONLY on Hardware-Verified `main` Merges:**
+   - **Never** update [`CHANGELOG.md`](../CHANGELOG.md) for intermediate `dev` test builds.
+   - Only after physical hardware sign-off, add a consolidated release entry to `CHANGELOG.md` (and refresh `README.md` / `docs/ARCHITECTURE.md` / `docs/session_handoff.md` as needed) right before merging `dev` into `main`.
+6. **Merge & Push Clean `Cleanroom/` Split to `x-os` (`main`) ONLY After Hardware Sign-Off:**
+   - Once hardware-verified, merge `dev` into `main` and push the clean subtree split from the repository root (parent of `Cleanroom/`) to `x-os` `main` (`https://github.com/Trancsfict8/Novation-Xstation-X-OS.git`), verifying that zero proprietary files (`XS3003 OS.syx`, `Microsoft/`, `dist/*.syx`, `build/*`) exist in the split history:
      ```powershell
      git subtree split --prefix=Cleanroom -b x-os-public
      git push x-os x-os-public:main
