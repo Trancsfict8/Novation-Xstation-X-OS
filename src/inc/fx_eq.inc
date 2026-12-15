@@ -226,3 +226,13 @@ vc_div_q23:
         mpy     y0,x0,a                 ; a = 0.25 * (b / a)
         asl     #$02,a,a                ; a = b / a (hardware-saturated Q23!)
         rts
+
+; Compact Mixer Clamp + Flag Bitmask Helper (IVT Pocket 2: a=level, x0=mask -> b|=x0 if a>0)
+vc_mix_chk:
+        tst     a
+        clr     a ifmi
+        tst     a
+        jeq     <vmc_ret
+        or      x0,b
+vmc_ret:
+        rts

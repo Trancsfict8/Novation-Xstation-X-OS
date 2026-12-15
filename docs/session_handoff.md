@@ -1,9 +1,18 @@
-# Session Handoff — Novation X-Station X-OS v1.2.0 (Dev / Hardware-Test Gate)
+# Session Handoff — Novation X-Station X-OS v1.2.1 (Dev / Hardware-Test Gate)
 
 **Date:** 2026-12-14  
 **Branch:** `dev` (**PENDING HARDWARE VERIFICATION — do NOT merge/push to `x-os/main` until hardware-verified!**)  
 **Previous Verified v1.0.0 Baseline:** `feat/cleanroom-engine` (`1f36c61`)  
-**Current Flash Artifact:** `dist/xstation_xos_v1.2.0.syx` (Grand Checksum **`0x0391BF854`**, SysEx Tag **`00 0a 00 00 00`** → hardware flash screen **`RCVE 1.2.00`**, Global screen **`XStation XOS` / `1.2.0`**)
+**Current Flash Artifact:** `dist/xstation_xos_v1.2.1.syx` (Grand Checksum **`0x03932D990`**, SysEx Tag **`00 0a 01 00 00`** → hardware flash screen **`RCVE 1.2.01`**, Global screen **`XStation XOS` / `1.2.1`**)
+
+---
+
+## 0a. v1.2.1 Hotfix (v1.2.0 Boot Hang / Blank Screen Fixed!)
+- **Root Cause (`src/inc/hw_init.inc` + `scripts/asm56367.py`):** In v1.2.0, `hw_init.inc` replaced 5 `movep #>$000000, x/y:<<addr` writes (`M_TX0` `$FFFFA0`, `M_TX1` `$FFFFA1`, `M_TX2` `$FFFFA2`, `M_PCRE` `$FFFF9F`, `M_PDRC` `$FFFFBD`) with `movep y0, x/y:<<addr`. Because DSP56367 has no 1-word register `movep` encoding for `X:$FFFFA0..$FFFFBF` or `Y:$FFFF80..$FFFFBF`, `asm56367.py` silently emitted `0x04C6A0..A2` (`movec y0,m0/m1/m2` — zeroing `M0..M2` to bit-reversed mode!), `0x04C61F` (`lra r6,n7` — skipping Port E CODEC SPI init!), and `0x04C6BD` (`movec y0,ssl` — corrupting hardware stack `SSL`!).
+- **Fix:**
+  1. Restored all 5 verbatim `movep #>$000000, x/y:<<...` writes in `src/inc/hw_init.inc` (verified 100% clean in Ghidra `helloworld_verified.asm`, `0` `lra` instructions, `0` undecoded words).
+  2. Locked down `scripts/asm56367.py` to raise a hard `ValueError` if any register `movep` targets `X:$FFFFA0..$FFFFBF` or `Y:$FFFF80..$FFFFBF` so this class of bug can never happen again.
+  3. Relocated `vc_mix_chk` (`6w`) into IVT Pocket 2 (`P:$00F6..$00FB`) alongside `vc_div_q23`, keeping P-RAM at **`3,654 / 3,660` P-words (`99.8%`, `6w` tail + `4w` IVT2 = `10w` free)**!
 
 ---
 
@@ -71,9 +80,9 @@
 ---
 
 ## 4. Next Step — Hardware Verification Gate
-- Flash **`dist/xstation_xos_v1.2.0.syx`** (Grand Checksum `0x0391BF854`) onto physical X-Station hardware.
+- Flash **`dist/xstation_xos_v1.2.1.syx`** (Grand Checksum `0x03932D990`) onto physical X-Station hardware.
 - Verify:
-  1. SysEx flash screen shows **`RCVE 1.2.00`**; Global screen shows **`XStation XOS`** / **`1.2.0`**.
+  1. SysEx flash screen shows **`RCVE 1.2.01`**; Global screen shows **`XStation XOS`** / **`1.2.1`**.
   2. **Filter Air & Wide-Open Bypass:** Sweep Cutoff `0 → 127` with `Res = 0`, `Overdrive = 0` (LP): crisp top-end air through 126 (~19.8 kHz) and seamless wide-open bypass at 127. Test `fc = 0 → 127 → 0` with `Res = 127` + `Overdrive = 127` (both 12 dB & 24 dB) for zero Nyquist limit-cycle squeal.
   3. **Smooth Random LFO:** Select **`SMTH RAND`** (Shape 5) on LFO 1 & LFO 2 and route to Filter Cutoff / Osc Pitch — verify organic Perlin-style drift with zero stair-stepping.
   4. **4-Mode Distortion:** Open Reverb FX menu → **`Dst Type:`** and cycle **`Tube`**, **`H-Clip`**, **`Rectif`**, **`SRR`** (and `--` → Tube) while adjusting Distortion Level, Compensation, and Output Level (`-12..+12 dB`).

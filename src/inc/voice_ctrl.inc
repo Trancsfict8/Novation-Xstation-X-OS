@@ -475,16 +475,6 @@ cub_next_voice:
 cub_done:
         rts
 
-; Compact Mixer Clamp + Flag Bitmask Helper (a = level, x0 = flag mask -> b |= x0 if a > 0)
-vc_mix_chk:
-        tst     a
-        clr     a ifmi
-        tst     a
-        jeq     <vmc_ret
-        or      x0,b
-vmc_ret:
-        rts
-
 ; -----------------------------------------------------------------------------
 ; Shared ADSR Step Helper (Env 1 & Env 2) — Reclaims ~22 P-words
 ; Inputs:  r1 = &VX_ENVx_PEAK (+0=PEAK,+1=ATK,+2=DEC,+3=REL,+4=SUS)

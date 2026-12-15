@@ -118,18 +118,18 @@ gen_sine_end:
         movep   #>$000040,x:<<M_SAICR
         movep   #>$000ed8,x:<<M_PCRC
         movep   #>$000fd8,x:<<M_PRRC    ; ESAI + bit8 debug out; bits 0,1,2,5 LEDs OFF
-        movep   y0,x:<<M_TX0
-        movep   y0,x:<<M_TX1
-        movep   y0,x:<<M_TX2
+        movep   #>$000000,x:<<M_TX0
+        movep   #>$000000,x:<<M_TX1
+        movep   #>$000000,x:<<M_TX2
         movep   #>$817d07,x:<<M_TCR
         movep   #>$017d03,x:<<M_RCR
 
         ; --- Port E Bit-Banged AKM CODEC SPI Init & Timers ---
-        movep   y0,y:<<M_PCRE
+        movep   #>$000000,y:<<M_PCRE
         movep   #>$0000db,y:<<M_PRRE
         move    #>$002800,x0
         move    x0,x:>M_TCSR0
-        movep   y0,x:<<M_PDRC
+        movep   #>$000000,x:<<M_PDRC
         movep   #>$000043,y:<<M_PDRE
         bsr     codec_delay
         move    #>$00a260,a

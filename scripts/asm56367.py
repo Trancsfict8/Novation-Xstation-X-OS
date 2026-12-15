@@ -670,8 +670,12 @@ def assemble_instruction(
             s_bit = 1 if space == "y" else 0
             if 0xFFFFC0 <= addr <= 0xFFFFFF:
                 return [(0x084000 if s_bit == 0 else 0x094000) | (reg << 8) | (addr - 0xFFFFC0)]
-            if 0xFFFF80 <= addr <= 0xFFFFBF:
-                return [(0x044080 if s_bit == 0 else 0x044000) | (reg << 8) | (addr - 0xFFFF80)]
+            if s_bit == 0 and 0xFFFF80 <= addr <= 0xFFFF9F:
+                return [0x044080 | (reg << 8) | (addr - 0xFFFF80)]
+            raise ValueError(
+                f"MOVEP {space}:<<0x{addr:06X}, {op1} has no 1-word DSP56367 encoding "
+                f"(only X:$FFFF80..$FFFF9F or X/Y:$FFFFC0..$FFFFFF); use 'move {space}:>addr, reg'"
+            )
         mem1 = parse_mem_operand(op1, symbols, pass1)
         if mem1 is not None and op0.lower() in REG6:
             space, kind, addr = mem1
@@ -680,8 +684,12 @@ def assemble_instruction(
             s_bit = 1 if space == "y" else 0
             if 0xFFFFC0 <= addr <= 0xFFFFFF:
                 return [(0x08C000 if s_bit == 0 else 0x09C000) | (reg << 8) | (addr - 0xFFFFC0)]
-            if 0xFFFF80 <= addr <= 0xFFFFBF:
-                return [(0x04C080 if s_bit == 0 else 0x04C000) | (reg << 8) | (addr - 0xFFFF80)]
+            if s_bit == 0 and 0xFFFF80 <= addr <= 0xFFFF9F:
+                return [0x04C080 | (reg << 8) | (addr - 0xFFFF80)]
+            raise ValueError(
+                f"MOVEP {op0}, {space}:<<0x{addr:06X} has no 1-word DSP56367 encoding "
+                f"(only X:$FFFF80..$FFFF9F or X/Y:$FFFFC0..$FFFFFF); use 'movep #>imm' or 'move reg, {space}:>addr'"
+            )
 
     # --- MOVEC ---
     if m == "movec" and len(ops) == 2:
