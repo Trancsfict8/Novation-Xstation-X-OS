@@ -13,6 +13,7 @@
 
 filter_zdf_block:
         move    x:(r5+VS_FILT_MODE),x0
+        jset    #$04,x0,fz_bypass_rts   ; Wide-open LP bypass (fc=127, res=0, drv=0)!
         move    x0,y:<Y_TMP3            ; b0..1=Type(0LP/1BP/2HP), b2=12dB, b3=NL
         move    #>Y_VOICE_MIX,r4
         move    #>X_OSC_BUF,r0          ; Signed 24-bit scratch (u0/lp1..3 or v3/v1/v2)
@@ -157,6 +158,7 @@ fz_24_end:
         move    y:(r2)+,x0
         move    x0,x:(r1)+
 fz_st_s:
+fz_bypass_rts:
         rts
 
         ; =====================================================================
@@ -252,19 +254,4 @@ fz_12_end:
         move    x:(r5+VS_FILT_CUR),x0
         add     x0,a
         move    a,x:(r5+VS_FILT_CUR)
-        rts
-
-; -----------------------------------------------------------------------------
-; Shared 5-Cycle Cubic Soft-Clipper: a = 1.5*a - 0.5*a^3 (Master Bus Limiter)
-; Used by audio_io.inc master bus limiter! Preserves y1, r0, r1, r2, r4, r5.
-; -----------------------------------------------------------------------------
-fz_sat:
-        move    a,x0
-        mpy     x0,x0,a                 ; x^2
-        move    a,x1
-        mpy     -x1,x0,a                ; -x^3
-        asr     a                       ; -0.5 * x^3
-        move    #>$600000,y0            ; 0.75 Q23
-        mac     x0,y0,a
-        mac     x0,y0,a                 ; 1.5*x - 0.5*x^3
         rts

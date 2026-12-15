@@ -356,6 +356,7 @@ osc_w6_bp:
         asl     a                       ; +6 dB makeup
         move    a,x:(r3)+
 ow6_end:
+ow6_done:
         move    b,x:(r5+VS_NOISE_Z1)
         move    y:<Y_TMP8,x0
         move    x0,x:(r5+VS_NOISE_Z2)
@@ -383,10 +384,7 @@ osc_w7_hbp:
         move    a,y:<Y_TMP8
         move    x0,x:(r3)+
 ow7_end:
-        move    b,x:(r5+VS_NOISE_Z1)
-        move    y:<Y_TMP8,x0
-        move    x0,x:(r5+VS_NOISE_Z2)
-        rts
+        jmp     <ow6_done
 
 ; =============================================================================
 ; Wave 8: Inverted 5-Saw Supersaw (Low-Register Naive Bypass + Mipmap + HPF)
@@ -927,13 +925,7 @@ bio_ss_ph_v_end:
         move    #>X_WT_BASE,r6
         movec   #>$0003ff,m2               ; Modulo 1024 on X_SINE_LUT
         do      #$14,bio_wt_frame_end
-        move    r6,r0
-        move    #<0,x0
-        nop
-        nop
-        do      #$100,bio_wt_clr_end
-        move    x0,x:(r0)+
-bio_wt_clr_end:
+        jsr     <bio_clr_256
 bio_wt_harm_loop:
         movem   p:(r1)+,a
         tst     a
@@ -970,6 +962,17 @@ bio_wt_frame_end:
         movec   #>$00ffff,m2
         rts
 
+; Shared 256-word X-RAM zero helper for boot wavetable & mipmap generators (r6 = base)
+bio_clr_256:
+        move    r6,r0
+        move    #<0,x0
+        nop
+        nop
+        do      #$100,bio_c256_end
+        move    x0,x:(r0)+
+bio_c256_end:
+        rts
+
 ; -----------------------------------------------------------------------------
 ; Procedural 8-Band Octave Sawtooth Mipmap Generator (256 samples/band)
 ; Rising polarity (-sum sin(k*x)/k), H1 = 1/pi = 0.3183 (exact match to ±0.5
@@ -985,13 +988,7 @@ boot_gen_saw_8bands:
         movec   #>$0003ff,m2
 
         do      #$08,bgs_band_end
-        move    r6,r0
-        move    #<0,x0
-        nop
-        nop
-        do      #$100,bgs_clr_end
-        move    x0,x:(r0)+
-bgs_clr_end:
+        jsr     <bio_clr_256
         move    y:<Y_TMP5,a
         cmp     #>$000080,a
         jne     <bgs_nh_ok
@@ -1008,22 +1005,12 @@ bgs_k_loop:
         cmp     b,a
         jgt     <bgs_band_done
 
-        ; a = 0.5 / k via clb + normf + Y_INV_LUT
-        clb     a,b
-        normf   b1,a
-        asr     #$0d,a,a
-        and     #>$0001ff,a
-        move    #>Y_INV_LUT,r4
-        move    a1,n4
-        add     #$16,b
-        nop
-        move    y:(r4+n4),a
-        asr     b1,a,a
-
-        ; Scale 0.5/k by 4/pi = 1.27324 -> (2/pi)/k (x 0.5 Sine LUT = (1/pi)/k!)
+        ; a = (2/pi) / k via shared vc_div_q23(1, k) * (2/pi) (x 0.5 Sine LUT = (1/pi)/k!)
+        move    #>$000001,b
+        jsr     <vc_div_q23             ; a = 1 / k in Q23 (preserves r6, Y_TMP5..8!)
         move    a,x0
-        move    #>$22f983,y0               ; 0.27324 Q23 -> a * 1.27324 = (2/pi)/k
-        mac     x0,y0,a
+        move    #>$517cc1,y0            ; 2 / pi = 0.6366198 Q23
+        mpy     x0,y0,a
 
         ; Flat-Top (Top-20%) taper: w = 1.0 for u <= 0.80 ($666666),
         ; smooth C1 roll-off w = 1 - (5*(u - 0.80))^2 on top 20% (0.80 < u < 1.0)!

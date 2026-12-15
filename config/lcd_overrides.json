@@ -1,5 +1,5 @@
 {
-  "description": "In-place H8S LCD ASCII overrides for X-Station X-OS: (1) Global firmware identity & {VERSION}, (2) modern oscillator waveform names (Waves 8..16), and (3) 'no control' labels for permanently bypassed FX blocks (Delay, Reverb, Chorus/Phaser, Compressor). Strictly length-checked against stock ROM null terminators by scripts/build_and_pack.py.",
+  "description": "In-place H8S LCD ASCII overrides for X-Station X-OS: (1) Global firmware identity & {VERSION}, (2) modern oscillator waveform names (Waves 8..16), (3) Smooth Random LFO wave (Shape 5), (4) 4-Mode Distortion Type selector via repurposed Rev Type enum, and (5) 'no control' labels for permanently bypassed FX blocks. Strictly length-checked against stock ROM null terminators by scripts/build_and_pack.py.",
   "overrides": [
     {
       "category": "version",
@@ -79,6 +79,55 @@
       "replacement": "WT:ACID"
     },
     {
+      "category": "lfo_waves",
+      "rom_offset": "0x09676",
+      "max_length": 9,
+      "expected_stock": "QUANT S/H",
+      "replacement": "SMTH RAND"
+    },
+    {
+      "category": "dist_modes",
+      "rom_offset": "0x094FE",
+      "max_length": 7,
+      "expected_stock": "Chamber",
+      "replacement": "Tube"
+    },
+    {
+      "category": "dist_modes",
+      "rom_offset": "0x09506",
+      "max_length": 6,
+      "expected_stock": "S-Room",
+      "replacement": "H-Clip"
+    },
+    {
+      "category": "dist_modes",
+      "rom_offset": "0x0950D",
+      "max_length": 6,
+      "expected_stock": "L-Room",
+      "replacement": "Rectif"
+    },
+    {
+      "category": "dist_modes",
+      "rom_offset": "0x09514",
+      "max_length": 6,
+      "expected_stock": "S-Hall",
+      "replacement": "SRR"
+    },
+    {
+      "category": "dist_modes",
+      "rom_offset": "0x0951B",
+      "max_length": 6,
+      "expected_stock": "L-Hall",
+      "replacement": "--"
+    },
+    {
+      "category": "dist_modes",
+      "rom_offset": "0x09522",
+      "max_length": 6,
+      "expected_stock": "G-Hall",
+      "replacement": "--"
+    },
+    {
       "category": "bypassed_fx_delay",
       "rom_offset": "0x0A512",
       "max_length": 12,
@@ -121,11 +170,11 @@
       "replacement": "no control"
     },
     {
-      "category": "bypassed_fx_reverb",
+      "category": "dist_modes",
       "rom_offset": "0x0A6AE",
       "max_length": 9,
       "expected_stock": "Rev Type:",
-      "replacement": "bypassed"
+      "replacement": "Dst Type:"
     },
     {
       "category": "bypassed_fx_reverb",

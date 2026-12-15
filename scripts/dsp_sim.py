@@ -591,22 +591,114 @@ def run_checks(wav_dir: Path | None = None) -> None:
         x_val = (er1 >> 8) & 0xFFFFFF
         if x_val >= 0x800000:
             x_val -= 0x1000000
-        # Cleanroom vc_calc_filter: +$1C0000 (+3.5 oct) + mod, clamped strictly [$2C0000, $7B8000]
-        log_c = max(0x2C0000, min(0x7B8000, x_val + 0x1C0000 + lfo_mod_q23))
-        fc_hz = 440.0 * (2.0 ** ((log_c - 0x510000) / 0x080000))
-        return min(fc_hz, 17600.0), log_c
+        # Cleanroom v1.2.0 vc_calc_filter: +$1C0000 (+3.5 oct) + mod, clamped [$2C0000, $7FC000]
+        # f capped at $700000, g_q21 capped at $720000 (g <= 3.5625, G <= 0.781 -> ~19.7 kHz @ 48k)
+        log_c = max(0x2C0000, min(0x7FC000, x_val + 0x1C0000 + lfo_mod_q23))
+        f = min(0x700000 / Q23_ONE, 0.5 * (2.0 ** ((log_c - 0x780000) / 0x080000)))
+        g = min(0x720000 * 4.0 / Q23_ONE, 4.0 * (0.3927 * f) / (1.0 - 0.81 * f * f))
+        fc_hz = math.atan(g) * FS_DEFAULT / math.pi
+        return fc_hz, log_c
 
     fc_0, _ = h8s_cutoff_to_fc(0)
     fc_64, _ = h8s_cutoff_to_fc(64)
     fc_127, _ = h8s_cutoff_to_fc(127)
     fc_lfo_hi, lc_hi = h8s_cutoff_to_fc(127, +0x3F0000)
     fc_lfo_lo, lc_lo = h8s_cutoff_to_fc(0, -0x3F0000)
-    assert 15.0 <= fc_0 <= 25.0 and 600.0 <= fc_64 <= 1000.0 and 16000.0 <= fc_127 <= 18000.0
-    assert lc_hi == 0x7B8000 and lc_lo == 0x2C0000 and fc_lfo_hi <= 17600.0
+    assert 15.0 <= fc_0 <= 25.0 and 600.0 <= fc_64 <= 1000.0 and 19000.0 <= fc_127 <= 20200.0
+    assert lc_hi == 0x7FC000 and lc_lo == 0x2C0000 and 19000.0 <= fc_lfo_hi <= 20200.0
     print(
         f"PASS: H8S Filter Cutoff mapping & LFO ±63 clamp verified "
         f"(c=0:{fc_0:.1f}Hz, c=64:{fc_64:.1f}Hz, c=127:{fc_127:.1f}Hz, LFO+63 clamp:{fc_lfo_hi:.1f}Hz)"
     )
+
+    # v1.2.0 Stability Stress Test: fc = 0 -> 127 -> 0 @ res = 127 + overdrive = 127 (24dB Ladder & 12dB SVF)
+    # Checks zero period-doubling limit cycles (alternate-sign Nyquist lock) and bounded output!
+    def check_filter_sweep_stability() -> tuple[float, float, float, float]:
+        s1 = s2 = s3 = s4 = 0.0
+        ic1 = ic2 = 0.0
+        max_24 = max_12 = 0.0
+        nyq_24 = nyq_12 = 0.0
+        n_sweep = 4096
+        for i in range(n_sweep):
+            # Triangle sweep 0 -> 127 -> 0
+            c_idx = int(127 * (2 * i / n_sweep if i < n_sweep // 2 else 2 * (n_sweep - 1 - i) / n_sweep))
+            fc_hz, _ = h8s_cutoff_to_fc(c_idx)
+            g = math.tan(math.pi * fc_hz / FS_DEFAULT)
+            G = g / (1.0 + g)
+            x_in = 0.20 * math.sin(2.0 * math.pi * 220.0 * i / FS_DEFAULT)
+            # 24 dB Ladder @ res=127, drive=127 with HF taper above G=0.53125 ($440000)
+            k_q21 = 1.0
+            if G > 0.53125:
+                k_q21 *= (1.0 - (G - 0.53125))
+            k = 4.0 * k_q21
+            x_drv = max(-1.0, min(1.0, x_in * 3.0 * (0.5 + 0.35 * k_q21) * 2.0))
+            S = (1.0 - G) * (G**3 * s1 + G**2 * s2 + G * s3 + s4)
+            u = (x_drv - k * S) / (1.0 + k * G**4)
+            u = max(-1.0, min(1.0, u))
+            u = u - 0.25 * (u ** 3)
+            lp1 = (u - s1) * G + s1; s1 = 2.0 * lp1 - s1
+            lp2 = (lp1 - s2) * G + s2; s2 = 2.0 * lp2 - s2
+            lp3 = (lp2 - s3) * G + s3; s3 = 2.0 * lp3 - s3
+            lp4 = (lp3 - s4) * G + s4; s4 = 2.0 * lp4 - s4
+            max_24 = max(max_24, abs(lp4))
+            if i > n_sweep // 4 and i < 3 * n_sweep // 4:
+                nyq_24 += lp4 * ((-1.0) ** i)
+
+            # 12 dB SVF @ res=127, drive=127 with HF damping above g_q21=0.28125 ($240000)
+            g_q21 = g * 0.25
+            R_q21 = 0.010 + (0.5 * (g_q21 - 0.28125) if g_q21 > 0.28125 else 0.0)
+            a1 = 1.0 / (1.0 + g * (g + 4.0 * R_q21))
+            a2 = g * a1
+            a3 = g * a2
+            v3 = max(-1.0, min(1.0, x_in * 2.0)) - ic2
+            v1 = max(-1.0, min(1.0, a1 * ic1 + a2 * v3))
+            v1 = v1 - 0.25 * (v1 ** 3)
+            v2 = ic2 + a2 * ic1 + a3 * v3
+            ic1 = 2.0 * v1 - ic1
+            ic2 = 2.0 * v2 - ic2
+            max_12 = max(max_12, abs(v2))
+            if i > n_sweep // 4 and i < 3 * n_sweep // 4:
+                nyq_12 += v2 * ((-1.0) ** i)
+        return max_24, max_12, abs(nyq_24) / (n_sweep / 2), abs(nyq_12) / (n_sweep / 2)
+
+    m24, m12, n24, n12 = check_filter_sweep_stability()
+    assert m24 < 1.5 and m12 < 1.5 and n24 < 0.02 and n12 < 0.02, f"Sweep instability: {m24},{m12},{n24},{n12}"
+    print(
+        f"PASS: fc=0->127->0 @ Res=127 + Drive=127 stability verified "
+        f"(24dB peak={m24:.3f} nyq={n24:.5f}, 12dB peak={m12:.3f} nyq={n12:.5f})"
+    )
+
+    # Smooth Random ("Perlin-style") LFO C1 smoothstep continuity check
+    def check_smooth_rand_lfo() -> tuple[float, float]:
+        lfsr = 0xACE123
+        prev_r = 0
+        tgt_r = 0
+        ph = 0
+        inc = 0x100000  # 16 blocks per cycle
+        vals = []
+        for _ in range(256):
+            old_ph = ph
+            ph = (ph + inc) & 0xFFFFFF
+            if ph < old_ph or tgt_r == 0:
+                prev_r = tgt_r
+                carry = lfsr & 1
+                lfsr >>= 1
+                if carry:
+                    lfsr ^= 0xE10000
+                s_lfsr = lfsr - 0x1000000 if lfsr >= 0x800000 else lfsr
+                tgt_r = s_lfsr >> 1
+            u = ph >> 1  # [0, 1.0) Q23
+            u2 = qmul(u, u)
+            s_u = sat24(qmul(sat24(0x600000 - (u >> 1)), u2) << 2)
+            out = sat24(prev_r + qmul(sat24(tgt_r - prev_r), s_u))
+            vals.append(out / Q23_ONE)
+        max_step = max(abs(vals[i] - vals[i - 1]) for i in range(1, len(vals)))
+        max_amp = max(abs(v) for v in vals)
+        return max_amp, max_step
+
+    sr_amp, sr_step = check_smooth_rand_lfo()
+    assert 0.15 < sr_amp <= 0.501 and sr_step < 0.12, f"Smooth Random LFO failed: amp={sr_amp}, step={sr_step}"
+    print(f"PASS: Smooth Random LFO (C1 smoothstep) verified (peak={sr_amp:.3f}, max_block_step={sr_step:.4f})")
 
     # Resonance sweep 0..127 @ 50% & 100% cutoff + Overdrive=127 stability check
     def h8s_res_to_k(res_0_127: int, G: float) -> float:
@@ -744,8 +836,14 @@ def run_checks(wav_dir: Path | None = None) -> None:
     if wav_dir:
         write_wav_16(wav_dir / "fdn_reverb_ir.wav", tail)
 
-    # 7. Stage 4: 2x Oversampled Stereo Distortion (96 kHz, 1x..512x + Comp + OutLvl) & 3-Band TPT EQ
-    def run_dist_2x_q23(samples: list[int], drive_q23: int, comp_q23: int = 0x680000, outlvl_q23: int = 0x1FF600) -> list[int]:
+    # 7. Stage 4: 4-Mode 2x Oversampled Stereo Distortion (96 kHz) & 3-Band TPT EQ
+    def run_dist_2x_q23(
+        samples: list[int],
+        drive_q23: int,
+        comp_q23: int = 0x680000,
+        outlvl_q23: int = 0x1FF600,
+        mode: int = 0,
+    ) -> list[int]:
         if drive_q23 <= 0:
             if outlvl_q23 == 0 or outlvl_q23 == 0x1FF600:
                 return list(samples)
@@ -755,21 +853,40 @@ def run_checks(wav_dir: Path | None = None) -> None:
         g_in_q11 = sat24(0x000800 + qmul(d_curve, 0x7FF800))
         inv_d = 0x7FFFFF - drive_q23
         inv_d2 = qmul(inv_d, inv_d)
+        srr_inc = sat24((inv_d2 >> 1) + 0x008000)
         inv_d4 = qmul(inv_d2, inv_d2)
         c_curve = 0x7FFFFF - inv_d4
         comp_raw = max(0x080000, 0x7FFFFF - qmul(c_curve, comp_q23))
-        comp_g = qmul(comp_raw, comp_raw)
+        comp_g = 0x7FFFFF if mode == 3 else qmul(comp_raw, comp_raw)
         ol = outlvl_q23 if outlvl_q23 != 0 else 0x1FF600
         if ol < 0x1FF600:
             ol_lin = sat24(ol << 2)
             ol = qmul(ol_lin, ol_lin) >> 2
         g_out_q21 = qmul(comp_g, ol)
 
+        srr_state = [0, 0]
+
         def clip96(u: int) -> int:
+            if mode == 3:
+                ph = srr_state[0] + srr_inc
+                if ph & 0x800000:
+                    ph &= 0x7FFFFF
+                    srr_state[1] = u
+                srr_state[0] = ph
+                return srr_state[1]
             v = qmul(u, g_in_q11) << 12
-            if v < 0:
-                v >>= 1
-            s = sat24(v)
+            if mode == 0:  # Tube (asymmetric soft-clip)
+                if v < 0:
+                    v >>= 1
+                s = sat24(v)
+                s2 = qmul(s, s)
+                s3 = qmul(s2, s)
+                return sat24(s + (s >> 1) - (s3 >> 1))
+            if mode == 1:  # Hard Clip (tight symmetric ±0.75 rail)
+                s = sat24(v << 1)
+                return qmul(s, 0x600000)
+            # Mode 2: Rectifier (Virus-style abs(x) -> soft-clip)
+            s = sat24(abs(v))
             s2 = qmul(s, s)
             s3 = qmul(s2, s)
             return sat24(s + (s >> 1) - (s3 >> 1))
@@ -852,6 +969,31 @@ def run_checks(wav_dir: Path | None = None) -> None:
     print(
         f"PASS: Stage 4 2x OS 4096x Distortion verified (H2={h2_db-h1_db:.1f} dBc, H3={h3_db-h1_db:.1f} dBc, "
         f"DC={dc_off:.2e}, Comp={c_lo-c_hi:.1f} dB, OutLvl={o_hi-o_lo:.1f} dB, 13kHz alias {alias_1x:.1f} -> {alias_2x:.1f} dBc)"
+    )
+
+    # 7c2. v1.2.0 4-Mode Distortion verification (Hard Clip, Rectifier + DC blocker, Sample Rate Reducer)
+    hc_steady = run_dist_2x_q23(sine_1k, f2q(0.75), comp_q23=0x680000, mode=1)[2400:]
+    hc_h3 = dft_mag_db(hc_steady, 3000.0) - dft_mag_db(hc_steady, 1000.0)
+    hc_h2 = dft_mag_db(hc_steady, 2000.0) - dft_mag_db(hc_steady, 1000.0)
+    assert hc_h3 > -11.0 and hc_h2 < -40.0, f"Hard Clip should be symmetric odd-harmonic: H2={hc_h2:.1f}, H3={hc_h3:.1f}"
+
+    rect_steady = run_dist_2x_q23(sine_1k, f2q(0.35), comp_q23=0x680000, mode=2)[2400:]
+    rect_dc = abs(sum(rect_steady) / len(rect_steady)) / Q23_ONE
+    rect_h2 = dft_mag_db(rect_steady, 2000.0)
+    rect_h1 = dft_mag_db(rect_steady, 1000.0)
+    assert rect_dc < 1e-3 and rect_h2 > rect_h1 + 15.0, f"Rectifier failed: DC={rect_dc:.6f}, H2={rect_h2:.1f}, H1={rect_h1:.1f}"
+
+    sine_1k_hot = [f2q(0.20 * math.sin(2.0 * math.pi * 1000.0 * i / FS_DEFAULT)) for i in range(n_test)]
+    srr_steady = run_dist_2x_q23(sine_1k_hot, f2q(0.75), comp_q23=0x680000, mode=3)[2400:]
+    srr_rms = rms_db(srr_steady)
+    in_rms = rms_db(sine_1k_hot[2400:])
+    # At drive=0.75: srr_inc = 0.5*0.25^2 + 1/256 = 0.035156 -> f_srr = 3375 Hz -> 1 kHz aliases to 2375 Hz!
+    srr_alias = dft_mag_db(srr_steady, 2375.0)
+    assert abs(srr_rms - in_rms) < 3.0 and srr_alias > -35.0, f"SRR failed: rms={srr_rms:.1f} vs {in_rms:.1f}, alias={srr_alias:.1f}"
+    print(
+        f"PASS: Stage 4 4-Mode Distortion verified "
+        f"(H-Clip H3={hc_h3:.1f}dBc/H2={hc_h2:.1f}dBc, Rectif H2-H1={rect_h2-rect_h1:+.1f}dB/DC={rect_dc:.2e}, "
+        f"SRR rms={srr_rms:.1f}dBFS/alias={srr_alias:.1f}dBFS)"
     )
 
     # 7d. Stage 4 Stock-Layout 3-Band Stereo TPT EQ response check

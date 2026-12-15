@@ -1,19 +1,23 @@
 ; =============================================================================
-; Stage 4: 2x Oversampled Stereo Distortion + FX Dispatcher (src/inc/fx_dist.inc)
+; Stage 4: 4-Mode 2x Oversampled Stereo Distortion + FX Dispatcher (fx_dist.inc)
 ; =============================================================================
 ; Signal flow on Y_MIX_BUF_L/R[16]:  Distortion (96 kHz 2x OS) -> 3-Band TPT EQ
 ;
-; Wired to stock Part 1 Synth FX Distortion parameters (H8S 0x13C2E..0x13D28):
+; Wired to stock Part 1 Synth FX Distortion + repurposed Rev Type (Dst Type):
 ;   - X_DIST_LVL    (X:$04EB): Distortion Level (0..$7FFFFF; 0 = True Bypass)
 ;   - X_DIST_MW     (X:$04EC): Distortion Mod Wheel depth (signed Q23)
 ;   - X_DIST_COMP   (X:$04ED): Distortion Compensation ($400000..$7F0000)
 ;   - X_DIST_OUTLVL (X:$04F1): Output Level (-12..+12 dB; $1FF600 = 0 dB = 0.25)
+;   - X_DIST_TYPE   (X:$050C): Repurposed Part 1 Rev Type (ws[7]) 4-Mode Selector:
+;       * Slot 0 ('Tube')   [X:$050C <  $034000] : Asymmetric Tube Soft-Clip
+;       * Slot 1 ('H-Clip') [$034000 .. $049FFF] : Tight Symmetric Hard Clip
+;       * Slot 2 ('Rectif') [$04A000 .. $061FFF] : Virus-Style Full-Wave Rectifier
+;       * Slot 3 ('SRR')    [$062000 .. $081FFF] : Drive-Scaled Sample Rate Reducer
+;       * Slots 4..5 ('--') [>= $082000]         : Aliased cleanly to Tube
 ;
 ; Features:
-;   - 1x..512x (+54 dB) aggressive pre-gain calibrated for -36 dBFS synth bus
 ;   - 4-tap symmetric halfband FIR upsample (48k -> 96k) & downsample (96k -> 48k)
-;   - Asymmetric triode/diode cubic soft-clipper (+512x / -256x)
-;   - Stock-matched Compensation (X_DIST_COMP) + -12..+12 dB Output Level (X_DIST_OUTLVL)
+;   - Stock-matched Compensation (X_DIST_COMP) + -24..+12 dB Output Level (X_DIST_OUTLVL)
 ;   - 1-pole ~15 Hz DC blocker (R = $7FC000) with guaranteed 6 dB headroom
 ;   - True Bypass: 0 audio-rate cycles when Distortion == 0 & Output Level == 0 dB
 ; =============================================================================
@@ -62,6 +66,11 @@ fxd_chk_active:
         do      #$18,fxd_clr_end
         move    a,y:(r4)+
 fxd_clr_end:
+        move    #>Y_FX_DIST_L_SRR,r4    ; Also clear L/R SRR [ph, hold] state
+        move    a,y:(r4)+
+        move    a,y:(r4)+
+        move    a,y:(r4)+
+        move    a,y:(r4)+
 
 fxd_byp_outlvl:
         ; Apply X_DIST_OUTLVL (-12..+12 dB) when != 0 dB ($1FF600) and != 0
@@ -89,9 +98,27 @@ fxd_active:
         move    #>$000001,y0
         move    y0,y:>Y_FX_DIST_WAS
 
-        ; 3. Block-rate drive parameters -> zero-page Y_TMP0 & Y_TMP3
+        ; 2b. Decode 4-Way Distortion Type from X_DIST_TYPE (X:$050C, Part 1 Rev Type) -> Y_TMP1
+        ;     Thresholds cleanly bisect 44.1 kHz & 48.0 kHz ws[7] values!
+        move    x:>X_DIST_TYPE,a
+        clr     b                       ; Default Mode 0 = Tube (slot 0 & slots 4..5 '--')
+        cmp     #>$034000,a
+        jlt     <fxd_type_ok
+        cmp     #>$082000,a
+        jge     <fxd_type_ok
+        move    #>$000001,b             ; Mode 1 = Hard Clip (slot 1)
+        cmp     #>$04a000,a
+        jlt     <fxd_type_ok
+        move    #>$000002,b             ; Mode 2 = Rectifier (slot 2)
+        cmp     #>$062000,a
+        jlt     <fxd_type_ok
+        move    #>$000003,b             ; Mode 3 = Sample Rate Reducer (slot 3)
+fxd_type_ok:
+        move    b1,y:<Y_TMP1
+
+        ; 3. Block-rate drive parameters -> zero-page Y_TMP0, Y_TMP2 (srr_inc) & Y_TMP3
         ;    Extreme curve: d_curve = 0.15*d_cur + 0.85*d_cur^2
-        ;    G_in_q11 = $000800 + 0.999756 * d_curve  (1.0x .. 4096.0x = +72 dB!)
+        ;    G_in_q11 = $000800 + 0.999756 * d_curve  (1.0x .. 1024x on +12 dB bus = +72 dB!)
         mpy     x0,x0,a                 ; d_cur^2
         move    a,x1
         move    #>$6ccccd,y0            ; 0.85
@@ -102,21 +129,20 @@ fxd_active:
         move    #>$7ff800,y0            ; 4095/4096
         mpy     x1,y0,a
         add     #>$000800,a             ; + 1/4096 (1.0x floor)
-        move    a,y:<Y_TMP0             ; Y_TMP0 = G_in / 4096 (Q11)
+        move    a,y:<Y_TMP0             ; Y_TMP0 = G_in / 1024
 
-        ;    Stock-matched Distortion Compensation (X_DIST_COMP: $400000..$7F0000):
-        ;      c_curve   = 1 - (1 - d_cur)^4  (fast onset matching +72 dB drive!)
-        ;      eff_comp  = 0.5*X_DIST_COMP + 0.4375  (tames turn-on jump by >8 dB!)
-        ;      comp_raw  = max($080000, 1.0 - c_curve * eff_comp)
-        ;      comp_gain = comp_raw^2  -> -20 dB (C=0), -29 dB (C=64), -47 dB (C=127)!
+        ;    Stock-matched Distortion Compensation (X_DIST_COMP: $400000..$7F0000)
+        ;    + SRR phase increment Y_TMP2 = $008000 + 0.5*(1 - d_cur)^2 (48 kHz -> 375 Hz!)
         move    #>$7fffff,a
         sub     x0,a                    ; 1 - d_cur
-        move    a,x1
-        move    a,y0
-        mpy     x1,y0,a                 ; (1 - d)^2
-        move    a,x1
-        move    a,y0
-        mpy     x1,y0,a                 ; (1 - d)^4
+        move    a,x0
+        mpy     x0,x0,a                 ; (1 - d)^2
+        tfr     a,b
+        asr     b                       ; 0.5 * (1 - d)^2
+        add     #>$008000,b             ; 375 Hz floor @ 96 kHz 2x OS
+        move    b,y:<Y_TMP2             ; Y_TMP2 = srr_inc
+        move    a,x0
+        mpy     x0,x0,a                 ; (1 - d)^4
         move    a,x1
         move    #>$7fffff,a
         sub     x1,a                    ; c_curve = 1 - (1 - d)^4
@@ -130,9 +156,14 @@ fxd_active:
         move    #>$080000,b             ; Floor = 0.0625 (squared -> -48 dB!)
         cmp     b,a
         tfr     b,a     iflt
-        move    a,x1
-        move    a,y0
-        mpy     x1,y0,a                 ; comp_gain = comp_raw^2 (-12..-48 dB!)
+        move    a,x0
+        mpy     x0,x0,a                 ; comp_gain = comp_raw^2 (-12..-48 dB!)
+        ; Mode 3 (SRR) runs unclipped at unity gain -> bypass attenuation comp_gain!
+        move    y:<Y_TMP1,b
+        cmp     #$03,b
+        jne     <fxd_comp_ok
+        move    #>$7fffff,a
+fxd_comp_ok:
 
         ;    Combine comp_gain * X_DIST_OUTLVL (-24..+12 dB) -> Y_TMP3 (Q21!)
         ;    Below 0 dB ($1FF600): square (4*outlvl) -> -24..0 dB wide cut range!
@@ -159,35 +190,68 @@ fxd_ol_ok:
         move    #>Y_FX_DIST_L_UP,r5
         move    #>Y_FX_DIST_L_DO,r1
         move    #>Y_FX_DIST_L_ST,r2
+        move    #>Y_FX_DIST_L_SRR,r3
         jsr     <fx_dist_ch
 
         move    #>Y_MIX_BUF_R,r4
         move    #>Y_FX_DIST_R_UP,r5
         move    #>Y_FX_DIST_R_DO,r1
         move    #>Y_FX_DIST_R_ST,r2
+        move    #>Y_FX_DIST_R_SRR,r3
         jsr     <fx_dist_ch
         rts
 
 ; -----------------------------------------------------------------------------
-; Shared asymmetric cubic soft-clipper helper (called twice/sample @ 96 kHz)
-;   In : x0 = 96 kHz sample u, Y_TMP0 = G_in/512 (Q14)
-;   Out: a  = 1.5*s - 0.5*s^3, asymmetric triode/diode drive (+512x / -256x)
+; Shared 4-Mode 96 kHz Waveshaper / Decimator (called twice/sample @ 96 kHz)
+;   In : x0 = 96 kHz sample u, Y_TMP0 = G_in/1024, Y_TMP1 = mode (0..3),
+;        Y_TMP2 = srr_inc, r3 = &Y_FX_DIST_*_SRR [srr_ph, srr_hold]
+;   Out: a  = shaped sample (preserves r1..r6, Y_TMP0..Y_TMP5!)
 ; -----------------------------------------------------------------------------
 fxd_clip:
-        move    y:<Y_TMP0,y0            ; G_in / 1024 (pre-FX bus is +12 dB hotter!)
+        move    y:<Y_TMP1,b             ; 0=Tube, 1=Hard Clip, 2=Rectifier, 3=SRR
+        cmp     #$03,b
+        jeq     <fxd_mode_srr
+
+        ; Modes 0..2 share 1x..1024x pre-drive (on +12 dB bus = +72 dB total!)
+        move    y:<Y_TMP0,y0
         mpy     x0,y0,a
-        asl     #$0a,a,a                ; G_in * u (up to 1024x on +12 dB bus = same +72 dB!)
+        asl     #$0a,a,a                ; G_in * u
+        tst     b
+        jne     <fxd_not_tube
+        ; Mode 0 — Tube: Asymmetric triode/diode knee -> shared fz_sat (1.5s - 0.5s^3)
         tst     a
-        asr     a       ifmi            ; Asymmetric triode/diode knee (+4096x / -2048x)!
-        move    a,x0                    ; Hardware saturate to [-1, +1)!
-        mpy     x0,x0,b                 ; s^2
-        move    b,x1
-        mpy     x1,x0,b                 ; s^3
-        asr     b                       ; 0.5 * s^3
-        tfr     x0,a
-        asr     a                       ; 0.5 * s
-        add     x0,a                    ; 1.5 * s
-        sub     b,a                     ; 1.5*s - 0.5*s^3
+        asr     a       ifmi
+        jmp     <fz_sat
+
+fxd_not_tube:
+        cmp     #$01,b
+        jne     <fxd_mode_rect
+        ; Mode 1 — Hard Clip: Tight symmetric diode/fuzz rail clamp (±0.75 Q23)
+        asl     a                       ; +6 dB harder bite into flat rail
+        move    a,x0                    ; Hardware 24-bit hard-clip to [-1.0, +1.0)!
+        move    #>$600000,y0            ; 0.75 ceiling (level-matched to Tube!)
+        mpy     x0,y0,a
+        rts
+
+fxd_mode_rect:
+        ; Mode 2 — Rectifier: Virus-style full-wave rectification abs(x) -> fz_sat
+        ; Scale drive to 1x..16x (>>6 from 1024x) so heavy drive stays punchy octave-fuzz
+        ; and never flattens into pure DC (which the 15 Hz DC blocker would strip!).
+        asr     #$06,a,a
+        abs     a
+        jmp     <fz_sat
+
+fxd_mode_srr:
+        ; Mode 3 — Sample Rate Reducer: drive-scaled 96 kHz S&H decimator (48k -> 375 Hz)
+        move    y:(r3),a                ; srr_ph in [0, $7FFFFF]
+        move    y:<Y_TMP2,x1            ; srr_inc in [$008000..$408000]
+        add     x1,a
+        bclr    #$17,a1                 ; Test bit 23 (wrap >= 1.0) & wrap mod $800000!
+        jcc     <fxd_srr_hold
+        move    x0,y:(r3+$01)           ; Latch new sample on phase wrap!
+fxd_srr_hold:
+        move    a1,y:(r3)               ; Store wrapped srr_ph
+        move    y:(r3+$01),a            ; Return held sample
         rts
 
 ; -----------------------------------------------------------------------------

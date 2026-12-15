@@ -328,15 +328,14 @@ vc_env2:
         jsr     <vc_lfo_step
         move    a,y:(r4+VY_LFO1_OUT)
 
-        move    r0,a
-        add     #>VX_LFO2_WAVE,a
+        ; Advance r1 (+4 -> VX_LFO2_WAVE), r2 (+3 -> VY_LFO2_PH), r6 (+1 -> VS_LFO2_SH)
+        move    r1,a
+        add     #$04,a
         move    a1,r1
-        move    r4,a
-        add     #>VY_LFO2_PH,a
+        move    r2,a
+        add     #$03,a
         move    a1,r2
-        move    r5,a
-        add     #>VS_LFO2_SH,a
-        move    a1,r6
+        move    (r6)+
         move    #>$080000,x1            ; LFO 2 One-Shot bit 19
         jsr     <vc_lfo_step
         move    a,y:(r4+VY_LFO2_OUT)
@@ -422,13 +421,6 @@ vc_f_store:
         move    y:<Y_TMP8,a
         cmp     #$08,a
         jne     <vc_osc2
-        move    x:(r5+VS_INC1),x1
-        move    x:(r5+VS_PW1),y1
-        clr     a
-        move    y:<Y_TMP4,a1
-        lsl     #$04,a
-        add     #>Y_SS_INC_BASE,a
-        move    a1,r1
         jsr     <vc_calc_ss_incs
 
 vc_osc2:
@@ -448,13 +440,6 @@ vc_do_osc2:
         move    y:<Y_TMP8,a
         cmp     #$08,a
         jne     <vc_osc3
-        move    x:(r5+VS_INC2),x1
-        move    x:(r5+VS_PW2),y1
-        clr     a
-        move    y:<Y_TMP4,a1
-        lsl     #$04,a
-        add     #>Y_SS_INC_BASE+8,a
-        move    a1,r1
         jsr     <vc_calc_ss_incs
 
 vc_osc3:
@@ -655,6 +640,8 @@ vls_sqr:
         jmp     <vls_scale
 
 vls_sh:
+        ; Shape 4 = Rand S&H, Shape 5 = Smooth Random ("Perlin-style" C1 smoothstep)
+        ; Preserves x1 (One-Shot mask)! r2 = &VY_LFOx_PH (r2+$01 = VY_LFOx_PREV)
         move    y:<Y_TMP1,b
         tst     b
         jne     <vls_sh_latch
@@ -662,24 +649,43 @@ vls_sh:
         tst     b
         jne     <vls_sh_hold
 vls_sh_latch:
+        move    x:(r6),x0               ; Latch prev_rand = old target_rand
+        move    x0,y:(r2+$01)           ; -> VY_LFOx_PREV (+$09 / +$0C)
         clr     b
         move    y:<Y_LFSR_STATE,b1
-        lsr     b
-        jcc     <vls_sh_ntap
         move    #>$e10000,x0
-        eor     x0,b
-vls_sh_ntap:
+        lsr     b
+        eor     x0,b    ifcs
         move    b1,y:<Y_LFSR_STATE
-        move    b1,b
-        move    y:<Y_TMP2,a
-        cmp     #$05,a
-        jne     <vls_sh_st
-        and     #>$e00000,b             ; 5: Quantized 8-step S&H
-vls_sh_st:
-        asr     b
+        move    b1,b                    ; Sign-extend [-1, +1)
+        asr     b                       ; target_rand in ±0.5 Q23
         move    b,x:(r6)
 vls_sh_hold:
-        move    x:(r6),a
+        move    x:(r6),a                ; target_rand (±0.5)
+        move    y:<Y_TMP2,b
+        cmp     #$05,b                  ; Shape 5 = Smooth Random?
+        jne     <vls_scale              ; Shape 4 = Standard Rand S&H
+        ; C1 cubic smoothstep s(u) = 3*u^2 - 2*u^3 = 4 * u^2 * (0.75 - 0.5*u)
+        ; using raw phase y:(r2) so cycle wrap ALWAYS aligns cleanly with u == 0!
+        clr     b
+        move    y:(r2),b1
+        lsr     b                       ; u in [0, 1.0) Q23
+        move    b,x0                    ; x0 = u
+        mpy     x0,x0,a                 ; u^2
+        move    a,y0                    ; y0 = u^2
+        asr     b                       ; 0.5 * u
+        neg     b                       ; -0.5 * u
+        add     #>$600000,b             ; 0.75 - 0.5 * u
+        move    b,x0
+        mpy     x0,y0,a                 ; u^2 * (0.75 - 0.5 * u)
+        asl     #$02,a,a                ; s(u) = 3*u^2 - 2*u^3 in [0, 1.0)
+        move    a,y0
+        move    x:(r6),a                ; target_rand (±0.5)
+        move    y:(r2+$01),b            ; prev_rand (±0.5)
+        sub     b,a                     ; delta = target - prev (in [-1, +1))
+        move    a,x0
+        tfr     b,a                     ; a = prev_rand
+        mac     x0,y0,a                 ; prev_rand + s(u) * (target - prev) (±0.5)
         jmp     <vls_scale
 
 vls_exp:
@@ -888,26 +894,26 @@ vcf_bsm_st:
         move    x:(r1)+,x0              ; +$3A: VX_FILT_KEYTRK
         move    y:(r4+VY_PORTA_DELTA),y0
         mac     x0,y0,a
-        ; Strict 56-bit clamp [$2C0000, $7B8000] (~19 Hz .. ~17.6 kHz @ 48 kHz)
-        cmp     #>$7b8000,a
-        jle     <vcf_c_lo
-        move    #>$7b8000,a
-vcf_c_lo:
-        cmp     #>$2c0000,a
-        jge     <vcf_c_ok
-        move    #>$2c0000,a
-vcf_c_ok:
+        ; Save (eff_cutoff >> 1) before clamp for exact Wide-Open LP Bypass check (fc == 127)
+        tfr     a,b
+        asr     b
+        move    b,y:<Y_TMP7
+        ; Branchless strict 56-bit clamp [$2C0000, $7FC000] (~19 Hz .. ~19.7 kHz @ 48 kHz)
+        move    #>$7fc000,x0
+        cmp     x0,a
+        tfr     x0,a    ifgt
+        move    #>$2c0000,x0
+        cmp     x0,a
+        tfr     x0,a    iflt
 
         ; 2. Log cutoff -> f = 2*fc/fs via shared Y_EXP_LUT helper
         jsr     <vc_exp_lut
-        cmp     #>$5e0000,a
-        jle     <vcf_f_lo
-        move    #>$5e0000,a             ; Hard cap ~17.6 kHz (safely below Nyquist!)
-vcf_f_lo:
-        cmp     #>$001000,a
-        jge     <vcf_f_ok
-        move    #>$001000,a
-vcf_f_ok:
+        move    #>$700000,x0            ; Hard cap ~19.7 kHz (safely below Nyquist!)
+        cmp     x0,a
+        tfr     x0,a    ifgt
+        move    #>$001000,x0
+        cmp     x0,a
+        tfr     x0,a    iflt
         ; Pre-warp g_q21 = tan((pi/2)*f)/4 ≈ (0.3927*f) / (1 - 0.81*f^2)
         move    a,x0
         mpy     x0,x0,b
@@ -918,15 +924,27 @@ vcf_f_ok:
         move    #>$3243f7,y0            ; pi/8 = 0.3927
         mpy     x0,y0,b
         jsr     <vc_div_q23
-        cmp     #>$500000,a
-        jle     <vcf_g_ok
-        move    #>$500000,a             ; Cap g <= 2.50 (G <= 0.714 -> ~17.6 kHz)
-vcf_g_ok:
+        move    #>$720000,x0            ; Cap g <= 3.5625 (G <= 0.781 -> ~19.7 kHz @ 48k)
+        cmp     x0,a
+        tfr     x0,a    ifgt
         move    a,y:<Y_TMP0             ; g_q21 = g / 4
 
-        ; 3. Build VS_FILT_MODE from +$3B (Type) & +$3C (Slope) + Drive/Res NL check
+        ; 3. Build VS_FILT_MODE from +$3B (Type) & +$3C (Slope) + Bypass + Drive/Res NL
         move    x:(r1)+,b               ; +$3B: VX_FILT_TYPE (0=LP,1=BP,2=HP)
         and     #$03,b
+        ; Wide-Open LP Bypass: Type==LP && drive==0 && res==0 (raw>=$597000) && eff_fc==127
+        move    y:<Y_TMP1,a             ; drive == 0?
+        move    b1,x0                   ; Type == 0 (LP)?
+        or      x0,a
+        jne     <vcf_no_byp
+        move    y:<Y_TMP6,a             ; Raw VX_FILT_RES ($59CB00 hw Res=0, $7FFFFF sim)
+        cmp     #>$597000,a
+        jlt     <vcf_no_byp
+        move    y:<Y_TMP7,a             ; eff_cutoff >> 1 ($40DCE0 @ fc=127, $40878B @ 126)
+        cmp     #>$40a000,a
+        jlt     <vcf_no_byp
+        bset    #$04,b1                 ; Bit 4 = Wide-Open Bypass (full 24 kHz, 0 filter CPU!)
+vcf_no_byp:
         move    x:(r1)+,a               ; +$3C: VX_FILT_SLOPE ($03=12dB SVF)
         cmp     #$03,a
         jne     <vcf_chk_nl
@@ -985,13 +1003,12 @@ vcf_coeff_go:
         ; Smooth musical peaking 0..100 (k<=3.65), clean self-osc starting ~108-115!
         move    y:<Y_TMP2,x0            ; res_lin = 1 - (1-r)^2
         mpy     x0,x0,a                 ; res_sq = res_lin^2
-        ; Gentle high-frequency resonance taper above ~12 kHz (G > $440000) so
-        ; fc=127 + Res=127 stays pure and never swamps the sawtooth near Nyquist.
-        move    y:<Y_TMP0,b             ; G
+        ; High-frequency resonance taper above ~12 kHz (G > $440000) so fc=127 + Res=127 +
+        ; Overdrive=127 stays 100% free of period-doubling limit cycles up to ~19.7 kHz!
+        move    y:<Y_TMP0,b             ; G (up to 0.781)
         sub     #>$440000,b
         jle     <vcf_24_k_ok
-        asr     b                       ; gentle excess = 0.5*(G - 0.53) in (0, 0.09]
-        move    b,x0
+        move    b,x0                    ; excess = (G - 0.531) in (0, 0.250] -> k <= 3.0 @ 19.7k
         move    a,y0
         mac     -x0,y0,a
 vcf_24_k_ok:
@@ -1045,13 +1062,14 @@ vcf_12_r_ok:
         move    a,y0
         mac     x0,y0,a                 ; *(1 + drive)
         move    a,x:(r5+VS_FILT_GAIN)
-        move    y:<Y_TMP0,x0            ; g_q21
-        add     x0,b
+        move    y:<Y_TMP0,x0            ; g_q21 (up to 0.891)
+        add     x0,b                    ; 56-bit (g_q21 + R_q21) up to ~1.5
+        asr     b                       ; 0.5 * (g_q21 + R_q21) < 0.75 (zero Q23 clip!)
         move    b,y0
-        mpy     x0,y0,a
-        add     #>$080000,a             ; 1/16 + g_q21*(g_q21 + R_q21)
-        move    #>$080000,b
-        jsr     <vc_div_q23             ; a1 = 1 / (1 + g*(g + 2R))
+        mpy     x0,y0,a                 ; 0.5 * g_q21 * (g_q21 + R_q21)
+        add     #>$040000,a             ; 1/32 + 0.5*g_q21*(g_q21 + R_q21)
+        move    #>$040000,b
+        jsr     <vc_div_q23             ; Exact a1 = 1 / (1 + g*(g + 2R)) up to >20 kHz!
         move    a,x:(r5+VS_FILT_G1)
         move    a,x0
         move    y:<Y_TMP0,y0            ; g_q21
@@ -1089,35 +1107,21 @@ vc_exp_lut:
         rts
 
 ; -----------------------------------------------------------------------------
-; Exact Single-Lookup Q23 Division Helper: a = clamp(b / a, 0, 0.9999)
-; Uses H8S boot-uploaded Y_INV_LUT (Y:$0800: 0.25 / norm_den for norm in [0.5,1))
-; Inputs:  b = numerator (>= 0, b <= a), a = denominator (> 0)
-; Output:  a = b / a (Q23, saturated to $7FFFFF)
-; -----------------------------------------------------------------------------
-vc_div_q23:
-        move    b,y:<Y_TMP9             ; Save numerator
-        clb     a,b                     ; b1 = shift <= 0 to normalize den
-        move    b1,x1
-        normf   x1,a                    ; a in [0.5, 1.0)
-        asr     #$0d,a,a
-        and     #>$0001ff,a
-        move    #>Y_INV_LUT,r2
-        move    a1,n2
-        move    y:<Y_TMP9,b
-        normf   x1,b                    ; Scale num by same shift!
-        nop
-        move    y:(r2+n2),x0            ; x0 = 0.25 / norm(den)
-        move    b,y0
-        mpy     y0,x0,a                 ; a = 0.25 * (b / a)
-        asl     #$02,a,a                ; a = b / a (hardware-saturated Q23!)
-        rts
-
-; -----------------------------------------------------------------------------
-; Precompute 5 Asymmetric Detuned Phase Increments into Y:(r1..r1+4)
-; Inputs:  x1 = base_inc, y1 = pw_signed (±0.90 Q23), r1 = Y_SS_INC dest ptr
+; Precompute 5 Asymmetric Detuned Phase Increments into Y_SS_INC_BASE+v*16+(r6-r5)
+; Inputs:  r5 = X_VSTATE voice base, r6 = Osc 1 or Osc 2 block, Y_TMP4 = voice v
 ; -----------------------------------------------------------------------------
 vc_calc_ss_incs:
-        move    y1,a
+        move    r6,b
+        move    r5,x0
+        sub     x0,b                    ; 0 (Osc 1) or 8 (Osc 2)
+        clr     a
+        move    y:<Y_TMP4,a1
+        lsl     #$04,a
+        add     #>Y_SS_INC_BASE,a
+        add     b,a
+        move    a1,r1
+        move    x:(r6+OSC_INC),x1
+        move    x:(r6+OSC_PW),a
         asr     a
         add     #>$400000,a
         move    a,x0

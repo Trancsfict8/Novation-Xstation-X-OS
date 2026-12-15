@@ -69,12 +69,8 @@ rb_clr_vm_end:
         nop
         nop
         jsr     <va_gen_phases          ; Fills X_PH_BUF[16] (skips if Wave 8!)
-        move    #>X_PH_BUF,r0
         move    #>X_OSC2_BUF,r3
-        move    x:(r6+OSC_WAVE),r1
-        move    x:(r6+OSC_PW),y1
-        nop
-        jsr     (r1)                    ; Render 16 samples -> X_OSC2_BUF[16]
+        jsr     <va_run_osc_r3          ; Render 16 samples -> X_OSC2_BUF[16]
         jmp     <rb_o2_mix
 
 rb_o2_sync_path:
@@ -126,12 +122,8 @@ rb_o2_sync_end:
         move    x0,x:(r6+OSC_PH)        ; Commit final ph2!
 
         jclr    #$01,y:<Y_TMP5,rb_osc1
-        move    #>X_PH_BUF,r0
         move    #>X_OSC2_BUF,r3
-        move    x:(r6+OSC_WAVE),r1
-        move    x:(r6+OSC_PW),y1
-        nop
-        jsr     (r1)
+        jsr     <va_run_osc_r3
 
 rb_o2_mix:
         move    x:(r5+VS_LVL2),a
@@ -175,12 +167,7 @@ rb_o1_sp_end:
         move    a1,x:(r6+OSC_PH)
 
 rb_o1_render:
-        move    #>X_PH_BUF,r0
-        move    #>X_OSC_BUF,r3
-        move    x:(r6+OSC_WAVE),r1
-        move    x:(r6+OSC_PW),y1
-        nop
-        jsr     (r1)
+        jsr     <va_run_osc
 
         move    x:(r5+VS_LVL1),a
         tst     a
@@ -238,12 +225,7 @@ rb_osc3:
 rb_o3_fm_end:
 
 rb_o3_render:
-        move    #>X_PH_BUF,r0
-        move    #>X_OSC_BUF,r3
-        move    x:(r6+OSC_WAVE),r1
-        move    x:(r6+OSC_PW),y1
-        nop
-        jsr     (r1)
+        jsr     <va_run_osc
 
         move    x:(r5+VS_LVL3),y0
         move    #>X_OSC_BUF,r0
@@ -325,6 +307,16 @@ vgp_end:
         move    a1,x:(r6+OSC_PH)
 vgp_skip:
         rts
+
+; Shared tail-call oscillator dispatcher (r6 = osc struct, r3 = dest buf)
+va_run_osc:
+        move    #>X_OSC_BUF,r3
+va_run_osc_r3:
+        move    #>X_PH_BUF,r0
+        move    x:(r6+OSC_WAVE),r1
+        move    x:(r6+OSC_PW),y1
+        nop
+        jmp     (r1)
 
 ; -----------------------------------------------------------------------------
 ; Shared 3-Cycle/Sample Dual-Move Block Mixer: Y_VOICE_MIX[i] += X:(r0)[i] * y0

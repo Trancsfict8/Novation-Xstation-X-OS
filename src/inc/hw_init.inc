@@ -35,10 +35,8 @@ clr_xy_end:
         move    x0,x:(r0)+
 clr_x_hi_end:
 
-        ; Clear 4 words at external SRAM base
-        move    #<0,x0
+        ; Clear 4 words at external SRAM base (x0=0 and m0=$FFFF already set above!)
         move    #>$040000,r0
-        movec   #>$00ffff,m0
         move    #<4,x1
         do      x1,clr_ext_end
         move    x0,x:(r0)+
@@ -62,36 +60,39 @@ clr_ext_end:
         move    b,y1
 gen_sine_end:
 
-        ; --- HI08 Host Port & GPIO ---
+        ; --- HI08 Host Port & GPIO (keep y0 = 0 across peripheral zero-inits!) ---
+        move    #<0,y0
         bclr    #$04,x:<<M_HPCR
         bset    #$00,x:<<M_HPCR
         movep   #>$00c000,x:<<M_HDDR
-        movep   #>$000000,x:<<M_HDR
+        movep   y0,x:<<M_HDR
 
         ; --- DMA Channels 0..4 (16-Sample Ping-Pong ESAI Audio I/O) & DMA5 ---
         ; Hardware starts on Half 0 (Y:$1000..$111F); audio_isr swaps halves every 16 frames.
+        move    #>$000002,x1
         movep   #>$285ac4,x:<<M_DCR0
-        movep   #>$000002,x:<<M_DCO0
+        movep   x1,x:<<M_DCO0
         movep   #>$ffffa8,x:<<M_DSR0
         movep   #>Y_DMA_RX0_H0,x:<<M_DDR0
 
         movep   #>$285ac4,x:<<M_DCR4
-        movep   #>$000002,x:<<M_DCO4
+        movep   x1,x:<<M_DCO4
         movep   #>$ffffa9,x:<<M_DSR4
         movep   #>Y_DMA_RX1_H0,x:<<M_DDR4
 
-        movep   #>$286251,x:<<M_DCR1
-        movep   #>$000002,x:<<M_DCO1
+        move    #>$286251,x0
+        movep   x0,x:<<M_DCR1
+        movep   x1,x:<<M_DCO1
         movep   #>$ffffa0,x:<<M_DDR1
         movep   #>Y_DMA_TX0_H0,x:<<M_DSR1
 
-        movep   #>$286251,x:<<M_DCR2
-        movep   #>$000002,x:<<M_DCO2
+        movep   x0,x:<<M_DCR2
+        movep   x1,x:<<M_DCO2
         movep   #>$ffffa1,x:<<M_DDR2
         movep   #>Y_DMA_TX1_H0,x:<<M_DSR2
 
-        movep   #>$286251,x:<<M_DCR3
-        movep   #>$000002,x:<<M_DCO3
+        movep   x0,x:<<M_DCR3
+        movep   x1,x:<<M_DCO3
         movep   #>$ffffa2,x:<<M_DDR3
         movep   #>Y_DMA_TX2_H0,x:<<M_DSR3
 
@@ -107,7 +108,7 @@ gen_sine_end:
         movep   #>$2882c4,x:<<M_DCR5
         movep   #>$0003e8,x:<<M_DCO5
         movep   #>$ffffc6,x:<<M_DSR5
-        movep   #>$000000,x:<<M_DDR5
+        movep   y0,x:<<M_DDR5
 
         ; --- ESAI & Port C Configuration ---
         movep   #>$0cc306,x:<<M_TCCR
@@ -117,18 +118,18 @@ gen_sine_end:
         movep   #>$000040,x:<<M_SAICR
         movep   #>$000ed8,x:<<M_PCRC
         movep   #>$000fd8,x:<<M_PRRC    ; ESAI + bit8 debug out; bits 0,1,2,5 LEDs OFF
-        movep   #>$000000,x:<<M_TX0
-        movep   #>$000000,x:<<M_TX1
-        movep   #>$000000,x:<<M_TX2
+        movep   y0,x:<<M_TX0
+        movep   y0,x:<<M_TX1
+        movep   y0,x:<<M_TX2
         movep   #>$817d07,x:<<M_TCR
         movep   #>$017d03,x:<<M_RCR
 
         ; --- Port E Bit-Banged AKM CODEC SPI Init & Timers ---
-        movep   #>$000000,y:<<M_PCRE
+        movep   y0,y:<<M_PCRE
         movep   #>$0000db,y:<<M_PRRE
         move    #>$002800,x0
         move    x0,x:>M_TCSR0
-        movep   #>$000000,x:<<M_PDRC
+        movep   y0,x:<<M_PDRC
         movep   #>$000043,y:<<M_PDRE
         bsr     codec_delay
         move    #>$00a260,a

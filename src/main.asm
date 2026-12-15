@@ -69,6 +69,21 @@ aml_app_end:
 aml_done:
         rts
 
+; -----------------------------------------------------------------------------
+; Shared 5-Cycle Cubic Soft-Clipper: a = 1.5*a - 0.5*a^3 (IVT Pocket P:$0034..$003D)
+; Used by audio_io.inc limiter, osc_w10_wavefold & fx_dist.inc! Preserves y1,r0..r5.
+; -----------------------------------------------------------------------------
+fz_sat:
+        move    a,x0
+        mpy     x0,x0,a                 ; x^2
+        move    a,x1
+        mpy     -x1,x0,a                ; -x^3
+        asr     a                       ; -0.5 * x^3
+        move    #>$600000,y0            ; 0.75 Q23
+        mac     x0,y0,a
+        mac     x0,y0,a                 ; 1.5*x - 0.5*x^3
+        rts
+
         org     P:$003e
         jsr     >audio_isr              ; ESAI Transmit Last Slot Interrupt (TLIE)
 

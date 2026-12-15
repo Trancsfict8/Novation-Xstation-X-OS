@@ -38,20 +38,17 @@ fxeq_active:
         jeq     <fxeq_run
 
 fxeq_recalc:
-        move    x:>X_EQ_BASS,a
-        move    a,y:>Y_FX_EQ_LAST_B
+        ; Compact DO #$03 over contiguous X_EQ_BASS..MID, Y_FX_EQ_LAST_B..M, Y_FX_EQ_KB..KM
+        move    #>X_EQ_BASS,r0
+        move    #>Y_FX_EQ_LAST_B,r1
+        move    #>Y_FX_EQ_KB,r2
+        nop
+        do      #$03,fxeq_rc_end
+        move    x:(r0)+,a
+        move    a,y:(r1)+
         jsr     <fxeq_scale_k
-        move    a,y:>Y_FX_EQ_KB
-
-        move    x:>X_EQ_TREBLE,a
-        move    a,y:>Y_FX_EQ_LAST_T
-        jsr     <fxeq_scale_k
-        move    a,y:>Y_FX_EQ_KT
-
-        move    x:>X_EQ_MID,a
-        move    a,y:>Y_FX_EQ_LAST_M
-        jsr     <fxeq_scale_k
-        move    a,y:>Y_FX_EQ_KM
+        move    a,y:(r2)+
+fxeq_rc_end:
 
 fxeq_run:
         ; Load half-gains into zero-page Y_TMP0..Y_TMP2 for 1-cycle loop access
@@ -204,4 +201,28 @@ synth_bus_boost:
         asl     #$02,a,a                ; +12 dB (4x) w/ hardware saturation
         move    a,y:(r4)+
 sbb_end:
+        rts
+
+; -----------------------------------------------------------------------------
+; Exact Single-Lookup Q23 Division Helper (IVT Pocket 2): a = clamp(b / a, 0, 1)
+; Uses H8S boot-uploaded Y_INV_LUT (Y:$0800: 0.25 / norm_den for norm in [0.5,1))
+; Inputs:  b = numerator (>= 0, b <= a), a = denominator (> 0)
+; Output:  a = b / a (Q23, saturated to $7FFFFF)
+; -----------------------------------------------------------------------------
+vc_div_q23:
+        move    b,y:<Y_TMP9             ; Save numerator
+        clb     a,b                     ; b1 = shift <= 0 to normalize den
+        move    b1,x1
+        normf   x1,a                    ; a in [0.5, 1.0)
+        asr     #$0d,a,a
+        and     #>$0001ff,a
+        move    #>Y_INV_LUT,r2
+        move    a1,n2
+        move    y:<Y_TMP9,b
+        normf   x1,b                    ; Scale num by same shift!
+        nop
+        move    y:(r2+n2),x0            ; x0 = 0.25 / norm(den)
+        move    b,y0
+        mpy     y0,x0,a                 ; a = 0.25 * (b / a)
+        asl     #$02,a,a                ; a = b / a (hardware-saturated Q23!)
         rts

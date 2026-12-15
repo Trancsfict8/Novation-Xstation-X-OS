@@ -208,6 +208,7 @@ X_DIST_OUTLVL   equ     $04f1       ; Synth Distortion/FX Output Level ($080A00=
 X_EQ_BASS       equ     $04f2       ; Synth EQ Bass Level ($C00000..$7E0000, 0=0 dB, 200 Hz)
 X_EQ_TREBLE     equ     $04f3       ; Synth EQ Treble Level ($C00000..$7E0000, 0=0 dB, 5.6 kHz)
 X_EQ_MID        equ     $04f4       ; Synth EQ Mid Range ($C00000..$7E0000, 0=0 dB, 2.0 kHz)
+X_DIST_TYPE     equ     $050c       ; Repurposed Part 1 Rev Type (ws[7], $02A000..$0E4E00) -> 4-Mode Dist Selector!
 X_PAN_RATE      equ     $051a       ; Synth Pan Mod Rate (free; 0 when Rate==0 or Sync!=Off)
 X_PAN_SYNC      equ     $051b       ; Synth Pan Mod Sync Rate mult (0 when Sync==Off)
 X_PAN_DEPTH     equ     $051c       ; Synth Pan Mod Depth / Spread Width (0..$7FFF9C)
@@ -268,7 +269,9 @@ Y_FX_DIST_R_ST  equ     $11a4       ; R state [we1,we2,dc_x1,dc_y1](Y:$11A4..$11
 Y_FX_EQ_L       equ     $11a8       ; Left channel EQ state  (Y:$11A8..$11AB)
 Y_FX_EQ_R       equ     $11ac       ; Right channel EQ state (Y:$11AC..$11AF)
 Y_LIM_GAIN      equ     $11b0       ; Master output brickwall safety limiter gain (init $7FFFFF)
-; Y:$11B1..$1BFF (2,639 words) free internal Y-RAM!
+Y_FX_DIST_L_SRR equ     $11b2       ; Distortion Mode 3 (SRR) Left state  [srr_ph, srr_hold] ($11B2..$11B3)
+Y_FX_DIST_R_SRR equ     $11b4       ; Distortion Mode 3 (SRR) Right state [srr_ph, srr_hold] ($11B4..$11B5)
+; Y:$11B6..$1BFF (2,634 words) free internal Y-RAM!
 
 Y_SM_MAIN_VOL   equ     $0062       ; Smoothed X:$0021..$0027 (7 words)
 Y_SM_PHONES_VOL equ     $0063
@@ -284,8 +287,10 @@ Y_VOICE_STRIDE  equ     $0015
 ; Per-voice Y-RAM offsets relative to (Y_VOICE_BASE + v * $15)
 VY_GATE_FLAGS   equ     $07         ; Y:$007E + v*$15 (H8S writes 0 on Note Off!)
 VY_LFO1_PH      equ     $08         ; LFO 1 phase accumulator
+VY_LFO1_PREV    equ     $09         ; LFO 1 Smooth Random prev_rand (DSP-private, untouched by H8S!)
 VY_LFO1_DLY     equ     $0a         ; LFO 1 delay/fade accumulator ($000000/$800000 -> $7FFFFF)
 VY_LFO2_PH      equ     $0b         ; LFO 2 phase accumulator
+VY_LFO2_PREV    equ     $0c         ; LFO 2 Smooth Random prev_rand (DSP-private, untouched by H8S!)
 VY_LFO2_DLY     equ     $0d         ; LFO 2 delay/fade accumulator ($000000/$800000 -> $7FFFFF)
 VY_PORTA_CUR    equ     $0e         ; Y:$0085 + v*$15 (H8S reads for glide!)
 VY_ENV3_LVL     equ     $0f         ; Y:$0086 + v*$15
