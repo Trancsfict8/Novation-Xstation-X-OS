@@ -8,12 +8,13 @@
 ;   - X_DIST_MW     (X:$04EC): Distortion Mod Wheel depth (signed Q23)
 ;   - X_DIST_COMP   (X:$04ED): Distortion Compensation ($400000..$7F0000)
 ;   - X_DIST_OUTLVL (X:$04F1): Output Level (-12..+12 dB; $1FF600 = 0 dB = 0.25)
-;   - X_DIST_TYPE   (X:$050C): Repurposed Part 1 Rev Type (ws[7]) 4-Mode Selector:
-;       * Slot 0 ('Tube')   [X:$050C <  $034000] : Asymmetric Tube Soft-Clip
-;       * Slot 1 ('H-Clip') [$034000 .. $049FFF] : Tight Symmetric Hard Clip
-;       * Slot 2 ('Rectif') [$04A000 .. $061FFF] : Virus-Style Full-Wave Rectifier
-;       * Slot 3 ('SRR')    [$062000 .. $081FFF] : Drive-Scaled Sample Rate Reducer
-;       * Slots 4..5 ('--') [>= $082000]         : Aliased cleanly to Tube
+;   - X_DIST_DECAY  (X:$0500): Repurposed Rev Decay -> Duplicate Dst Level (last-touched!)
+;   - X_DIST_TYPE   (X:$050C): Repurposed Part 1 Rev Type (ws[7], HI08 er1>>8) 4-Mode Selector:
+;       * Slot 0 ('Tube')   [X:$050C <  $000340] : Asymmetric Tube Soft-Clip
+;       * Slot 1 ('H-Clip') [$000340 .. $00049F] : Tight Symmetric Hard Clip
+;       * Slot 2 ('Rectif') [$0004A0 .. $00061F] : Virus-Style Full-Wave Rectifier
+;       * Slot 3 ('SRR')    [$000620 .. $00081F] : Drive-Scaled Sample Rate Reducer
+;       * Slots 4..5 ('--') [>= $000820]         : Aliased cleanly to Tube
 ;
 ; Features:
 ;   - 4-tap symmetric halfband FIR upsample (48k -> 96k) & downsample (96k -> 48k)
@@ -29,8 +30,77 @@ fx_process_block:
         rts
 
 fx_dist_block:
-        ; 1. Compute target drive: d_tgt = clamp(X_DIST_LVL + X_DIST_MW * MW, 0, 1)
+        ; 0. Decode 4-Way Distortion Type from X_DIST_TYPE (X:$050C, HI08 er1>>8) -> Y_TMP1
+        ;    Exact hardware values: 44.1k=$0002A0/$0003AE/$000541/$000692/$000933+
+        ;                           48.0k=$0002DC/$000401/$0005B8/$000727/$000A03+
+        move    x:>X_DIST_TYPE,a
+        move    a,y1                    ; Keep X_DIST_TYPE in y1 (saves 2x long loads!)
+        clr     b                       ; Default Mode 0 = Tube (slot 0 & slots 4..5 '--')
+        cmp     #>$000340,a
+        jlt     <fxd_type_ok
+        cmp     #>$000820,a
+        jge     <fxd_type_ok
+        move    #>$000001,b             ; Mode 1 = Hard Clip (slot 1)
+        cmp     #>$0004a0,a
+        jlt     <fxd_type_ok
+        move    #>$000002,b             ; Mode 2 = Rectifier (slot 2)
+        cmp     #>$000620,a
+        jlt     <fxd_type_ok
+        move    #>$000003,b             ; Mode 3 = Sample Rate Reducer (slot 3)
+fxd_type_ok:
+        move    b1,y:<Y_TMP1
+
+        ; 1. Last-touched Distortion Amount: X_DIST_LVL (Dist page) vs X_DIST_DECAY (Rev line 2)
+        ;    r0 -> [Y_FX_DIST_LAST_L, LAST_D, LAST_T, SRC] ($11B6..$11B9, 1-word indexed!)
+        move    #>Y_FX_DIST_LAST_L,r0
+        move    x:>X_DIST_DECAY,x1      ; Keep X_DIST_DECAY in x1 (saves 2x long loads!)
         move    x:>X_DIST_LVL,a
+        move    y:(r0+$00),x0           ; LAST_L
+        cmp     x0,a
+        jeq     <fxd_chk_dec
+        move    a,y:(r0+$00)            ; Update LAST_L
+        clr     b
+        move    b,y:(r0+$03)            ; Distort Level changed -> SRC = 0
+        jmp     <fxd_upd_c
+fxd_chk_dec:
+        move    y:(r0+$02),x0           ; LAST_T
+        move    y1,a                    ; X_DIST_TYPE
+        cmp     x0,a
+        jne     <fxd_upd_c              ; Dst Type changed -> preserve current SRC!
+        move    y:(r0+$01),a            ; LAST_D
+        tst     a
+        jeq     <fxd_upd_c              ; Ignore initial boot 0 -> patch load!
+        cmp     x1,a                    ; LAST_D == X_DIST_DECAY?
+        jeq     <fxd_upd_c
+        move    #<1,b                   ; Non-zero ($010000) -> SRC = 1!
+        move    b,y:(r0+$03)            ; Rev page line 2 (Dst Level:) turned -> SRC = 1!
+fxd_upd_c:
+        move    x1,y:(r0+$01)           ; Update LAST_D
+        move    y1,y:(r0+$02)           ; Update LAST_T
+
+        ; Select base drive from active source + Mod Wheel depth -> clamp [0, 1]
+        move    y:(r0+$03),a            ; SRC (0=X_DIST_LVL, 1=X_DIST_DECAY)
+        tst     a
+        jne     <fxd_use_dec
+        move    x:>X_DIST_LVL,a
+        jmp     <fxd_add_mw
+fxd_use_dec:
+        move    x1,a                    ; X_DIST_DECAY ($1E0000..$549200 / $200000..$657400)
+        sub     #>$1e0000,a
+        move    y:<Y_TMP1,b
+        tst     b
+        jeq     <fxd_dec_sc
+        sub     #>$020000,a             ; Modes 1..3 offset = $200000
+fxd_dec_sc:
+        tst     a
+        clr     a       ifmi
+        tfr     a,b                     ; 2.5 * norm = (a << 1) + (a >> 1) -> [0.00..1.00]
+        asr     b
+        asl     a
+        add     b,a
+        move    a,x0                    ; Hardware saturate to <= $7FFFFF before MW!
+        tfr     x0,a
+fxd_add_mw:
         move    x:>X_DIST_MW,x0
         move    y:>Y_SM_MOD_WHEEL,y0
         mac     x0,y0,a
@@ -94,27 +164,8 @@ fxd_bypass_rts:
 
 fxd_active:
         move    a,y:>Y_FX_DIST_CUR
+        move    a,y:>Y_FX_DIST_WAS      ; Non-zero (a != 0) marks active state!
         move    a,x0                    ; x0 = d_cur (0..$7FFFFF)
-        move    #>$000001,y0
-        move    y0,y:>Y_FX_DIST_WAS
-
-        ; 2b. Decode 4-Way Distortion Type from X_DIST_TYPE (X:$050C, Part 1 Rev Type) -> Y_TMP1
-        ;     Thresholds cleanly bisect 44.1 kHz & 48.0 kHz ws[7] values!
-        move    x:>X_DIST_TYPE,a
-        clr     b                       ; Default Mode 0 = Tube (slot 0 & slots 4..5 '--')
-        cmp     #>$034000,a
-        jlt     <fxd_type_ok
-        cmp     #>$082000,a
-        jge     <fxd_type_ok
-        move    #>$000001,b             ; Mode 1 = Hard Clip (slot 1)
-        cmp     #>$04a000,a
-        jlt     <fxd_type_ok
-        move    #>$000002,b             ; Mode 2 = Rectifier (slot 2)
-        cmp     #>$062000,a
-        jlt     <fxd_type_ok
-        move    #>$000003,b             ; Mode 3 = Sample Rate Reducer (slot 3)
-fxd_type_ok:
-        move    b1,y:<Y_TMP1
 
         ; 3. Block-rate drive parameters -> zero-page Y_TMP0, Y_TMP2 (srr_inc) & Y_TMP3
         ;    Extreme curve: d_curve = 0.15*d_cur + 0.85*d_cur^2
@@ -193,13 +244,12 @@ fxd_ol_ok:
         move    #>Y_FX_DIST_L_SRR,r3
         jsr     <fx_dist_ch
 
-        move    #>Y_MIX_BUF_R,r4
+        ; r4 already points to Y_MIX_BUF_R ($1150) after Left DO #$10!
         move    #>Y_FX_DIST_R_UP,r5
         move    #>Y_FX_DIST_R_DO,r1
         move    #>Y_FX_DIST_R_ST,r2
         move    #>Y_FX_DIST_R_SRR,r3
-        jsr     <fx_dist_ch
-        rts
+        jmp     <fx_dist_ch             ; Tail-call Right channel!
 
 ; -----------------------------------------------------------------------------
 ; Shared 4-Mode 96 kHz Waveshaper / Decimator (called twice/sample @ 96 kHz)

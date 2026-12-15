@@ -304,15 +304,6 @@ ow4_end:
         move    a1,y:<Y_LFSR_STATE
         rts
 
-; Shared preamble for Waves 5..7 colored noise: fill dst with white noise & scale PW
-ow_noise_pre:
-        move    r3,y:<Y_TMP7
-        jsr     <osc_w4_wht
-        move    y:<Y_TMP7,r3
-        move    y1,b
-        asr     #$02,b,b
-        rts
-
 ; Wave 5: High-Pass Colored Noise (hoisted c & z1 across all 16 samples!)
 osc_w5_hp:
         jsr     <ow_noise_pre

@@ -23,41 +23,15 @@ fx_eq_block:
         rts
 
 fxeq_active:
-        ; --- Dirty check: recompute half-gains only when any EQ knob changes ---
-        move    x:>X_EQ_BASS,a
-        move    y:>Y_FX_EQ_LAST_B,x0
-        cmp     x0,a
-        jne     <fxeq_recalc
-        move    x:>X_EQ_TREBLE,a
-        move    y:>Y_FX_EQ_LAST_T,x0
-        cmp     x0,a
-        jne     <fxeq_recalc
-        move    x:>X_EQ_MID,a
-        move    y:>Y_FX_EQ_LAST_M,x0
-        cmp     x0,a
-        jeq     <fxeq_run
-
-fxeq_recalc:
-        ; Compact DO #$03 over contiguous X_EQ_BASS..MID, Y_FX_EQ_LAST_B..M, Y_FX_EQ_KB..KM
+        ; Compute 3 half-gains directly into zero-page Y_TMP0..Y_TMP2 (compact DO #$03)
         move    #>X_EQ_BASS,r0
-        move    #>Y_FX_EQ_LAST_B,r1
-        move    #>Y_FX_EQ_KB,r2
+        move    #>Y_TMP0,r2
         nop
         do      #$03,fxeq_rc_end
         move    x:(r0)+,a
-        move    a,y:(r1)+
         jsr     <fxeq_scale_k
         move    a,y:(r2)+
 fxeq_rc_end:
-
-fxeq_run:
-        ; Load half-gains into zero-page Y_TMP0..Y_TMP2 for 1-cycle loop access
-        move    y:>Y_FX_EQ_KB,x0
-        move    x0,y:<Y_TMP0
-        move    y:>Y_FX_EQ_KT,x0
-        move    x0,y:<Y_TMP1
-        move    y:>Y_FX_EQ_KM,x0
-        move    x0,y:<Y_TMP2
 
         ; Process Left channel (Y_MIX_BUF_L[16], state Y_FX_EQ_L[4])
         move    #>Y_MIX_BUF_L,r4
@@ -235,4 +209,47 @@ vc_mix_chk:
         jeq     <vmc_ret
         or      x0,b
 vmc_ret:
+        rts
+
+; -----------------------------------------------------------------------------
+; Shared 16-Octave Log Pitch/Cutoff -> 24-Bit Frequency via H8S Y_EXP_LUT (IVT2)
+; Input:  a = log pitch/cutoff ($080000/oct, >= 0)
+; Output: a = base 2^x freq, y1 = 10-bit fractional sub-index (for osc interp)
+; -----------------------------------------------------------------------------
+vc_exp_lut:
+        move    a,x1
+        mpy     x1,#$0a,b
+        mpy     x1,#$13,a
+        move    b1,x0
+        lsl     b
+        asr     b
+        move    b0,y1
+        clr     b
+        move    x0,b1
+        and     #>$0001ff,b
+        move    #>Y_EXP_LUT,r2
+        move    b1,n2
+        add     #$09,a
+        clr     b
+        move    y:(r2+n2),b0
+        asl     a1,b,a
+        rts
+
+; Shared tail-call oscillator dispatcher in IVT2 (r6 = osc struct, r3 = dest buf)
+va_run_osc:
+        move    #>X_OSC_BUF,r3
+va_run_osc_r3:
+        move    #>X_PH_BUF,r0
+        move    x:(r6+OSC_WAVE),r1
+        move    x:(r6+OSC_PW),y1
+        nop
+        jmp     (r1)
+
+; Shared preamble for Waves 5..7 colored noise in IVT2
+ow_noise_pre:
+        move    r3,y:<Y_TMP7
+        jsr     <osc_w4_wht
+        move    y:<Y_TMP7,r3
+        move    y1,b
+        asr     #$02,b,b
         rts

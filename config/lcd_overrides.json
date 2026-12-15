@@ -177,11 +177,11 @@
       "replacement": "Dst Type:"
     },
     {
-      "category": "bypassed_fx_reverb",
+      "category": "dist_modes",
       "rom_offset": "0x0A6B8",
       "max_length": 10,
       "expected_stock": "Rev Decay:",
-      "replacement": "no control"
+      "replacement": "Dst Level:"
     },
     {
       "category": "bypassed_fx_chorus",

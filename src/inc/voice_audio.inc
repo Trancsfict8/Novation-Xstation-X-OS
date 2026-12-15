@@ -308,16 +308,6 @@ vgp_end:
 vgp_skip:
         rts
 
-; Shared tail-call oscillator dispatcher (r6 = osc struct, r3 = dest buf)
-va_run_osc:
-        move    #>X_OSC_BUF,r3
-va_run_osc_r3:
-        move    #>X_PH_BUF,r0
-        move    x:(r6+OSC_WAVE),r1
-        move    x:(r6+OSC_PW),y1
-        nop
-        jmp     (r1)
-
 ; -----------------------------------------------------------------------------
 ; Shared 3-Cycle/Sample Dual-Move Block Mixer: Y_VOICE_MIX[i] += X:(r0)[i] * y0
 ; Inputs: r0 = X_OSC_BUF or X_OSC2_BUF (bank r0..3), y0 = mixer level (Q23)

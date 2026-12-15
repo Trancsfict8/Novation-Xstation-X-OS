@@ -208,7 +208,8 @@ X_DIST_OUTLVL   equ     $04f1       ; Synth Distortion/FX Output Level ($080A00=
 X_EQ_BASS       equ     $04f2       ; Synth EQ Bass Level ($C00000..$7E0000, 0=0 dB, 200 Hz)
 X_EQ_TREBLE     equ     $04f3       ; Synth EQ Treble Level ($C00000..$7E0000, 0=0 dB, 5.6 kHz)
 X_EQ_MID        equ     $04f4       ; Synth EQ Mid Range ($C00000..$7E0000, 0=0 dB, 2.0 kHz)
-X_DIST_TYPE     equ     $050c       ; Repurposed Part 1 Rev Type (ws[7], $02A000..$0E4E00) -> 4-Mode Dist Selector!
+X_DIST_DECAY    equ     $0500       ; Repurposed Part 1 Rev Decay ($04C4+$3C) -> Duplicate Dst Level (Reverb page line 2)!
+X_DIST_TYPE     equ     $050c       ; Repurposed Part 1 Rev Type (ws[7], $0002A0..$000E4E) -> 4-Mode Dist Selector!
 X_PAN_RATE      equ     $051a       ; Synth Pan Mod Rate (free; 0 when Rate==0 or Sync!=Off)
 X_PAN_SYNC      equ     $051b       ; Synth Pan Mod Sync Rate mult (0 when Sync==Off)
 X_PAN_DEPTH     equ     $051c       ; Synth Pan Mod Depth / Spread Width (0..$7FFF9C)
@@ -271,7 +272,11 @@ Y_FX_EQ_R       equ     $11ac       ; Right channel EQ state (Y:$11AC..$11AF)
 Y_LIM_GAIN      equ     $11b0       ; Master output brickwall safety limiter gain (init $7FFFFF)
 Y_FX_DIST_L_SRR equ     $11b2       ; Distortion Mode 3 (SRR) Left state  [srr_ph, srr_hold] ($11B2..$11B3)
 Y_FX_DIST_R_SRR equ     $11b4       ; Distortion Mode 3 (SRR) Right state [srr_ph, srr_hold] ($11B4..$11B5)
-; Y:$11B6..$1BFF (2,634 words) free internal Y-RAM!
+Y_FX_DIST_LAST_L equ    $11b6       ; Last-seen X_DIST_LVL (for last-touched Dist Level selector)
+Y_FX_DIST_LAST_D equ    $11b7       ; Last-seen X_DIST_DECAY (Rev page line 2 duplicate Dist Level)
+Y_FX_DIST_LAST_T equ    $11b8       ; Last-seen X_DIST_TYPE (keeps active source across Dst Type changes)
+Y_FX_DIST_SRC   equ     $11b9       ; Active Dist Level source: 0=X_DIST_LVL, 1=X_DIST_DECAY (Dst Level)
+; Y:$11BA..$1BFF (2,630 words) free internal Y-RAM!
 
 Y_SM_MAIN_VOL   equ     $0062       ; Smoothed X:$0021..$0027 (7 words)
 Y_SM_PHONES_VOL equ     $0063

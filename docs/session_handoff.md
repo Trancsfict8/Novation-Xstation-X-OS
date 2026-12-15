@@ -1,11 +1,23 @@
-# Session Handoff — Novation X-Station X-OS v1.2.1 (Dev / Hardware-Test Gate)
+# Session Handoff — Novation X-Station X-OS v1.2.2 (Dev / Hardware-Test Gate)
 
 **Date:** 2026-12-14  
-**Branch:** `dev` (**PENDING HARDWARE VERIFICATION — do NOT merge/push to `x-os/main` until hardware-verified!**)  
+**Branch:** `dev` (**PENDING HARDWARE VERIFICATION OF DISTORTION MODES — do NOT merge/push to `x-os/main` until full v1.2.2 sign-off!**)  
 **Previous Verified v1.0.0 Baseline:** `feat/cleanroom-engine` (`1f36c61`)  
-**Current Flash Artifact:** `dist/xstation_xos_v1.2.1.syx` (Grand Checksum **`0x03932D990`**, SysEx Tag **`00 0a 01 00 00`** → hardware flash screen **`RCVE 1.2.01`**, Global screen **`XStation XOS` / `1.2.1`**)
+**Current Flash Artifact:** `dist/xstation_xos_v1.2.2.syx` (Grand Checksum **`0x0394849A6`**, SysEx Tag **`00 0a 02 00 00`** → hardware flash screen **`RCVE 1.2.02`**, Global screen **`XStation XOS` / `1.2.2`**)
 
 ---
+
+## 0. v1.2.2 Update (Distortion Type Threshold Fix + Reverb Line 2 `Dst Level:` Duplicate Controller)
+- **Hardware Verified on v1.2.1:**
+  - Clean boot (`RCVE 1.2.01`, `XStation XOS` / `1.2.1`).
+  - **Filter (~19.8 kHz max cutoff + Wide-Open LP Bypass + HF resonance stability): HARDWARE VERIFIED!**
+  - **Smooth Random LFO (`SMTH RAND`, Shape 5): HARDWARE VERIFIED!**
+- **Distortion Type Selector Fix (`src/inc/fx_dist.inc`):**
+  - Root cause: H8S `0x14B6C..0x14B86` transmits `er1 >> 8` over HI08, so `Rev Type` (`X:$050C`, `ws[7]`) receives exact integer delay counts **`$0002A0..$000E4E`** (shifted 8 bits lower than `$02A000..$0E4E00`). Fixed thresholds to **`$000340` / `$0004A0` / `$000620` / `$000820`** (cleanly bisecting all 6 slots at both 44.1 kHz & 48.0 kHz).
+- **Duplicate Distortion Amount on Reverb Menu Line 2 (`src/inc/fx_dist.inc`, `src/inc/defs.inc`, `config/lcd_overrides.json`):**
+  - Relabeled `0x0A6B8` (`Rev Decay:`, 10 chars) → **`Dst Level:`** directly underneath **`Dst Type:`** (`0x0A6AE`) on the Reverb FX page so you can adjust Distortion Type & Distortion Amount on the same screen without paging down to Distortion!
+  - Uses **last-touched source logic** (`X_DIST_LVL` `X:$04EB` vs normalized `X_DIST_DECAY` `X:$0500`, `0..127` → `0.00..1.00`): defaults to `X_DIST_LVL` on boot/patch load (zero unwanted distortion on stock patches), switches smoothly to `Dst Level:` as soon as you turn Reverb page Line 2, preserves `Dst Level:` while auditioning `Dst Type:`, and hands control straight back to `Distort Level` whenever you turn the Distortion knob.
+- **P-RAM Footprint:** **`3,657 / 3,660` P-words (`99.9%`)** (`3`w Main Tail free, IVT1 & IVT2 100% packed cleanly to `P:$003D` / `P:$00FF`, **`0` undecoded Ghidra words**, `0` `lra` instructions). Removed redundant EQ dirty-check (`-33w` in IVT2) and relocated `vc_exp_lut`, `va_run_osc`, and `ow_noise_pre` into IVT2.
 
 ## 0a. v1.2.1 Hotfix (v1.2.0 Boot Hang / Blank Screen Fixed!)
 - **Root Cause (`src/inc/hw_init.inc` + `scripts/asm56367.py`):** In v1.2.0, `hw_init.inc` replaced 5 `movep #>$000000, x/y:<<addr` writes (`M_TX0` `$FFFFA0`, `M_TX1` `$FFFFA1`, `M_TX2` `$FFFFA2`, `M_PCRE` `$FFFF9F`, `M_PDRC` `$FFFFBD`) with `movep y0, x/y:<<addr`. Because DSP56367 has no 1-word register `movep` encoding for `X:$FFFFA0..$FFFFBF` or `Y:$FFFF80..$FFFFBF`, `asm56367.py` silently emitted `0x04C6A0..A2` (`movec y0,m0/m1/m2` — zeroing `M0..M2` to bit-reversed mode!), `0x04C61F` (`lra r6,n7` — skipping Port E CODEC SPI init!), and `0x04C6BD` (`movec y0,ssl` — corrupting hardware stack `SSL`!).
@@ -80,11 +92,9 @@
 ---
 
 ## 4. Next Step — Hardware Verification Gate
-- Flash **`dist/xstation_xos_v1.2.1.syx`** (Grand Checksum `0x03932D990`) onto physical X-Station hardware.
+- Flash **`dist/xstation_xos_v1.2.2.syx`** (Grand Checksum `0x0394849A6`) onto physical X-Station hardware.
 - Verify:
-  1. SysEx flash screen shows **`RCVE 1.2.01`**; Global screen shows **`XStation XOS`** / **`1.2.1`**.
-  2. **Filter Air & Wide-Open Bypass:** Sweep Cutoff `0 → 127` with `Res = 0`, `Overdrive = 0` (LP): crisp top-end air through 126 (~19.8 kHz) and seamless wide-open bypass at 127. Test `fc = 0 → 127 → 0` with `Res = 127` + `Overdrive = 127` (both 12 dB & 24 dB) for zero Nyquist limit-cycle squeal.
-  3. **Smooth Random LFO:** Select **`SMTH RAND`** (Shape 5) on LFO 1 & LFO 2 and route to Filter Cutoff / Osc Pitch — verify organic Perlin-style drift with zero stair-stepping.
-  4. **4-Mode Distortion:** Open Reverb FX menu → **`Dst Type:`** and cycle **`Tube`**, **`H-Clip`**, **`Rectif`**, **`SRR`** (and `--` → Tube) while adjusting Distortion Level, Compensation, and Output Level (`-12..+12 dB`).
-  5. Verify CPU LEDs stay clear under 8-voice chords + FX.
+  1. SysEx flash screen shows **`RCVE 1.2.02`**; Global screen shows **`XStation XOS`** / **`1.2.2`**.
+  2. *(Already hardware-verified on v1.2.1)*: Filter ~19.8 kHz + Wide-Open LP Bypass + Smooth Random LFO (`SMTH RAND`).
+  3. **4-Mode Distortion & Dual Amount Control:** Open Reverb FX page 2 → Line 1 **`Dst Type:`** (`Tube`, `H-Clip`, `Rectif`, `SRR`, `--`, `--`) and Line 2 **`Dst Level:`** (`0..127`). Confirm all 4 distortion modes audibly switch cleanly, Line 2 adjusts distortion amount live while auditioning types without paging down, and turning the main `Distort Level` knob hands control back seamlessly.
 - **Only after hardware sign-off:** merge `dev` and push the clean `Cleanroom/` split to `x-os` `main`.

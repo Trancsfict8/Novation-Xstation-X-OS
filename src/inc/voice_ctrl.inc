@@ -415,7 +415,6 @@ vc_f_store:
         move    a1,r1
         move    r5,r6
         nop
-        nop
         jsr     <vc_calc_osc
 
         move    y:<Y_TMP8,a
@@ -433,8 +432,6 @@ vc_do_osc2:
         move    r5,a
         add     #>VS_PH2,a
         move    a1,r6
-        nop
-        nop
         jsr     <vc_calc_osc
 
         move    y:<Y_TMP8,a
@@ -450,8 +447,6 @@ vc_osc3:
         move    r5,a
         add     #>VS_PH3,a
         move    a1,r6
-        nop
-        nop
         jsr     <vc_calc_osc
 
         ; Osc 3 budget optimization: map Wave 8 (Supersaw) -> Wave 9 (Virus TI Fat Saw)
@@ -1070,30 +1065,6 @@ vcf_12_r_ok:
         mpy     x0,y0,a
         asl     #$02,a,a                ; a3 = 4 * g_q21 * a2
         move    a,x:(r5+VS_FILT_COMP)
-        rts
-
-; -----------------------------------------------------------------------------
-; Shared 16-Octave Log Pitch/Cutoff -> 24-Bit Frequency via H8S Y_EXP_LUT
-; Input:  a = log pitch/cutoff ($080000/oct, >= 0)
-; Output: a = base 2^x freq, y1 = 10-bit fractional sub-index (for osc interp)
-; -----------------------------------------------------------------------------
-vc_exp_lut:
-        move    a,x1
-        mpy     x1,#$0a,b
-        mpy     x1,#$13,a
-        move    b1,x0
-        lsl     b
-        asr     b
-        move    b0,y1
-        clr     b
-        move    x0,b1
-        and     #>$0001ff,b
-        move    #>Y_EXP_LUT,r2
-        move    b1,n2
-        add     #$09,a
-        clr     b
-        move    y:(r2+n2),b0
-        asl     a1,b,a
         rts
 
 ; -----------------------------------------------------------------------------
