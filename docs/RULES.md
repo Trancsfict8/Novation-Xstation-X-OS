@@ -62,10 +62,18 @@ The [`VERSION`](../VERSION) file at the root of `Cleanroom/` holds the current s
      git subtree split --prefix=Cleanroom -b x-os-public
      git push x-os x-os-public:main
      ```
-7. **Build & Publish Matching Standalone Patcher `.exe` for Every `main` Release:**
-   - Because the standalone `--onefile` patcher bundles `VERSION`, `config/lcd_overrides.json`, and `src/`, **every new hardware-verified `main` version MUST also get a freshly built, matching versioned patcher executable**:
+7. **Build & Publish Matching Standalone Patcher `.exe` + GitHub Release Notes for Every `main` Release:**
+   - Because the standalone `--onefile` patcher bundles `VERSION`, `config/lcd_overrides.json`, and `src/`, **every new hardware-verified `main` version MUST also build and publish a matching versioned patcher executable and GitHub Release**:
      ```powershell
      python patcher/build_exe.py
      # -> patcher/dist/X-Station-XOS-Patcher_v<VERSION>.exe
      ```
-   - Verify the standalone `.exe` in an isolated folder (`--self-test` produces a byte-identical `.syx` to `dist/xstation_xos_v<VERSION>.syx`) and upload **`X-Station-XOS-Patcher_v<VERSION>.exe`** to the corresponding **`v<VERSION>`** GitHub Release on `Novation-Xstation-X-OS` (never commit `.exe` binaries to git).
+   - Verify the standalone `.exe` in an isolated folder (`--self-test` produces a byte-identical `.syx` to `dist/xstation_xos_v<VERSION>.syx`) and compute its SHA-256 hash.
+   - Create the matching **`v<VERSION>`** GitHub Release on `Trancsfict8/Novation-Xstation-X-OS` (`--target main --latest`) via `gh release create`, attaching **`X-Station-XOS-Patcher_v<VERSION>.exe`** alongside complete **version release notes** (highlights from `CHANGELOG.md`, P-word footprint / `RCVE` tag / Grand Checksum, patcher `.exe` SHA-256, preset compatibility warning, USB & 5-pin DIN recovery instructions, and the Novation/Focusrite non-affiliation & AS-IS disclaimer):
+     ```powershell
+     gh release create v<VERSION> patcher/dist/X-Station-XOS-Patcher_v<VERSION>.exe `
+       --repo Trancsfict8/Novation-Xstation-X-OS --target main `
+       --title "X-Station X-OS v<VERSION> (Hardware-Verified)" `
+       --notes-file <release_notes.md> --latest
+     ```
+   - Never commit `.exe` binaries or `patcher/build/` artifacts to git.
