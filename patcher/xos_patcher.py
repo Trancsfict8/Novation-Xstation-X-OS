@@ -353,8 +353,12 @@ def build_full_guide_text(version_str: str, rcve_label: str) -> str:
 
 4. DISCLAIMERS & SAFETY RULES
 --------------------------------------------------------------------------------
+• NO AFFILIATION: This is an independent, unofficial community project and is
+  in NO WAY affiliated with, endorsed by, or supported by Novation or Focusrite
+  Audio Engineering Ltd. Do NOT contact Novation/Focusrite support regarding
+  this firmware.
 • UNOFFICIAL COMMUNITY FIRMWARE — PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
-  KIND. YOU FLASH YOUR HARDWARE ENTIRELY AT YOUR OWN RISK.
+  KIND. YOU ASSUME ALL RISKS WHEN PATCHING OR FLASHING YOUR HARDWARE.
 • BACK UP ALL USER PATCHES & TEMPLATES via MIDI SysEx before updating.
 • KEEP YOUR ORIGINAL FACTORY `XS3003 OS.syx` SAFE! You can revert to stock
   Novation OS 3.0.03 at any time using either Method A (USB) or Method B
@@ -631,8 +635,9 @@ class XOSPatcherApp:
             "• EMERGENCY RECOVERY WARNING: If a flash failure occurs or the X-Station fails to boot, the GLOBAL menu will be "
             "inaccessible — holding [STEREO] + [INPUT] + [PHANTOM] at power-on is the ONLY way to re-flash firmware, and it "
             "REQUIRES a 5-pin DIN MIDI interface/cable.\n"
-            "• USE AT YOUR OWN RISK (AS-IS): Unofficial community firmware with no warranty. Back up your user patches first, "
-            "keep your original factory XS3003 OS.syx safe to revert anytime, close all DAWs/MIDI apps, and NEVER power off or unplug cables while flashing."
+            "• USE AT YOUR OWN RISK (AS-IS) / NO AFFILIATION: Independent unofficial community firmware — in NO WAY affiliated with, "
+            "endorsed by, or supported by Novation/Focusrite. Provided AS-IS with no warranty; you assume all risks. Back up your "
+            "user patches first, keep your original factory XS3003 OS.syx safe to revert anytime, close all DAWs/MIDI apps, and NEVER power off or unplug cables while flashing."
         )
         self.lbl_warn_text = tk.Label(
             warn_box,

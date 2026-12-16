@@ -50,11 +50,18 @@ A clean-room, open-source **Motorola DSP56367** synthesis and effects engine for
 
 ---
 
-## Prerequisites & Legal Note
+## Prerequisites, Legal & Disclaimer
 
-> **Important:** This repository contains **100% clean-room DSP56367 source code, tooling, and documentation**. It does **not** include any copyrighted Novation factory firmware, H8S ROM binaries, or `.syx` files.
+> **Unofficial Project — No Affiliation Disclaimer:**  
+> This project is an independent, unofficial community effort and is **in no way affiliated with, endorsed by, sponsored by, or supported by Novation or Focusrite Audio Engineering Ltd.** All product names, trademarks, and registered trademarks (including *Novation*, *X-Station*, and *Focusrite*) are the property of their respective owners and are used strictly for hardware identification and compatibility purposes. Do **not** contact Novation/Focusrite support regarding this firmware.
 
-To build a flashable `.syx` image for your hardware, you must supply your own legally obtained copy of the factory **`XS3003 OS.syx`** (Novation X-Station OS 3.0.03) and place it in the root of this directory as `XS3003 OS.syx` (which is git-ignored).
+> **Use At Your Own Risk — No Warranty:**  
+> This software and firmware are provided **"AS IS"**, without warranty of any kind, express or implied. By building, patching, or flashing this firmware onto your hardware, **you assume all risks** — including potential data loss, preset incompatibility, interrupted updates, or hardware malfunction. Always back up your user patches and templates first, keep your original factory `XS3003 OS.syx` safe, and understand that recovering from a failed flash or unbootable OS requires a 5-pin DIN MIDI interface.
+
+> **Clean-Room Copyright Notice:**  
+> This repository contains **100% clean-room DSP56367 source code, tooling, and documentation**. It does **not** include any copyrighted Novation factory firmware, H8S ROM binaries, or `.syx` files.
+
+To build a flashable `.syx` image for your hardware, you must supply your own legally obtained copy of the factory **`XS3003 OS.syx`** (Novation X-Station OS 3.0.03) and place it in the root of this directory as `XS3003 OS.syx` (which is git-ignored) or select it via the GUI patcher.
 
 - **Required:** Python 3.10+ (standard library only — zero external pip dependencies).
 - **Optional:** [Ghidra](https://ghidra-sre.org/) (`DSP56300:LE:24:default`) for automated round-trip disassembly verification (`--verify-ghidra`).
