@@ -12,6 +12,12 @@ dist/
 dist/*.syx
 *.log
 
+# Patcher PyInstaller build clutter & standalone executables
+patcher/build/
+patcher/dist/
+*.spec
+*.exe
+
 # Local vendor / IDE / tool scratch directories
 microsoft/
 Microsoft/

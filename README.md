@@ -61,6 +61,43 @@ To build a flashable `.syx` image for your hardware, you must supply your own le
 
 ---
 
+## Quick Start — GUI Firmware Patcher & MIDI Flasher (Recommended)
+
+You can patch your factory `XS3003 OS.syx` and flash your X-Station directly over **USB MIDI** or a **5-pin DIN MIDI interface** using the Tkinter GUI in [`patcher/`](patcher/) (Python 3.10+ standard library only — zero pip dependencies on Windows, or build a self-contained `.exe` so end-users don't need Python installed):
+
+```powershell
+# Run directly from Python source
+python patcher/xos_patcher.py
+
+# Or build a standalone single-file Windows .exe (requires PyInstaller)
+python patcher/build_exe.py
+# -> patcher/dist/X-Station-XOS-Patcher.exe
+```
+
+1. **Step 1:** Browse to your legally obtained factory `XS3003 OS.syx` (validates stock OS 3.0.03 checksums).
+2. **Step 2:** Click **Patch Firmware** to assemble the clean-room DSP56367 engine, inject LCD overrides & version tags, and run full round-trip SysEx verification.
+3. **Step 3:** Put your X-Station into OS Update / Flash mode using one of the two methods below, select **`XStation`** (USB MIDI) or your **5-pin DIN MIDI interface** from the dropdown, confirm the disclaimers, and click **Send Firmware to X-Station**.
+
+### How to Enter X-Station OS Flash Mode (USB vs. 5-Pin DIN)
+
+- **Method 1 — USB MIDI Update (Synth Powered ON Normally):**
+  1. Power ON your X-Station normally and connect it via USB.
+  2. Press **`GLOBAL`** and scroll through the Global menu to the page that says **`New OS from USB...`**.
+  3. Select **`XStation`** in the MIDI Output dropdown and transmit the `.syx`.
+- **Method 2 — Hardware Bootloader / Emergency Recovery Mode (5-Pin DIN MIDI ONLY):**
+  1. Connect a **5-pin DIN MIDI** cable from your MIDI interface's **MIDI OUT** to the X-Station's **5-pin DIN MIDI IN**.
+  2. With the X-Station powered OFF, hold down **`STEREO` + `INPUT` + `PHANTOM`** simultaneously while powering ON.
+  3. Select your **external MIDI interface** in the MIDI Output dropdown and transmit the `.syx`.
+  - **Note:** The `STEREO` + `INPUT` + `PHANTOM` power-on button combo **only works over the 5-pin DIN MIDI port — it does NOT work over USB MIDI.**
+
+> **CRITICAL — Failed Flash / Failed Boot Recovery Warning:**  
+> If a firmware flash fails mid-transfer or the X-Station fails to boot, the normal UI (`GLOBAL` → `New OS from USB...`) will be inaccessible. In that event, holding **`STEREO` + `INPUT` + `PHANTOM`** during power-on is the **only** way to re-flash firmware — and because that hardware bootloader **only accepts 5-pin DIN MIDI**, you **must have a 5-pin DIN MIDI interface/cable** to recover.
+
+> **Preset Compatibility & Backup Reminder:**  
+> All old / stock factory presets will **not** sound the same on X-OS — start fresh from **Init patches** or use **premade X-OS compatible presets**. Always back up your user patches first and keep your original factory `XS3003 OS.syx` safe so you can revert at any time.
+
+---
+
 ## Developer & Build Guide
 
 ### 1. Run Automated Verification Suites
@@ -86,7 +123,9 @@ The packer verifies that the assembled DSP image fits within the `3,660`-word sl
 ### 3. Customizing Assembly or LCD Wave Labels
 - **DSP Modules:** Edit modular assembly files in `src/inc/` (`osc_engine.inc`, `filter_zdf.inc`, `voice_ctrl.inc`, `fx_dist.inc`, `fx_eq.inc`, `defs.inc`). `build_and_pack.py` prints a per-file P-word budget on every build.
 - **LCD Wave Labels:** Edit `config/lcd_overrides.json` (enforces strict ASCII length and null-terminator preservation).
-- **Flashing to Hardware:** Put your X-Station into OS Receive mode (hold `GLOBAL` + `TEMPLATE` while powering on, or follow the standard Novation OS update procedure) and transmit `dist/xstation_xos.syx` via MIDI-OX / SysEx Librarian at standard MIDI speed.
+- **Flashing to Hardware:** Either use `patcher/xos_patcher.py` (or the standalone `.exe`) or transmit `dist/xstation_xos.syx` via MIDI-OX / SysEx Librarian:
+  - **USB MIDI (powered on):** Press `GLOBAL` and scroll to **`New OS from USB...`**, then send over the `XStation` USB MIDI port.
+  - **5-Pin DIN Bootloader / Recovery (powered off):** Hold **`STEREO` + `INPUT` + `PHANTOM`** while powering ON, then send over **5-pin DIN MIDI** (this combo does **not** work over USB MIDI, and is the **only** recovery path if a flash fails or the unit won't boot).
 
 ---
 
