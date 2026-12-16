@@ -68,24 +68,37 @@ To build a flashable `.syx` image for your hardware, you must supply your own le
 
 ---
 
-## Quick Start — GUI Firmware Patcher & MIDI Flasher (Recommended)
+## How to Patch & Install X-OS
 
-You can patch your factory `XS3003 OS.syx` and flash your X-Station directly over **USB MIDI** or a **5-pin DIN MIDI interface** using the Tkinter GUI in [`patcher/`](patcher/) (Python 3.10+ standard library only — zero pip dependencies on Windows, or build a self-contained `.exe` so end-users don't need Python installed):
+There are **two ways** to patch your factory `XS3003 OS.syx` into X-OS — both produce the exact same bit-for-bit verified `.syx` firmware:
 
+| Method | Best For | Requirements |
+|---|---|---|
+| **Option 1: GUI Firmware Patcher & MIDI Flasher** (`X-Station-XOS-Patcher_v<VERSION>.exe` or `patcher/xos_patcher.py`) | **Most users** — all-in-one GUI to pick your factory `.syx`, patch it, and flash over USB MIDI or 5-pin DIN MIDI | **Standalone `.exe` (GitHub Releases):** None (no Python needed!)<br>**From source:** Python 3.10+ (stdlib only) |
+| **Option 2: Command-Line Build Scripts** (`scripts/build_and_pack.py`) | **Developers & custom DSP/LCD builds** — assemble, test, and pack `.syx` from the terminal (plus optional Ghidra verification) | Python 3.10+ (stdlib only); optional Ghidra + MIDI-OX / SysEx Librarian |
+
+---
+
+### Option 1 — GUI Firmware Patcher & MIDI Flasher (Recommended)
+
+The GUI patcher lives in [`patcher/`](patcher/) and handles everything in one window: validating your factory `XS3003 OS.syx`, assembling and patching X-OS locally, verifying all SysEx checksums via a full round-trip, and sending the firmware directly to your X-Station over **USB MIDI** or a **5-pin DIN MIDI interface**.
+
+- **Easiest (Windows — No Python Required):** Download **`X-Station-XOS-Patcher_v<VERSION>.exe`** from the GitHub **Releases** page and double-click it.
+- **Run from Source (or Build the `.exe` Yourself):**
 ```powershell
-# Run directly from Python source
+# Run directly from Python source (zero pip dependencies on Windows)
 python patcher/xos_patcher.py
 
-# Or build a standalone single-file Windows .exe (requires PyInstaller)
+# Or build the standalone single-file Windows .exe yourself (requires PyInstaller)
 python patcher/build_exe.py
 # -> patcher/dist/X-Station-XOS-Patcher_v<VERSION>.exe
 ```
 
 1. **Step 1:** Browse to your legally obtained factory `XS3003 OS.syx` (validates stock OS 3.0.03 checksums).
-2. **Step 2:** Click **Patch Firmware** to assemble the clean-room DSP56367 engine, inject LCD overrides & version tags, and run full round-trip SysEx verification.
+2. **Step 2:** Click **Patch Firmware** to assemble the clean-room DSP56367 engine, inject LCD overrides & version tags, save the verified `.syx`, and run full round-trip SysEx verification.
 3. **Step 3:** Put your X-Station into OS Update / Flash mode using one of the two methods below, select **`XStation`** (USB MIDI) or your **5-pin DIN MIDI interface** from the dropdown, confirm the disclaimers, and click **Send Firmware to X-Station**.
 
-### How to Enter X-Station OS Flash Mode (USB vs. 5-Pin DIN)
+#### How to Enter X-Station OS Flash Mode (USB vs. 5-Pin DIN)
 
 - **Method 1 — USB MIDI Update (Synth Powered ON Normally):**
   1. Power ON your X-Station normally and connect it via USB.
@@ -105,9 +118,9 @@ python patcher/build_exe.py
 
 ---
 
-## Developer & Build Guide
+### Option 2 — Command-Line Build Scripts (Developer & Build Guide)
 
-### 1. Run Automated Verification Suites
+#### 1. Run Automated Verification Suites
 ```powershell
 # Verify custom DSP56367 assembler encodings (bit-exact against DSP56300 spec)
 python scripts/test_asm56367.py
@@ -116,7 +129,7 @@ python scripts/test_asm56367.py
 python scripts/dsp_sim.py --check
 ```
 
-### 2. Assemble & Pack Flashable Firmware (`.syx`)
+#### 2. Assemble & Pack Flashable Firmware (`.syx`)
 Place your stock `XS3003 OS.syx` in the repository root, then run:
 ```powershell
 # Assemble src/main.asm, inject Stage 2 DSP image, apply LCD overrides, and pack .syx
@@ -127,7 +140,7 @@ python scripts/build_and_pack.py --verify-ghidra -o dist/xstation_xos.syx
 ```
 The packer verifies that the assembled DSP image fits within the `3,660`-word slot, validates all per-packet and grand SysEx checksums via a full unpack round-trip, and writes the flashable SysEx file to `dist/xstation_xos.syx`.
 
-### 3. Customizing Assembly or LCD Wave Labels
+#### 3. Customizing Assembly or LCD Wave Labels
 - **DSP Modules:** Edit modular assembly files in `src/inc/` (`osc_engine.inc`, `filter_zdf.inc`, `voice_ctrl.inc`, `fx_dist.inc`, `fx_eq.inc`, `defs.inc`). `build_and_pack.py` prints a per-file P-word budget on every build.
 - **LCD Wave Labels:** Edit `config/lcd_overrides.json` (enforces strict ASCII length and null-terminator preservation).
 - **Flashing to Hardware:** Either use `patcher/xos_patcher.py` (or the standalone `.exe`) or transmit `dist/xstation_xos.syx` via MIDI-OX / SysEx Librarian:
