@@ -57,8 +57,15 @@ The [`VERSION`](../VERSION) file at the root of `Cleanroom/` holds the current s
    - **Never** update [`CHANGELOG.md`](../CHANGELOG.md) for intermediate `dev` test builds.
    - Only after physical hardware sign-off, add a consolidated release entry to `CHANGELOG.md` (and refresh `README.md` / `docs/ARCHITECTURE.md` / `docs/session_handoff.md` as needed) right before merging `dev` into `main`.
 6. **Merge & Push Clean `Cleanroom/` Split to `x-os` (`main`) ONLY After Hardware Sign-Off:**
-   - Once hardware-verified, merge `dev` into `main` and push the clean subtree split from the repository root (parent of `Cleanroom/`) to `x-os` `main` (`https://github.com/Trancsfict8/Novation-Xstation-X-OS.git`), verifying that zero proprietary files (`XS3003 OS.syx`, `Microsoft/`, `dist/*.syx`, `build/*`) exist in the split history:
+   - Once hardware-verified, merge `dev` into `main` and push the clean subtree split from the repository root (parent of `Cleanroom/`) to `x-os` `main` (`https://github.com/Trancsfict8/Novation-Xstation-X-OS.git`), verifying that zero proprietary files (`XS3003 OS.syx`, `Microsoft/`, `dist/*.syx`, `build/*`, `patcher/dist/*.exe`) exist in the split history:
      ```powershell
      git subtree split --prefix=Cleanroom -b x-os-public
      git push x-os x-os-public:main
      ```
+7. **Build & Publish Matching Standalone Patcher `.exe` for Every `main` Release:**
+   - Because the standalone `--onefile` patcher bundles `VERSION`, `config/lcd_overrides.json`, and `src/`, **every new hardware-verified `main` version MUST also get a freshly built, matching versioned patcher executable**:
+     ```powershell
+     python patcher/build_exe.py
+     # -> patcher/dist/X-Station-XOS-Patcher_v<VERSION>.exe
+     ```
+   - Verify the standalone `.exe` in an isolated folder (`--self-test` produces a byte-identical `.syx` to `dist/xstation_xos_v<VERSION>.syx`) and upload **`X-Station-XOS-Patcher_v<VERSION>.exe`** to the corresponding **`v<VERSION>`** GitHub Release on `Novation-Xstation-X-OS` (never commit `.exe` binaries to git).

@@ -74,7 +74,7 @@ There are **two ways** to patch your factory `XS3003 OS.syx` into X-OS — both 
 
 | Method | Best For | Requirements |
 |---|---|---|
-| **Option 1: GUI Firmware Patcher & MIDI Flasher** (`X-Station-XOS-Patcher_v<VERSION>.exe` or `patcher/xos_patcher.py`) | **Most users** — all-in-one GUI to pick your factory `.syx`, patch it, and flash over USB MIDI or 5-pin DIN MIDI | **Standalone `.exe` (GitHub Releases):** None (no Python needed!)<br>**From source:** Python 3.10+ (stdlib only) |
+| **Option 1: GUI Firmware Patcher & MIDI Flasher** (`X-Station-XOS-Patcher_v<VERSION>.exe` or `patcher/xos_patcher.py`) | **Most users** — all-in-one GUI to pick your factory `.syx`, patch it, and flash over USB MIDI or 5-pin DIN MIDI | **Pre-built `.exe` ([GitHub Releases](https://github.com/Trancsfict8/Novation-Xstation-X-OS/releases)):** None (no Python needed!)<br>**From source:** Python 3.10+ (stdlib only) |
 | **Option 2: Command-Line Build Scripts** (`scripts/build_and_pack.py`) | **Developers & custom DSP/LCD builds** — assemble, test, and pack `.syx` from the terminal (plus optional Ghidra verification) | Python 3.10+ (stdlib only); optional Ghidra + MIDI-OX / SysEx Librarian |
 
 ---
@@ -83,7 +83,7 @@ There are **two ways** to patch your factory `XS3003 OS.syx` into X-OS — both 
 
 The GUI patcher lives in [`patcher/`](patcher/) and handles everything in one window: validating your factory `XS3003 OS.syx`, assembling and patching X-OS locally, verifying all SysEx checksums via a full round-trip, and sending the firmware directly to your X-Station over **USB MIDI** or a **5-pin DIN MIDI interface**.
 
-- **Easiest (Windows — No Python Required):** Download **`X-Station-XOS-Patcher_v<VERSION>.exe`** from the GitHub **Releases** page and double-click it.
+- **Easiest (Windows — No Python Required):** Check the **[GitHub Releases](https://github.com/Trancsfict8/Novation-Xstation-X-OS/releases)** page to download the pre-built standalone **`X-Station-XOS-Patcher_v<VERSION>.exe`** for the latest release and double-click it.
 - **Run from Source (or Build the `.exe` Yourself):**
 ```powershell
 # Run directly from Python source (zero pip dependencies on Windows)
