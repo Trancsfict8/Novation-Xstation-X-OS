@@ -1,9 +1,9 @@
-# Session Handoff — Novation X-Station X-OS v1.3.1 (Stage-Verified on `dev`, Pending Hardware Test)
+# Session Handoff — Novation X-Station X-OS v1.3.1 (Hardware-Verified & Released on `main`)
 
-**Date:** 2026-12-15  
-**Status:** **BUILT, GHIDRA-VERIFIED & EMU-BENCHMARKED ON `dev`** *(pending physical X-Station hardware verification before merging to `main` / pushing to `x-os`)*  
-**Previous Hardware-Verified Release (`main`):** `v1.2.2` (commit `7291811`, Grand Checksum `0x0394849A6`)  
-**Current Flash Test Artifact (`dev`):** `dist/xstation_xos_v1.3.1.syx` (Grand Checksum **`0x0392F0143`**, SysEx Tag **`00 0b 01 00 00`** → hardware flash screen **`RCVE 1.3.01`**, Global screen **`XStation XOS` / `1.3.1`**)
+**Date:** 2026-12-16  
+**Status:** **HARDWARE-VERIFIED ON PHYSICAL X-STATION & RELEASED TO `main` / `x-os`**  
+**Current Hardware-Verified Release (`main`):** `v1.3.1` (Grand Checksum **`0x0392F0143`**, SysEx Tag **`00 0b 01 00 00`** → hardware flash screen **`RCVE 1.3.01`**, Global screen **`XStation XOS` / `1.3.1`**)  
+**Previous Hardware-Verified Release (`main`):** `v1.2.2` (commit `7291811`, Grand Checksum `0x0394849A6`)
 
 ---
 
@@ -126,10 +126,7 @@
 
 ---
 
-## 4. Hardware Verification Gate (`v1.3.1` — Pending Physical Hardware Test)
-- **Flash Test Artifact:** **`dist/xstation_xos_v1.3.1.syx`** (Grand Checksum `0x0392F0143`, SysEx tag `00 0b 01 00 00` → `RCVE 1.3.01`, Global `XStation XOS` / `1.3.1`):
-  1. Clean boot (`RCVE 1.3.01`, Global `XStation XOS` / `1.3.1`) and zero overruns.
-  2. Wave 8 **`SSAW7`**: thick, stacked 7-saw unison at `PW = 0` (`+1.3 dB` boost, zero beating), immediate full-strength side saws on subtle detune across the bottom 70% of the PW knob (`0.20*u + 0.80*u^8` JP-8000 concave curve), full `±11%` rave spread at `PW = 127`, seamless ~188 Hz naive/mipmap crossover, and intact `VIRUS SAW` (Wave 9) across Osc 1/2/3.
-  3. Reverb FX page displays **`Dist Mix    :`** (`0..127`), **`Dst Type:`**, and **`Dst Level:`** together; `Dist Mix = 0` cleanly True-Bypasses Distortion, `50%` blends dry+wet with zero comb filtering, and `127` outputs 100% wet across all 4 modes (`Tube` / `H-Clip` / `Rectif` / `SRR`).
-  4. Verify 8-voice Single `SSAW7` + 24 dB NL + Dist + Mix + EQ and Dual `SSAW7` chords (`vc_cpu_guard` 78%/87%) on physical silicon for zero crackles/overruns.
-- **Next Steps After Hardware Sign-Off:** Update `CHANGELOG.md`, `README.md`, `docs/ARCHITECTURE.md`, merge `dev` → `main`, and push the clean `Cleanroom/` subtree split to `x-os` `main`.
+## 4. Hardware Verification Sign-Off (`v1.3.1` — PASSED)
+- **Verified Hardware Artifact:** **`dist/xstation_xos_v1.3.1.syx`** (Grand Checksum `0x0392F0143`, SysEx tag `00 0b 01 00 00` → `RCVE 1.3.01`, Global `XStation XOS` / `1.3.1`) — **Hardware-verified and released to `main` & `x-os` `main`!**
+- **Future Candidate Ideas (Optional, `22w` P-RAM free):**
+  - Optionally raise `oss_hpf` (`base_inc >> 2` → closer to `f0`) if tighter JP-8000 fundamental sub-rolloff is desired in a future release.

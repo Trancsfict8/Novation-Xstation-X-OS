@@ -25,7 +25,7 @@ flowchart LR
 
 ## 2. Memory Map & Resource Budget
 
-### P-RAM Layout (`3,657 / 3,660` Words — `99.9%` Used, `3` Words Free — v1.2.2)
+### P-RAM Layout (`3,638 / 3,660` Words — `99.4%` Used, `22` Words Free — v1.3.1)
 The stock H8S bootloader loads up to `3,660` 24-bit words starting at `P:$0000`. Because `M_IPRP = $000001` and only the ESAI Transmit Last Slot interrupt (`P:$003E`, `TLIE`) is enabled, both unused flash-backed IVT pockets (`P:$0004..$003D` = 58 words and `P:$0040..$00FF` = 192 words) are fully utilized with `0` undecoded Ghidra words.
 
 | Region / Module | P-Words | Address Range / Role |
@@ -35,21 +35,22 @@ The stock H8S bootloader loads up to `3,660` 24-bit words starting at `P:$0000`.
 | `src/inc/hw_init.inc` | 201 | PLL, AAR0/1, ping-pong DMA0..4, ESAI, CODEC SPI, boot Sine LUT & EQ consts |
 | `src/inc/hi08.inc` | 49 | Boot handshake (`HF3`, `Y:$0FFF`, `Y:$002C`, `Y:$002B`), `hi08_poll` |
 | `src/inc/audio_io.inc` | 224 | Minimal `audio_isr` (~2.1% est. silicon), ESAI TX0/1/2 + DAX, LEDs (`bclr x:<<M_PRRC`) |
-| `src/inc/voice_ctrl.inc` | 1,092 | `fs/16` control, ADSRs, 32 LFOs (`SMTH RAND`, Delay/Fade/Mode), Mixer Mods, CPU Guard, Spread, ZDF ctrl |
-| `src/inc/osc_engine.inc` | 1,015 | 17 `DO #$10` oscillator kernels, Flat-Top mipmaps, JP-8000 mix law |
+| `src/inc/voice_ctrl.inc` | 1,119 | `fs/16` control, ADSRs, 32 LFOs (`SMTH RAND`, Delay/Fade/Mode), Mixer Mods, CPU Guard, Spread, ZDF ctrl, JP-8000 concave `SSAW7` curve |
+| `src/inc/osc_engine.inc` | 947 | 17 `DO #$10` oscillator kernels, loop-inverted 7-saw `SSAW7`, Flat-Top mipmaps |
 | `src/inc/filter_zdf.inc` | 210 | 24 dB Roland/Prophet ZDF Ladder + 12 dB Cytomic TPT SVF + Wide-Open LP Bypass |
 | `src/inc/voice_audio.inc` | 267 | 8-voice `DO #$10` block render, ZDF hook, stereo L/R amp ramp |
-| `src/inc/fx_dist.inc` | 328 | 4-Mode 2× OS (96 kHz) Stereo Distortion (`Tube`/`H-Clip`/`Rectif`/`SRR`), `Dst Type:` & last-touched `Dst Level:`, DC Blocker |
-| **Total Span (incl. `2`w reset gap `$0002..$0003`)** | **3,657** | **`3`w free in Main Tail (`P:$0E49..$0E4B`), `0` undecoded Ghidra words** |
+| `src/inc/fx_dist.inc` | 350 | 4-Mode 2× OS (96 kHz) Stereo Distortion (`Tube`/`H-Clip`/`Rectif`/`SRR`), 3.0-smp phase-aligned `Dist Mix`, `Dst Type:`, last-touched `Dst Level:`, DC Blocker |
+| **Total Span (incl. `2`w reset gap `$0002..$0003`)** | **3,638** | **`22`w free in Main Tail (`P:$0E36..$0E4B`), `0` undecoded Ghidra words** |
 
 ### Internal X-RAM (`X:$0000..$2BFF` — Silicon Ceiling `X:$2BFF`)
 - `X:$0000..$051D`: Stock H8S parameter mirror (8 voices at `X:$002E + v*$64`, Part 1 Synth FX at `X:$04E2..$051D`).
 - `X:$1000..$13FF`: Boot-generated 1,024-word Sine LUT (`±0.5` Q23).
 - `X:$1400..$1BFF`: Boot-generated 8-band × 256-sample Flat-Top Clean Saw mipmap (`X_MIP_CLEAN`), shared by Supersaw and Virus Fat Saw.
 - `X:$1C00..$1C3F`: 16-sample block scratch (`X_OSC_BUF`, `X_OSC2_BUF`, `X_SYNC_TM`, `X_PH_BUF`).
-- `X:$2000..$21FF`: Per-voice hot audio state (`8 voices × $40` words: 3 unified 8-word osc blocks, amp/pan ramps, Supersaw/FatSaw phases, ZDF integrator states & hoisted coefficients, LFO S&H latches).
+- `X:$2000..$21FF`: Per-voice hot audio state (`8 voices × $40` words: 3 unified 8-word osc blocks, amp/pan ramps, contiguous Virus FatSaw phases `+$20..+$25`, `8w`/voice free `+$26..+$2D`, ZDF integrator states & hoisted coefficients, LFO S&H latches).
 - `X:$2200..$2204`: Boot-initialized 3-Band TPT EQ constants (`X_EQ_CONSTS`, 5 words).
-- `X:$2205..$2BFF`: **2,555 words free** 0-wait internal X-RAM.
+- `X:$2210..$228F`: Dedicated 7-Saw Supersaw phase + HPF state (`X_SS_PH_BASE`, `8 voices × $10` words: Osc 1 `PH0..6`+`HPF`, Osc 2 `PH0..6`+`HPF`).
+- `X:$2290..$2BFF`: **2,416 words free** 0-wait internal X-RAM (`+ 11w` at `$2205..$220F`).
 
 ### Internal Y-RAM (`Y:$0000..$1BFF`) & External SRAM (`X:$040000..$07FFFF`)
 - `Y:$0010..$002A`: Zero-page single-cycle scratch (`Y_TMP0..Y_TMP9`, 7-word `audio_isr` save area `Y:$0022..$0028`, DMA/DAX/LED counters).
@@ -66,12 +67,14 @@ The stock H8S bootloader loads up to `3,660` 24-bit words starting at `P:$0000`.
 ### `DSP56300Emu` CPU Baseline (`×1.36` Est. Silicon @ 48 kHz = `3,625` cyc/sample)
 | Scenario | Est. Cycles / Sample | CPU Load @ 48 kHz |
 |---|---:|---:|
-| Idle (0v, FX off) | `114.7` | `4.30%` |
-| 8v SSAW5 (mipmap) + Wide-Open LP Bypass (`fc=127, res=0, drv=0`) | `1,134.8` | `42.57%` (`-29.21%` vs 24 dB) |
-| 8v SSAW5 (mipmap) + 12 dB SVF Lin | `1,452.8` | `54.50%` |
-| 8v SSAW5 (mipmap) + 24 dB Lad NL + Dist + EQ | `2,275.8` | `85.38%` |
-| FX Only: 2× OS Distortion (`Tube` / `H-Clip` / `Rectif` / `SRR`) | `212.2 / 192.5 / 236.7 / 180.4` | `7.96% / 7.22% / 8.88% / 6.77%` |
-| FX Only: 3-Band TPT EQ | `117.8` | `4.42%` |
+| Idle (0v, FX off) | `117.2` | `4.40%` |
+| 8v Single `SSAW7` (mip) + Wide-Open LP Bypass (`fc=127, res=0, drv=0`) | `1,222.6` | `45.87%` |
+| 8v Single `SSAW7` (mip) + 12 dB SVF Lin | `1,539.1` | `57.74%` |
+| 8v Single `SSAW7` (mip) + 24 dB Lad NL + Dist(Tube)+Mix+EQ | `2,376.5` | `89.16%` |
+| 8v Dual `SSAW7` (mip) + Wide-Open LP Bypass | `1,828.9` | `68.62%` |
+| FX Only: 2× OS Distortion + Mix (`Tube` / `H-Clip` / `Rectif` / `SRR`) | `222.4 / 202.7 / 246.9 / 194.8` | `8.34% / 7.60% / 9.26% / 7.31%` |
+| FX Only: Dist Mix == 0 True Bypass | `4.4` | `0.17%` |
+| FX Only: 3-Band TPT EQ | `119.4` | `4.48%` |
 
 ---
 
@@ -93,7 +96,7 @@ All 17 waveforms (`0..16`) execute as branchless `DO #$10` block kernels via an 
 
 - **VA Core (`0..3`):** Linear-interpolated Sine (`X_SINE_LUT`), PolyBLAMP Phase-Tilt Triangle, PolyBLEP Clean Digisaw (5-cycle `1/inc` via `Y:$0800`), and dual-edge PolyBLEP Variable PWM (5%–95%).
 - **Colored Noise (`4..7`):** 24-bit Galois LFSR (`$E10000`) with White / HP / BP / HBP modes.
-- **JP-8000 5-Saw Supersaw (`8`, Osc 1 & 2):** Asymmetric detune ratios (`Y_SS_RATIOS`) with hoisted **JP-8000 mix law** (`center = 0.75 - 0.45*u`, `side = 0.06 + 0.23*u`) and 1-pole fundamental HPF.
+- **JP-8000 7-Saw Supersaw (`8`, `SSAW7`, Osc 1 & 2):** Loop-inverted nested `DO #$07` over a pipelined 6-cycle `DO #$0F` mipmap inner loop and 4-cycle `DO #$10` `< 187.5 Hz` naive-saw bypass (`X_SS_PH_BASE = $2210..$228F`), restoring all 7 asymmetric JP-8000 detune ratios (`Y_SS_RATIOS`), true `0.00%..100%` concave detune curve (`det(u) = 0.20*u + 0.80*u^8`), fixed equal JP-8000 high-mix law (`0.28` mipmap / `0.14` naive, 0-clip peak `<= 0.980`), non-uniform quadratic phase stagger (`[0.00, 0.07, 0.46, 0.17, 0.20, 0.55, 0.22]` cyc for `+1.34 dB` stacked unison), and in-place 1-pole fundamental HPF.
 - **Virus TI-Style Fat Saw (`9`):** Dual slowly-beating detuned saw oscillators (`0.15..0.48 Hz` across PW) with subtle DC-compensated parabolic ramp tilt.
 - **Flat-Top (Top-20%) Mipmaps & `< 187.5 Hz` Naive Bypass:** Both Wave 8 and Wave 9 run naive sawtooth below `187.5 Hz` (`inc < $010000`) and switch seamlessly to `X_MIP_CLEAN` at/above `187.5 Hz` using tightened octave-switch thresholds `band = clamp(clb(1.5 * inc) + 6, 0, 7)` (6–20 kHz crossover delta `< 0.18 dB`, zero Gibbs overshoot).
 - **Modern Synthesis (`10..16`):** West-Coast Wavefolder (`10`), 2-op Thru-Zero Linear FM (`11`), and 5 Morphing Spectral Wavetables (`12..16`: Glass, Vocal, Brass, Metal, Acid).
@@ -119,15 +122,15 @@ Runs in-place on `Y_MIX_BUF_L/R[16]` in **`+12 dB Boost → 4-Mode Distortion �
 
 1. **Pre-FX `+12 dB` Synth Bus Boost (`synth_bus_boost` in `fx_eq.inc`):**
    - Applies clean `×4` (`+12 dB`) saturating makeup gain to the summed polyphonic stereo bus prior to FX so dry/un-distorted patches sit at strong nominal output level.
-2. **4-Mode 2× Oversampled (96 kHz) Stereo Distortion (`fx_dist.inc`):**
-   - **Parameters:** `X:$04EB` (`Distort Level`), `X:$0500` (Reverb Page 2 Line 2 **`Dst Level:`** duplicate amount with **last-touched handoff** in `Y:$11B6..$11B9`), `X:$050C` (Reverb Page 2 Line 1 **`Dst Type:`** 4-mode selector, HI08 `er1 >> 8` thresholds `$000340 / $0004A0 / $000620 / $000820`), `X:$04EC` (Mod Wheel depth), `X:$04ED` (Compensation), `X:$04F1` (Output Level `-24..+12 dB`).
-   - **Oversampling:** Exact linear-phase 4-tap symmetric halfband FIR upsampler (`9/16, -1/16`) and phase-aligned downsampler (`1/2, 9/32, -1/32`, centered on `we2` at `t = n - 3.0`), suppressing 7 kHz → 13 kHz foldback aliasing by **15.9 dB** vs 1×.
+2. **4-Mode 2× Oversampled (96 kHz) Stereo Distortion + Parallel Dry/Wet Mix (`fx_dist.inc`):**
+   - **Parameters:** `X:$04EB` (`Distort Level`), `X:$04FE` (Reverb Page 1 **`Dist Mix    :`** `0..127` Dry/Wet blend), `X:$0500` (Reverb Page 2 Line 2 **`Dst Level:`** duplicate amount with **last-touched handoff** in `Y:$11B6..$11B9`), `X:$050C` (Reverb Page 2 Line 1 **`Dst Type:`** 4-mode selector, HI08 `er1 >> 8` thresholds `$000340 / $0004A0 / $000620 / $000820`), `X:$04EC` (Mod Wheel depth), `X:$04ED` (Compensation), `X:$04F1` (Output Level `-24..+12 dB`).
+   - **Oversampling & Phase-Aligned Blend:** Exact linear-phase 4-tap symmetric halfband FIR upsampler (`9/16, -1/16`) and phase-aligned downsampler (`1/2, 9/32, -1/32`, centered on `we2` at `t = n - 3.0`), suppressing 7 kHz → 13 kHz foldback aliasing by **15.9 dB** vs 1×. Captures `x[n-3]` directly from the upsample ring (`Y_TMP6`) for an exact 3.0-sample phase-aligned Dry/Wet mix (zero comb filtering, zero extra RAM).
    - **4 Modes:**
      - **`Tube` (Slot 0; Slots 4–5 `--` aliased):** Asymmetric triode/diode soft-clipper (`1×..1,024×` drive, tail-calling shared `fz_sat`).
      - **`H-Clip` (Slot 1):** Tight symmetric diode/fuzz rail clamp (`±0.75 Q23`).
      - **`Rectif` (Slot 2):** Virus-style full-wave rectifier (`abs(x)` with `1×..16×` scaled drive + 15 Hz DC blocker).
      - **`SRR` (Slot 3):** Drive-scaled 96 kHz sample-and-hold decimator (`48 kHz → 375 Hz`, L/R state in `Y:$11B2..$11B5`, unity-level comp bypass).
-   - **True Bypass:** `0` audio-rate cycles when active Distortion Level == `0` & `Output Level == 0 dB`.
+   - **True Bypass:** `0` audio-rate cycles (`4.4 cyc/s` check) when `(Dist Level == 0 || Dist Mix == 0)` & `Output Level == 0 dB`.
 3. **Stock-Layout 3-Band Stereo TPT EQ (`fx_eq.inc`, `P:$0040..$00FF`):**
    - **Parameters:** `X:$04F2` (**Bass**, 200 Hz 1-pole TPT Low Shelf), `X:$04F3` (**Treble**, 5.6 kHz 1-pole TPT High Shelf), `X:$04F4` (**Mid**, 2.0 kHz `Q=1.0` Cytomic TPT SVF Bell).
    - **Design:** Compact block-rate (`fs/16`) gain calculation (`-12 dB` cut / `+9.5 dB` boost) using boot-initialized `X_EQ_CONSTS`, full 56-bit accumulator combine, unconditional TPT stability, and **True Bypass** (`0` cycles) when all 3 bands are centered (`0 dB`).
