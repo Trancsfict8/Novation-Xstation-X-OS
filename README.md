@@ -71,7 +71,7 @@ python patcher/xos_patcher.py
 
 # Or build a standalone single-file Windows .exe (requires PyInstaller)
 python patcher/build_exe.py
-# -> patcher/dist/X-Station-XOS-Patcher.exe
+# -> patcher/dist/X-Station-XOS-Patcher_v<VERSION>.exe
 ```
 
 1. **Step 1:** Browse to your legally obtained factory `XS3003 OS.syx` (validates stock OS 3.0.03 checksums).

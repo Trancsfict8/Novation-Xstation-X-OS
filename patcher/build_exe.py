@@ -10,7 +10,7 @@ Bundles ONLY 100% clean-room assets:
   - patcher/ + scripts/ Python modules
 
 Output:
-  patcher/dist/X-Station-XOS-Patcher.exe
+  patcher/dist/X-Station-XOS-Patcher_v<VERSION>.exe
 All PyInstaller build clutter (.spec, work files) stays inside patcher/build/ (git-ignored).
 """
 
@@ -29,7 +29,7 @@ SCRIPTS_DIR = CLEANROOM_ROOT / "scripts"
 def main() -> None:
     version_file = CLEANROOM_ROOT / "VERSION"
     ver_str = version_file.read_text(encoding="utf-8").strip()
-    exe_name = "X-Station-XOS-Patcher"
+    exe_name = f"X-Station-XOS-Patcher_v{ver_str}"
 
     dist_dir = PATCHER_DIR / "dist"
     work_dir = PATCHER_DIR / "build"
