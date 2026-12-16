@@ -1077,6 +1077,8 @@ vcf_12_r_ok:
 
 ; -----------------------------------------------------------------------------
 ; Precompute 7 Asymmetric Detuned Phase Increments into Y_SS_INC_BASE+v*16+(r6-r5)
+; Uses true [0.00..1.00] rescaling of ±0.90 OSC_PW + JP-8000 concave detune curve:
+;   det(u) = 0.20*u + 0.80*u^8 (0.00% @ min -> 1.13% @ 50% -> 3.24% @ 80% -> 11.0% @ max)
 ; Inputs:  r5 = X_VSTATE voice base, r6 = Osc 1 or Osc 2 block, Y_TMP4 = voice v
 ; -----------------------------------------------------------------------------
 vc_calc_ss_incs:
@@ -1090,11 +1092,30 @@ vc_calc_ss_incs:
         add     b,a
         move    a1,r1
         move    x:(r6+OSC_INC),x1
+        ; Rescale OSC_PW ([-0.90..+0.90]) -> true u in [0.00..1.00]:
+        ;   a = max(0, (OSC_PW >> 1) + 0.45), u = sat(a * 1.125)
         move    x:(r6+OSC_PW),a
         asr     a
-        add     #>$400000,a
+        add     #>$39999a,a             ; +0.45 -> exact 0.000 at min PW (-0.90)!
+        tst     a
+        clr     a ifmi
+        tfr     a,b
+        asr     #$03,b,b
+        add     b,a                     ; u = sat(a + a/8) in [0.00..1.00]
+        move    a,y0                    ; y0 = u
+        ; JP-8000 concave detune curve: det(u) = 0.20*u + 0.80*u^8
+        mpy     y0,y0,a                 ; u^2
         move    a,x0
-        mpy     x1,x0,a                 ; a = base_inc * det_amt
+        mpy     x0,x0,a                 ; u^4
+        move    a,x0
+        mpy     x0,x0,a                 ; u^8
+        move    a,x0
+        move    #>$666666,y1            ; 0.80 Q23
+        mpy     x0,y1,a                 ; 0.80 * u^8
+        move    #>$19999a,y1            ; 0.20 Q23
+        mac     y0,y1,a                 ; det = 0.20*u + 0.80*u^8
+        move    a,x0
+        mpy     x1,x0,a                 ; a = base_inc * det
         move    #>Y_SS_RATIOS,r2
         move    a,y0
         nop

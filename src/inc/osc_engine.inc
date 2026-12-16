@@ -383,10 +383,11 @@ ow7_end:
 ; Wave 8: Loop-Inverted 7-Saw Supersaw (SSAW7: DO #$07 x Pipelined DO #$10)
 ;   - Outer hardware DO #$07 over 7 saws (1 center + 6 JP-8000 sidebands)
 ;     accumulating directly into destination X:(r3)[16] (X_OSC_BUF / X_OSC2_BUF).
-;   - Balanced 0-clip JP-8000 Mix Law (rebalanced for 6 sideband dominance):
-;       center_gain = 0.80 - 0.58*u  (0.77 @ min -> 0.51 @ mid -> 0.25 @ max)
-;       side_gain   = 0.03 + 0.27*u  (0.044 @ min -> 0.165 @ mid -> 0.286 @ max)
-;       -> 88.8% (+9.0 dB) sideband energy share @ max, worst-case peak 0.984!
+;   - Fixed Equal JP-8000 High-Mix Law (all 7 saws always full-strength across
+;     the entire PW/Detune sweep -> lush subtle detune, zero mid-sweep dip, and
+;     +1.3 dB stacked unison at 0% detune with non-uniform phases!):
+;       gain = 0.28 ($23D70A) on ±0.5 mipmap / 0.14 ($11EB85) on ±1.0 naive saw
+;       -> worst-case coherent peak 7 * 0.5 * 0.28 = 0.980 < 1.0 (0-clip!).
 ;   - inc < $010000 (< 187.5 Hz @ 48k): 4-cyc/sample naive-saw bypass (full 24k bite).
 ;   - inc >= $010000: 6-cyc/sample pipelined DO #$0F + epilogue reading X_MIP_CLEAN.
 ;   - In-place 1-pole sub-fundamental HPF directly on X:(r3)[16].
@@ -409,23 +410,6 @@ osc_w8_supersaw:
         add     #>X_SS_PH_BASE,b
         move    b1,r0
 
-        ; Hoisted Balanced JP-8000 7-Saw Mix Law (computed ONCE per block from PW y1!):
-        ;   u = (y1 >> 1) + 0.5 in [0.05..0.95]
-        ;   center_gain = 0.80 - 0.58*u  ($666666 - $4A3D71*u)
-        ;   side_gain   = 0.03 + 0.27*u  ($03D70A + $228F5C*u)
-        move    y1,a
-        asr     a
-        add     #>$400000,a
-        move    a,x0
-        move    #>$666666,a                ; 0.80 Q23
-        move    #>$4a3d71,y0               ; 0.58 Q23
-        mac     -x0,y0,a
-        move    a,y:<Y_TMP7                ; Y_TMP7 = center_gain (±0.5 mipmap scale)
-        move    #>$03d70a,a                ; 0.03 Q23
-        move    #>$228f5c,y0               ; 0.27 Q23
-        mac     x0,y0,a
-        move    a,y:<Y_TMP8                ; Y_TMP8 = side_gain (±0.5 mipmap scale)
-
         ; Clear 16-sample destination accumulator X:(r3)[0..15] (X_OSC_BUF or X_OSC2_BUF)
         move    r3,r1
         move    #<0,x0
@@ -441,7 +425,7 @@ oss_clr_end:
 
         ; --- Mipmap Path (inc >= $010000): Loop-Inverted DO #$07 x 6-Cyc DO #$0F ---
         move    x:(r6+OSC_MIP),r2
-        move    y:<Y_TMP7,x1               ; Saw 0 uses center_gain
+        move    #>$23d70a,x1               ; Fixed equal JP-8000 mix gain = 0.28 (±0.5 mipmap)
         do      #$07,oss_mip_end
         move    r3,r1
         move    x:(r0),b        y:(r4)+,y0 ; b = PH[s], y0 = INC[s]
@@ -463,21 +447,15 @@ oss_s_end:
         move    b1,x:(r0)+                 ; 1c: commit ph[15] (after saw 6: r0 -> HPF!)
         move    x:(r1),a                   ; 1c: acc[15]
         mac     x0,x1,a                    ; 1c: += gain * tbl[idx[15]]
-        move    y:<Y_TMP8,x1               ; 1c: switch x1 -> side_gain for saws 1..6!
         move    a,x:(r1)+                  ; 1c: store acc[15]
 oss_mip_end:
         jmp     <oss_hpf
 
         ; --- Low-Register Naive-Saw Bypass (inc < $010000: DO #$07 x 4-Cyc DO #$10) ---
-        ; Raw 24-bit phase b1 is a [-1, +1) rising naive saw; halve JP-8000 gains
-        ; (>> 1) to match ±0.5 X_MIP_CLEAN amplitude & mix law identically!
+        ; Raw 24-bit phase b1 is a [-1, +1) rising naive saw; halve fixed equal gain
+        ; (0.14 = 0.28/2) to match ±0.5 X_MIP_CLEAN amplitude identically!
 oss_naive_path:
-        move    y:<Y_TMP8,a
-        asr     a
-        move    a,y:<Y_TMP8                ; side_gain / 2 (for ±1.0 naive saw)
-        move    y:<Y_TMP7,a
-        asr     a
-        move    a,x1                       ; center_gain / 2 (for saw 0)
+        move    #>$11eb85,x1               ; Fixed equal JP-8000 mix gain = 0.14 (±1.0 naive)
         do      #$07,oss_nv_end
         move    r3,r1
         move    x:(r0),b        y:(r4)+,y0 ; b = PH[s], y0 = INC[s]
@@ -485,11 +463,11 @@ oss_naive_path:
         do      #$10,oss_nvin_end
         add     y0,b    x:(r1),a           ; 1c: advance ph AND load acc[k]!
         move    b1,x0                      ; 1c: raw rising naive saw in [-1, +1)
-        mac     x0,x1,a                    ; 1c: += (gain/2) * naive
+        mac     x0,x1,a                    ; 1c: += 0.14 * naive
         move    a,x:(r1)+                  ; 1c: store acc[k]
 oss_nvin_end:
         move    b1,x:(r0)+                 ; commit ph[15] (after saw 6: r0 -> HPF!)
-        move    y:<Y_TMP8,x1               ; switch x1 -> side_gain/2 for saws 1..6!
+        nop                                ; Keep inner DO end <= LA_outer - 2!
 oss_nv_end:
 
         ; --- Gentle 1-Pole Sub-Fundamental HPF (in-place on X:(r3)[0..15]) ---
@@ -826,7 +804,7 @@ bio_eq_end:
         move    #>Y_VOICE_STRIDE,n4
         move    #>X_SS_PH_BASE,r0          ; Linear walk: 8 voices x 16 words ($2210..$228F)
         move    #>$000009,n0               ; Advance +$07 (HPF1) + 9 -> next voice +$10!
-        move    #>$249249,x1               ; 1/7 cycle phase stagger (51.4 deg)
+        move    #>$51eb85,x1               ; Non-uniform quadratic stagger delta (0.320 cyc)
         move    #>osc_w0_sine,y0           ; Safe default handler ptr
         move    #>X_MIP_CLEAN,y1           ; Safe default mipmap ptr
         do      #$08,bio_ss_ph_v_end
@@ -840,11 +818,16 @@ bio_eq_end:
         move    y1,x:(r5+VS_MIP_PTR1)
         move    y1,x:(r5+VS_MIP_PTR2)
         move    y1,x:(r5+VS_MIP_PTR3)
+        ; Non-uniform 7-saw phases [0.00, 0.07, 0.46, 0.17, 0.20, 0.55, 0.22] cyc:
+        ; avoids uniform 1/7 cancellation and stacks +1.3 dB at true 0.00% unison!
         clr     a
+        clr     b
+        move    #>$11eb85,b1               ; Initial stagger step (0.070 cyc)
         do      #$07,bio_ss_ph_s_end
         move    a1,x:(r0+$08)              ; Osc 2 PH[s]
         move    a1,x:(r0)+                 ; Osc 1 PH[s]
-        add     x1,a
+        add     b,a
+        add     x1,b
 bio_ss_ph_s_end:
         move    (r0)+n0                    ; Skip HPF1/Osc2/HPF2 (already 0 from hw_init)
         ; Stagger Osc 1/2/3 Fat Saw phase B by 180 deg (phase A already 0 from hw_init!)

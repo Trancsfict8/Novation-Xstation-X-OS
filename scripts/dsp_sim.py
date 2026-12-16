@@ -186,10 +186,12 @@ JP8000_DETUNE = [
 
 
 class SupersawOsc:
-    """7-Saw JP-8000 Supersaw matching hardware `osc_w8_supersaw` (v1.3.0 SSAW7):
+    """7-Saw JP-8000 Supersaw matching hardware `osc_w8_supersaw` (v1.3.1 SSAW7):
       - Low-register naive-saw bypass for inc < $010000 (< 187.5 Hz @ 48 kHz)
       - Flat-top (top-20%) tapered mipmap tables for inc >= $010000
-      - Balanced 0-clip JP-8000 mix law: center ducks (0.77 -> 0.25) as 6 side saws rise (0.044 -> 0.286)
+      - Fixed Equal JP-8000 High-Mix Law: all 7 saws @ 0.28 (0.14 naive), 0-clip peak <= 0.980
+      - JP-8000 concave detune curve det(u) = 0.20*u + 0.80*u^8 over true u in [0.00..1.00]
+      - Non-uniform quadratic phase stagger [0.00, 0.07, 0.46, 0.17, 0.20, 0.55, 0.22] cyc
       - Gentle 1-pole fundamental HPF (alpha = 1 - base_inc/4).
     """
 
@@ -197,32 +199,36 @@ class SupersawOsc:
         self.mipmaps = mipmaps
         self.table_size = len(mipmaps[0])
         self.shift = 24 - int(math.log2(self.table_size))
-        self.phases = [(i * 0x249249) & 0xFFFFFF for i in range(7)]
+        ph = 0
+        step = 0x11EB85
+        self.phases = []
+        for _ in range(7):
+            self.phases.append(ph & 0xFFFFFF)
+            ph = (ph + step) & 0xFFFFFF
+            step = (step + 0x51EB85) & 0xFFFFFF
         self.hpf_z1 = 0
         self.hpf_x1 = 0
 
     def process_sample(self, base_inc: int, detune_q23: int) -> int:
-        # u in [0.05..0.95] from PW/detune control
-        u = max(0.05, min(0.95, q2f(detune_q23)))
-        center_g = f2q(0.80 - 0.58 * u)
-        side_g = f2q(0.03 + 0.27 * u)
+        # True u in [0.00..1.00] -> JP-8000 concave detune curve: 0.20*u + 0.80*u^8
+        u = max(0.0, min(1.0, q2f(detune_q23)))
+        det_f = 0.20 * u + 0.80 * (u ** 8)
+        saw_g = f2q(0.28)
+        naive_g = f2q(0.14)
         use_naive = base_inc < 0x010000
         tbl = self.mipmaps[select_mipmap_band(base_inc, len(self.mipmaps))]
         acc = 0
-        det_f = u
         for i in range(7):
             d_inc = int(round(base_inc * (1.0 + JP8000_DETUNE[i] * det_f)))
             ph = (self.phases[i] + d_inc) & 0xFFFFFF
             self.phases[i] = ph
             if use_naive:
-                # Raw signed 24-bit phase in [-1, +1) with halved gains -> matches +/-0.5 mipmap
+                # Raw signed 24-bit phase in [-1, +1) with 0.14 gain -> matches +/-0.5 mipmap @ 0.28
                 raw_s = ph - 0x1000000 if ph >= 0x800000 else ph
-                g = (center_g >> 1) if i == 0 else (side_g >> 1)
-                acc += qmul(raw_s, g)
+                acc += qmul(raw_s, naive_g)
             else:
                 idx = ph >> self.shift
-                g = center_g if i == 0 else side_g
-                acc += qmul(tbl[idx], g)
+                acc += qmul(tbl[idx], saw_g)
         raw = sat24(acc)
         # Gentle 1-pole fundamental HPF (matches hardware `osc_w8_supersaw` oss_hpf)
         alpha = max(f2q(0.85), min(f2q(0.9999), Q23_ONE - (base_inc >> 2)))

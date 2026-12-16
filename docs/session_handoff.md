@@ -1,13 +1,25 @@
-# Session Handoff — Novation X-Station X-OS v1.3.0 (Stage-Verified on `dev`, Pending Hardware Test)
+# Session Handoff — Novation X-Station X-OS v1.3.1 (Stage-Verified on `dev`, Pending Hardware Test)
 
 **Date:** 2026-12-15  
 **Status:** **BUILT, GHIDRA-VERIFIED & EMU-BENCHMARKED ON `dev`** *(pending physical X-Station hardware verification before merging to `main` / pushing to `x-os`)*  
 **Previous Hardware-Verified Release (`main`):** `v1.2.2` (commit `7291811`, Grand Checksum `0x0394849A6`)  
-**Current Flash Test Artifact (`dev`):** `dist/xstation_xos_v1.3.0.syx` (Grand Checksum **`0x0391EE457`**, SysEx Tag **`00 0b 00 00 00`** → hardware flash screen **`RCVE 1.3.00`**, Global screen **`XStation XOS` / `1.3.0`**)
+**Current Flash Test Artifact (`dev`):** `dist/xstation_xos_v1.3.1.syx` (Grand Checksum **`0x0392F0143`**, SysEx Tag **`00 0b 01 00 00`** → hardware flash screen **`RCVE 1.3.01`**, Global screen **`XStation XOS` / `1.3.1`**)
 
 ---
 
-## 0. v1.3.0 Update (Loop-Inverted 7-Saw `SSAW7` + JP-8000 Mix Rebalance & Parallel Distortion Dry/Wet Mix)
+## 0. v1.3.1 Update (Authentic JP-8000 `SSAW7` Detune Curve, Fixed Equal High-Mix & Stacked Unison Phases)
+- **Root Cause (Measured via Side-by-Side WAV Analysis vs. Real JP-8000 at C3 = 130.8 Hz):**
+  - In `v1.3.0`, linearly coupling Mix to the PW/Detune knob (`side_gain = 0.03 + 0.27*u`) buried the 6 side saws at `-24 dB` during subtle detune (`~2%` spread) and caused a `-2.6 dB` mid-sweep RMS dip; the linear detune ramp squeezed all musical detuning into the bottom 20% of the knob; and `±0.90` `OSC_PW` pre-scaling floored `u` at `0.05` (preventing true `0.00%` unison).
+- **Fixed Equal JP-8000 High-Mix Law (`src/inc/osc_engine.inc`, `-17w` net in `osc_engine.inc`):**
+  - Replaced per-block PW-coupled Mix calculation with fixed equal JP-8000 high-mix gain across all 7 saws (**`0.28`** = `$23D70A` on `±0.5` mipmap / **`0.14`** = `$11EB85` on `±1.0` naive saw; worst-case coherent peak `7 × 0.5 × 0.28 = 0.980 < 1.0`, zero clipping, faster kernel: `40.62 cyc/s` naive / `55.69 cyc/s` mipmap in `DSP56300Emu`).
+  - Kept `oss_hpf` unchanged (`base_inc >> 2`) per user preference (future candidate to raise toward `f0` if tighter JP-8000 sub-rolloff is desired).
+- **True `0.00%..100%` JP-8000 Concave Detune Curve (`src/inc/voice_ctrl.inc`, `+18w`):**
+  - Rescaled `±0.90` `OSC_PW` to true `u ∈ [0.00..1.00]` (`a = max(0, (pw >> 1) + 0.45)`, `u = sat(a + a/8)`) and applied the JP-8000 concave curve **`det(u) = 0.20*u + 0.80*u^8`**: exact **`0.00%`** locked unison at `PW=0`, **`±0.56%`** at `PW=32`, **`±1.15%`** at `PW=64`, **`±2.64%`** at `PW=96`, **`±5.29%`** at `PW=112`, and full **`-11.00% / +10.74%`** at `PW=127`.
+- **Non-Uniform Quadratic Boot Phase Stagger (`src/inc/osc_engine.inc`, `boot_init_osc_tables`):**
+  - Replaced uniform `1/7`-cycle stagger (`$249249`, which cancels `H1..H6` by `-63 dB` when all 7 saws have equal gain at true `0.00%` detune) with non-uniform quadratic stagger (`step_0 = $11EB85`, `delta = $51EB85` → phases `[0.00, 0.07, 0.46, 0.17, 0.20, 0.55, 0.22]` cyc), delivering **`+1.34 dB` (C3 naive) / `+1.52 dB` (A4 mipmap)** stacked unison boost at `0%` detune (matching the real JP-8000's measured `+1.35 dB`!) and `-0.01 dB` F3/G3 crossover continuity in `dsp_sim.py`.
+- **P-RAM Footprint:** **`3,638 / 3,660` P-words (`99.4%`, `22`w Main Tail free — `+1w` net vs v1.3.0)**, **`0` undecoded Ghidra words**, **`0` `lra` instructions**, `PASS` on `test_asm56367.py`, `dsp_sim.py --check`, `DSP56300Emu` functional/cycle checks, and `.syx` round-trip verification.
+
+## 0b. v1.3.0 Update (Loop-Inverted 7-Saw `SSAW7` & Parallel Distortion Dry/Wet Mix)
 - **7-Saw Supersaw (`SSAW7`, `src/inc/osc_engine.inc`, `src/inc/voice_ctrl.inc`, `src/inc/defs.inc`, `config/lcd_overrides.json`):**
   - Replaced unrolled 5-saw `SSAW5` (`147w`) with loop-inverted 7-saw **`SSAW7`** (`102w`, **`-45w`** in kernel / **`-42w`** net across all files): nested hardware `DO #$07` outer saw loop around a pipelined **`6`-cycle** `DO #$0F` mipmap inner loop (`add y0,b  a,x:(r1)+`) and **`4`-cycle** `DO #$10` `< 187.5 Hz` naive-saw bypass (`add y0,b  x:(r1),a`), accumulating directly into destination `X:(r3)[16]` (`X_OSC_BUF` / `X_OSC2_BUF`) with branchless `center_gain → side_gain` handoff and in-place 1-pole sub-fundamental HPF.
   - Restored all **7 asymmetric JP-8000 detune ratios** (`[0, -0.1100, -0.0629, -0.0195, +0.0199, +0.0622, +0.1075]`) with `1/7`-cycle boot stagger (`$249249`).
@@ -76,12 +88,12 @@
 | `src/inc/hw_init.inc` | 201 | 201 | 0 |
 | `src/inc/hi08.inc` | 49 | 49 | 0 |
 | `src/inc/audio_io.inc` | 224 | 224 | 0 |
-| `src/inc/voice_ctrl.inc` | 1,092 | 1,101 | +9 |
-| `src/inc/osc_engine.inc` | 1,015 | 964 | -51 |
+| `src/inc/voice_ctrl.inc` | 1,092 | 1,119 | +27 *(+18 vs 1.3.0)* |
+| `src/inc/osc_engine.inc` | 1,015 | 947 | -68 *(-17 vs 1.3.0)* |
 | `src/inc/filter_zdf.inc` | 210 | 210 | 0 |
 | `src/inc/voice_audio.inc` | 267 | 267 | 0 |
 | `src/inc/fx_dist.inc` | 328 | 350 | +22 |
-| **Total Span (incl. IVT & `2`w reset gap)** | **3,657 / 3,660** | **3,637 / 3,660** | **-20 (`23w` free)** |
+| **Total Span (incl. IVT & `2`w reset gap)** | **3,657 / 3,660** | **3,638 / 3,660** | **-19 (`22w` free)** |
 
 ---
 
@@ -114,10 +126,10 @@
 
 ---
 
-## 4. Hardware Verification Gate (`v1.3.0` — Pending Physical Hardware Test)
-- **Flash Test Artifact:** **`dist/xstation_xos_v1.3.0.syx`** (Grand Checksum `0x0391EE457`, SysEx tag `00 0b 00 00 00` → `RCVE 1.3.00`, Global `XStation XOS` / `1.3.0`):
-  1. Clean boot (`RCVE 1.3.00`, Global `XStation XOS` / `1.3.0`) and zero overruns.
-  2. Wave 8 displays **`SSAW7`** with denser 7-saw JP-8000 stereo/harmonic spread across PW (`center → 0.25`, 6 sidebands dominant), seamless ~188 Hz naive/mipmap crossover, clean Osc Start Phase reset, and intact `VIRUS SAW` (Wave 9) across Osc 1/2/3.
+## 4. Hardware Verification Gate (`v1.3.1` — Pending Physical Hardware Test)
+- **Flash Test Artifact:** **`dist/xstation_xos_v1.3.1.syx`** (Grand Checksum `0x0392F0143`, SysEx tag `00 0b 01 00 00` → `RCVE 1.3.01`, Global `XStation XOS` / `1.3.1`):
+  1. Clean boot (`RCVE 1.3.01`, Global `XStation XOS` / `1.3.1`) and zero overruns.
+  2. Wave 8 **`SSAW7`**: thick, stacked 7-saw unison at `PW = 0` (`+1.3 dB` boost, zero beating), immediate full-strength side saws on subtle detune across the bottom 70% of the PW knob (`0.20*u + 0.80*u^8` JP-8000 concave curve), full `±11%` rave spread at `PW = 127`, seamless ~188 Hz naive/mipmap crossover, and intact `VIRUS SAW` (Wave 9) across Osc 1/2/3.
   3. Reverb FX page displays **`Dist Mix    :`** (`0..127`), **`Dst Type:`**, and **`Dst Level:`** together; `Dist Mix = 0` cleanly True-Bypasses Distortion, `50%` blends dry+wet with zero comb filtering, and `127` outputs 100% wet across all 4 modes (`Tube` / `H-Clip` / `Rectif` / `SRR`).
   4. Verify 8-voice Single `SSAW7` + 24 dB NL + Dist + Mix + EQ and Dual `SSAW7` chords (`vc_cpu_guard` 78%/87%) on physical silicon for zero crackles/overruns.
 - **Next Steps After Hardware Sign-Off:** Update `CHANGELOG.md`, `README.md`, `docs/ARCHITECTURE.md`, merge `dev` → `main`, and push the clean `Cleanroom/` subtree split to `x-os` `main`.
