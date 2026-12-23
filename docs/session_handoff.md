@@ -1,13 +1,31 @@
-# Session Handoff — Novation X-Station X-OS v1.3.1 (Hardware-Verified & Released on `main`)
+# Session Handoff — Novation X-Station X-OS v1.4.0 (Dev Build — Pending Hardware Verification)
 
-**Date:** 2026-12-16  
-**Status:** **HARDWARE-VERIFIED ON PHYSICAL X-STATION & RELEASED TO `main` / `x-os`**  
-**Current Hardware-Verified Release (`main`):** `v1.3.1` (Grand Checksum **`0x0392F0143`**, SysEx Tag **`00 0b 01 00 00`** → hardware flash screen **`RCVE 1.3.01`**, Global screen **`XStation XOS` / `1.3.1`**)  
-**Previous Hardware-Verified Release (`main`):** `v1.2.2` (commit `7291811`, Grand Checksum `0x0394849A6`)
+**Date:** 2026-12-23  
+**Status:** **`dev` STAGE-VERIFIED — PENDING PHYSICAL HARDWARE VERIFICATION (DO NOT MERGE TO `main` YET)**  
+**Current `dev` Test Build:** `v1.4.0` (`dist/xstation_xos_v1.4.0.syx`, Grand Checksum **`0x0393E8B06`**, SysEx Tag **`00 0c 00 00 00`** → hardware flash screen **`RCVE 1.4.00`**, Global screen **`XStation XOS` / `1.4.0`**)  
+**Last Hardware-Verified Release (`main` / `x-os`):** `v1.3.1` (Grand Checksum `0x0392F0143`, SysEx Tag `00 0b 01 00 00` → `RCVE 1.3.01`)
 
 ---
 
-## 0. v1.3.1 Update (Authentic JP-8000 `SSAW7` Detune Curve, Fixed Equal High-Mix & Stacked Unison Phases)
+## 0. v1.4.0 Update (`dev` — Permanent Bootloader Guardrail & Basic Oscillator "Character" Morphs)
+- **Permanent H8S/2320 Bootloader Sector Protection Guardrail (`scripts/build_and_pack.py`, `docs/RULES.md`):**
+  - Disassembly-verified flash & RAM layout in `build/stock_rom.bin`:
+    - Hardware Flash bootloader sector is **`0x800000..0x803FFF`** (`16 KB`, write-protected by `0x0104A: cmp.l #0x4000, er0`; SysEx `RCVE` flashes `.syx` to `0x804000..0x81B67F` via `0x003E6`).
+    - Inside `stock_rom.bin` (remapped to `0x000000` in SRAM on boot), the embedded bootloader, exception vectors (`Reset = 0x00000292`), remap entry (`0x00180: jmp @0x00000310`), 40-byte boot magic (`0x00190..0x001B7`, verified at `0x00324..0x00340`), `RCVE` SysEx/USB flasher, `0x0102C` flash programmer, and core ISRs occupy **`0x00000..0x01BF9`** (ending immediately before Main OS entry `0x00001BFA`), and the bootloader also calls `0x0313C` inside the `16 KB` sector mirror (`0x00000..0x03FFF`).
+  - Added hard byte-for-byte `verify_bootloader_protection()` assertion in `scripts/build_and_pack.py` (enforced both before and after `.syx` repacking) verifying `0x00000..0x001B7`, `0x001BA..0x01BF9`, `0x01BFA..0x03501`, `0x0350E`, and `0x0351A..0x03FFF` are 100% byte-identical to `stock_rom.bin`, allowing only `0x001B8..0x001B9` (`VERSION` tag) and Global LCD ASCII strings (`0x03502..0x0350D`, `0x0350F..0x03519`). Documented as Rule #1 in `docs/RULES.md`.
+- **Basic Oscillator "Character" Morphs via `OSC_PW` (`src/inc/osc_engine.inc`, `+20w` net):**
+  - **Wave 0 — Sine Character (`osc_w0_sine`, `+13w`):** Hoists `|y1|` into `Y_TMP8`, `+0.5` into `x1`, and `-0.5` into `y1` before `DO #$10,ow0_end` (preserving `x1` in the linear interpolator via `b` accumulator and reclaiming the redundant `movec m2` `nop`). Drives linear-interpolated sine by `s * (1 + 2*|pw|)` (`±0.5` → `±1.40`) into shared **`jsr <owf_fold_1>`** (placed legally at `LA - 3` = `P:$07E3` with `LA = P:$07E6`). At `PW = 0`: 100% bit-exact pure Sine (`H2/H3 < -117 dBc`, `39.94 cyc/s`); at `PW = ±63`: smooth odd-harmonic fold (`peak ±0.4984`, `H3 - H1 = +7.0 dB`, `39.16 cyc/s`, zero clipping).
+  - **Wave 2 — Saw Character (`osc_w2_saw`, `+7w`):** Reuses `y1` preserved by `osc_polyblep` to apply parabolic ramp bend `y = x + 2*y1*(0.25 - x^2)` right after `sub b,a`. At `PW = 0`: 100% bit-exact pure PolyBLEP Saw (`H2 - H1 = -6.0 dB`); at `PW = ±32`: strictly monotonic sharkfin (`peak [-0.4996, +0.5000]`); at `PW = ±63`: bowed parabolic sharkfin (`peak [-0.4994, +0.5889]`, reset edges pinned at `±0.5`, `+1.19 dB` fundamental boost, `39.62 cyc/s`, zero clipping).
+  - **Wave 1 — Triangle Character (`osc_w1_tri`, `0w`):** Left untouched at stock PolyBLAMP phase-tilt (`max |warp| = 0.1125` cycles, strictly monotonic `min_dph = +12004`, `H2 - H1 = -12.5 dB` at `PW = ±63`, `36.4 cyc/s`); `0.625` scale was tested in Q23 sim and rejected due to non-monotonic step dips (`min_dph = -2471`) on the 10-bit stepped sine LUT.
+- **LCD PWM Rename Audit (`config/lcd_overrides.json`, `0` edits):** Confirmed `0` hits for `PWM`/`Pulse Width`/`Osc`/`PW` in `build/stock_rom.bin` — front-panel synth knob labels live in Synth Template 42 (`0x29`) in separate user-template flash outside `XS3003 OS.syx`, so no ROM LCD override is possible/needed without touching template flash.
+- **Read-Only CGRAM Wave-Glyph Feasibility Audit (Zero H8S Edits):**
+  - Osc PW live display runs through `0x04AD0..0x04B96` (`0x04B6A: bsr 0x000089ee` → `0x08A2C..0x08A36` signed bipolar `-64..+63` → `0x089BA` → `0x04B8E: bsr 0x00007b6c`).
+  - Stock bootloader LCD driver already exposes HD44780 CGRAM helpers at `0x0074A` (`lcd_set_cgram_addr`, `0x40 + r6l`) and `0x00752` (`lcd_write_cgram_data`) with **0 callers across the entire ROM** — **all 8 CGRAM slots (`0x00..0x07`) are 100% free** (slots `0x02..0x07` + `0x08` alias of slot 0 are directly embeddable in `0x007B6C` C-strings without colliding with `0x00` null or `0x007BA4`'s `0x01` cursor-position escape).
+- **Verification & P-RAM Footprint:** **`3,658 / 3,660` P-words (`99.9%`, `2`w Main Tail free)**, **`0` undecoded Ghidra words**, **`0` `lra` instructions**, `PASS` on `test_asm56367.py`, `dsp_sim.py --check`, `DSP56300Emu` functional & 8-voice cycle checks (`8v Sine/Tri/Saw Character + 24 dB NL + Dist + EQ` = `2,196.9 / 2,170.1 / 2,188.8 cyc/s` = `82.4% / 81.4% / 82.1% @ 48 kHz`), bootloader guardrail positive & negative tests, and `.syx` round-trip verification.
+
+---
+
+## 0a. v1.3.1 Release (Hardware-Verified on `main`: JP-8000 `SSAW7` Detune Curve, Equal High-Mix & Stacked Phases)
 - **Root Cause (Measured via Side-by-Side WAV Analysis vs. Real JP-8000 at C3 = 130.8 Hz):**
   - In `v1.3.0`, linearly coupling Mix to the PW/Detune knob (`side_gain = 0.03 + 0.27*u`) buried the 6 side saws at `-24 dB` during subtle detune (`~2%` spread) and caused a `-2.6 dB` mid-sweep RMS dip; the linear detune ramp squeezed all musical detuning into the bottom 20% of the knob; and `±0.90` `OSC_PW` pre-scaling floored `u` at `0.05` (preventing true `0.00%` unison).
 - **Fixed Equal JP-8000 High-Mix Law (`src/inc/osc_engine.inc`, `-17w` net in `osc_engine.inc`):**
@@ -79,21 +97,21 @@
 
 ---
 
-## 1. P-Word Breakdown (v1.2.2 → v1.3.0)
+## 1. P-Word Breakdown (v1.3.1 → v1.4.0)
 
-| Module | v1.2.2 | v1.3.0 | Net Delta |
+| Module | v1.3.1 | v1.4.0 | Net Delta |
 |---|---:|---:|---:|
 | `src/main.asm` (incl. `awb_master_limiter` + `fz_sat`) | 77 | 77 | 0 *(IVT1)* |
 | `src/inc/fx_eq.inc` (incl. `synth_bus_boost` + IVT2 helpers) | 192 | 192 | 0 *(IVT2)* |
 | `src/inc/hw_init.inc` | 201 | 201 | 0 |
 | `src/inc/hi08.inc` | 49 | 49 | 0 |
 | `src/inc/audio_io.inc` | 224 | 224 | 0 |
-| `src/inc/voice_ctrl.inc` | 1,092 | 1,119 | +27 *(+18 vs 1.3.0)* |
-| `src/inc/osc_engine.inc` | 1,015 | 947 | -68 *(-17 vs 1.3.0)* |
+| `src/inc/voice_ctrl.inc` | 1,119 | 1,119 | 0 |
+| `src/inc/osc_engine.inc` | 947 | 967 | +20 *(+13 Sine, +7 Saw)* |
 | `src/inc/filter_zdf.inc` | 210 | 210 | 0 |
 | `src/inc/voice_audio.inc` | 267 | 267 | 0 |
-| `src/inc/fx_dist.inc` | 328 | 350 | +22 |
-| **Total Span (incl. IVT & `2`w reset gap)** | **3,657 / 3,660** | **3,638 / 3,660** | **-19 (`22w` free)** |
+| `src/inc/fx_dist.inc` | 350 | 350 | 0 |
+| **Total Span (incl. IVT & `2`w reset gap)** | **3,638 / 3,660** | **3,658 / 3,660** | **+20 (`2w` free)** |
 
 ---
 
@@ -126,7 +144,11 @@
 
 ---
 
-## 4. Hardware Verification Sign-Off (`v1.3.1` — PASSED)
-- **Verified Hardware Artifact:** **`dist/xstation_xos_v1.3.1.syx`** (Grand Checksum `0x0392F0143`, SysEx tag `00 0b 01 00 00` → `RCVE 1.3.01`, Global `XStation XOS` / `1.3.1`) — **Hardware-verified and released to `main` & `x-os` `main`!**
-- **Future Candidate Ideas (Optional, `22w` P-RAM free):**
-  - Optionally raise `oss_hpf` (`base_inc >> 2` → closer to `f0`) if tighter JP-8000 fundamental sub-rolloff is desired in a future release.
+## 4. Hardware Verification Gate (`v1.4.0` — Pending Physical Test on `dev`)
+- **Test Artifact to Flash:** **`dist/xstation_xos_v1.4.0.syx`** (Grand Checksum **`0x0393E8B06`**, SysEx tag **`00 0c 00 00 00`** → flash screen **`RCVE 1.4.00`**, Global screen **`XStation XOS` / `1.4.0`**).
+- **Hardware Checklist before merging to `main`:**
+  1. Flash `dist/xstation_xos_v1.4.0.syx` and verify `RCVE 1.4.00` + `XStation XOS` / `1.4.0`.
+  2. Wave 0 (`SINE`): verify `PW = 0` is clean pure sine; sweeping `PW` toward `-63` or `+63` smoothly folds crests/troughs inward with zero clicks/clipping.
+  3. Wave 1 (`TRIANGLE`): verify `PW = 0` is pure triangle and `PW = ±63` tilts cleanly toward sawtooth.
+  4. Wave 2 (`SAWTOOTH`): verify `PW = 0` is pure sawtooth and `PW = ±63` smoothly bows/warms the ramp into a sharkfin/parabolic morph (distinct timbral asymmetry through Filter Overdrive / Tube Distortion).
+- **Last Hardware-Verified Release (`main`):** `v1.3.1` (`dist/xstation_xos_v1.3.1.syx`, Grand Checksum `0x0392F0143`).

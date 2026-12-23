@@ -6,13 +6,19 @@ This document defines the mandatory engineering invariants and release workflow 
 
 ## 1. Core Architectural Invariants
 
-1. **Zero-H8S-Executable-Code-Patch Invariant:**
+1. **Permanent H8S/2320 Bootloader Sector Protection (Non-Negotiable):**
+   - Verified from `build/stock_rom.bin` H8S/2320 disassembly (`0x00000..0x03FFF`):
+     - Hardware Flash bootloader sector is **`0x800000..0x803FFF`** (`16 KB`, hard write-protected by `0x0104A: cmp.l #0x4000, er0`; SysEx `RCVE` flashes the `.syx` image to **`0x804000..0x81B67F`** via `0x003E6: mov.l #0x804000, er6`).
+     - Inside `stock_rom.bin` (copied to External SRAM `0xA00000` and remapped to `0x000000` on normal boot), the embedded bootloader, exception vectors (`vec[0]` Reset = `0x00000292`), remap entry (`0x00180: jmp @0x00000310`), 40-byte boot magic (`0x00190..0x001B7`, verified byte-for-byte at `0x00324..0x00340` against Flash `0x804190`), `RCVE` SysEx/USB flasher, `0x0102C` flash page programmer, and core ISRs occupy **`0x00000..0x01BF9`** (ending immediately before Main OS entry `0x00001BFA`), and the bootloader also calls `0x0313C` inside the `16 KB` sector mirror (`0x00000..0x03FFF`).
+   - **Invariant:** Every byte in **`0x00000..0x001B7`**, **`0x001BA..0x01BF9`**, **`0x01BFA..0x03501`**, `0x0350E`, and **`0x0351A..0x03FFF`** MUST remain **100% byte-for-byte identical** to `build/stock_rom.bin`. The ONLY authorized edits below `0x04000` are the 2-byte `VERSION` slot **`0x001B8..0x001B9`** (outside the 40-byte boot magic) and the Global OS Screen ASCII strings at `0x03502..0x0350D` and `0x0350F..0x03519`.
+   - Enforced permanently by `verify_bootloader_protection()` in [`scripts/build_and_pack.py`](../scripts/build_and_pack.py), which aborts the build immediately on any single-byte mismatch before and after `.syx` repacking.
+2. **Zero-H8S-Executable-Code-Patch Invariant:**
    - Never shift H8S ROM offsets or modify stock H8S synthesis/MIDI/UI code paths (the only display-only H8S exception is the verified V12 `-Spread Mode-` LCD hook in dead KS4/KS5 string pockets).
    - All LCD text edits MUST be in-place, pure-ASCII, length-matched overrides in [`config/lcd_overrides.json`](../config/lcd_overrides.json), validated against stock text and `0x00` null terminators by [`scripts/build_and_pack.py`](../scripts/build_and_pack.py).
-2. **P-RAM & Silicon Ceilings:**
+3. **P-RAM & Silicon Ceilings:**
    - DSP56367 Stage 2 payload MUST stay `<= 3,660` words (`0x0E4C`), respecting the IVT pocket boundaries (`P:$0040..$00FF` and `P:$0100..$0E4B`).
    - Internal X-RAM hard silicon ceiling is `X:$2BFF`; internal Y-RAM ceiling is `Y:$1BFF`.
-3. **LCD Override Guardrails:**
+4. **LCD Override Guardrails:**
    - **ONLY** override labels for active X-OS features (e.g., Waves 8..16, firmware identity/version) or **explicitly and permanently bypassed** blocks (Delay, Reverb, Chorus/Phaser, Compressor).
    - **DO NOT** override unhooked synth engine controls that simply have not been implemented yet.
    - **NEVER** touch Global menu strings other than the firmware identity/version strings (`0x03502`, `0x0350F`).

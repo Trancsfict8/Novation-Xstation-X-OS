@@ -31,6 +31,23 @@ DSP_STAGE2_HEADER_OFFSET = 0x0E00C
 DSP_STAGE2_END_OFFSET = 0x10AF6
 DSP_STAGE2_MAX_WORDS = 0x0E4C  # 3660 words (10,980 payload bytes + 6 header bytes = 10,986 bytes)
 ROM_VERSION_BYTES_OFFSET = 0x001B8  # Stock: 0x18 0x03 -> (major<<3)|minor, patch
+
+# Permanent H8S/2320 Bootloader Sector Protection Ranges (verified from stock_rom.bin disassembly):
+#   - Hardware Flash bootloader sector is 0x800000..0x803FFF (16 KB, write-protected at 0x0104A: cmp.l #0x4000,er0).
+#   - Inside stock_rom.bin (flashed to 0x804000..0x81B67F, remapped to 0x000000 in SRAM on boot):
+#       0x00000..0x001B7 : Exception vectors (Reset=0x00292), remap jmp @0x0310, ROM len, 40B boot magic (0x00190..0x001B7)
+#       0x001B8..0x001B9 : ONLY authorized 2-byte VERSION slot (outside 0x28-byte boot magic)
+#       0x001BA..0x01BF9 : Bootloader strings, reset/checksum/remap, RCVE SysEx/USB flasher, 0x0102C flash writer, ISRs
+#       0x01BFA..0x03FFF : Remainder of 16 KB sector mirror (incl. 0x0313C called by bootloader 0x002B4),
+#                          except authorized Global OS Screen ASCII strings at 0x03502..0x0350D & 0x0350F..0x03519.
+BOOTLOADER_SECTOR_END = 0x04000
+BOOTLOADER_PROTECTED_RANGES = (
+    (0x00000, 0x001B8, "H8S vector table, remap entry & 40-byte boot magic"),
+    (0x001BA, 0x01BFA, "H8S bootloader, RCVE SysEx/USB flasher & core ISRs"),
+    (0x01BFA, 0x03502, "16 KB boot-sector mirror (incl. 0x0313C) pre-Global LCD"),
+    (0x0350E, 0x0350F, "Global LCD Line 1 null terminator"),
+    (0x0351A, 0x04000, "16 KB boot-sector mirror post-Global LCD"),
+)
 DEFAULT_GHIDRA = Path(r"E:\User\Documents\ghidra_12.1.4_PUBLIC\support\analyzeHeadless.bat")
 
 
@@ -65,6 +82,34 @@ def apply_rom_version_bytes(rom: bytearray, ver_str: str, tag: bytes) -> None:
     print(
         f"Updated ROM bootloader version @ 0x{ROM_VERSION_BYTES_OFFSET:05X}: "
         f"18 03 (3.0.03) -> {tag[1]:02x} {tag[2]:02x} ({ver_str} / RCVE {tag[1]>>3}.{tag[1]&7}.{tag[2]:02d})"
+    )
+
+
+def verify_bootloader_protection(rom: bytes | bytearray, stock_rom: bytes, expected_ver_bytes: bytes) -> None:
+    """Hard byte-for-byte guardrail aborting the build if any protected bootloader byte is modified."""
+    if len(rom) != len(stock_rom):
+        raise SystemExit(
+            f"ABORT [BOOTLOADER GUARDRAIL]: Packed ROM length ({len(rom)}) != stock ROM length ({len(stock_rom)})"
+        )
+    for start, end, label in BOOTLOADER_PROTECTED_RANGES:
+        if rom[start:end] != stock_rom[start:end]:
+            for off in range(start, end):
+                if rom[off] != stock_rom[off]:
+                    raise SystemExit(
+                        f"ABORT [BOOTLOADER GUARDRAIL]: Protected byte modified at ROM 0x{off:05X} "
+                        f"({label}, range 0x{start:05X}..0x{end - 1:05X}): "
+                        f"stock=0x{stock_rom[off]:02X}, packed=0x{rom[off]:02X}. "
+                        f"Build aborted to prevent bricking the X-Station bootloader."
+                    )
+    actual_ver = bytes(rom[ROM_VERSION_BYTES_OFFSET : ROM_VERSION_BYTES_OFFSET + 2])
+    if actual_ver != expected_ver_bytes:
+        raise SystemExit(
+            f"ABORT [BOOTLOADER GUARDRAIL]: ROM version bytes @ 0x{ROM_VERSION_BYTES_OFFSET:05X} "
+            f"are {actual_ver.hex(' ')}, expected {expected_ver_bytes.hex(' ')}"
+        )
+    print(
+        f"PASS [BOOTLOADER GUARDRAIL]: 0x00000..0x001B7, 0x001BA..0x01BF9 (core bootloader/RCVE), "
+        f"and 0x01BFA..0x03FFF (excl. Global LCD 0x03502/0x0350F) byte-identical to stock_rom.bin!"
     )
 
 
@@ -240,7 +285,8 @@ def main() -> None:
         )
 
     # 2. Inject into stock H8S ROM (leaving Stage 1 stub at 0x0DFEE and all H8S code untouched!)
-    rom = bytearray(stock_rom_path.read_bytes())
+    stock_rom = stock_rom_path.read_bytes()
+    rom = bytearray(stock_rom)
     dsp_payload = out_dsp_bin.read_bytes()
     hi08_header = word_count.to_bytes(3, "big") + (0x000000).to_bytes(3, "big")
     blob = hi08_header + dsp_payload
@@ -265,6 +311,9 @@ def main() -> None:
         print(f"Applied {n_overrides} safe in-place LCD string override(s) from {args.lcd_overrides}")
     apply_spread_lcd_hook(rom)
 
+    # Hard bootloader protection guardrail before writing or repacking .syx
+    verify_bootloader_protection(rom, stock_rom, version_tag[1:3])
+
     patched_rom_path = build_dir / "xstation_helloworld_rom.bin"
     patched_rom_path.write_bytes(rom)
 
@@ -275,6 +324,7 @@ def main() -> None:
     verify_bin = build_dir / "verify_roundtrip_rom.bin"
     unpacked = unpack_syx.unpack_syx(args.output, verify_bin, meta_path=None, extract_dsp=False)
     assert unpacked == bytes(rom), "Round-trip verification of generated .syx failed!"
+    verify_bootloader_protection(unpacked, stock_rom, version_tag[1:3])
     print(f"PASS: {args.output} verified via unpack_syx.py checksum & vector check!")
 
     # 6. Optional Ghidra round-trip disassembly check

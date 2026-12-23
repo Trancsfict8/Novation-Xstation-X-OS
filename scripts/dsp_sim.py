@@ -568,6 +568,106 @@ def run_checks(wav_dir: Path | None = None) -> None:
         write_wav_16(wav_dir / "hard_sync_sweep.wav", sync_out)
         write_wav_16(wav_dir / "wavefolder_sweep.wav", wf_out)
 
+    # 3b. v1.4.0 Basic Oscillator Character Morphs (Wave 0 Sine, Wave 1 Tri, Wave 2 Saw across PW=-63,0,+32,+63)
+    sine_lut = [f2q(0.5 * math.sin(2.0 * math.pi * i / 1024)) for i in range(1024)]
+    inc_200 = int(round(200.0 / FS_DEFAULT * 0x1000000))
+    n_char = 2400
+
+    def _harm_db(buf: list[int], k: int, f0: float = 200.0) -> float:
+        w = 2.0 * math.pi * k * f0 / FS_DEFAULT
+        re = sum((buf[i] / Q23_ONE) * math.cos(w * i) for i in range(len(buf)))
+        im = sum((buf[i] / Q23_ONE) * math.sin(w * i) for i in range(len(buf)))
+        return 20.0 * math.log10(max(2.0 * math.hypot(re, im) / len(buf), 1e-9))
+
+    def _sim_sine_char(pw_knob: int) -> tuple[list[int], list[int]]:
+        y1 = f2q(0.90 * pw_knob / 63.0)
+        apw = abs(y1)
+        ph = 0
+        out, pure = [], []
+        p05, m05 = 0x400000 << 23, -0x400000 << 23
+        for _ in range(n_char):
+            ph = (ph + inc_200) & 0xFFFFFF
+            idx = ph >> 14
+            frac = (ph & 0x3FFF) << 9
+            s0, s1 = sine_lut[idx], sine_lut[(idx + 1) & 1023]
+            a = (s0 << 23) + (s1 - s0) * frac
+            s_q23 = sat24(a >> 23)
+            pure.append(s_q23)
+            a = a + s_q23 * apw + s_q23 * apw
+            if a > p05:
+                a = -a + p05 + p05
+            elif a < m05:
+                a = -a - p05 - p05
+            out.append(sat24(a >> 23))
+        return out, pure
+
+    def _sim_tri_char(pw_knob: int) -> tuple[list[int], list[int], int]:
+        y1 = f2q(0.90 * pw_knob / 63.0)
+        ph = 0
+        out, pure = [], []
+        min_dph = 0x7FFFFF
+        prev_phw = None
+        for _ in range(n_char):
+            ph = (ph + inc_200) & 0xFFFFFF
+            s = sine_lut[ph >> 14]
+            warp = ((s * y1) >> 23) >> 1
+            phw = (ph + warp) & 0xFFFFFF
+            if prev_phw is not None:
+                dph = (phw - prev_phw) & 0xFFFFFF
+                if dph >= 0x800000:
+                    dph -= 0x1000000
+                min_dph = min(min_dph, dph)
+            prev_phw = phw
+            sph_p = ph - 0x1000000 if ph >= 0x800000 else ph
+            sph_w = phw - 0x1000000 if phw >= 0x800000 else phw
+            pure.append(abs(sph_p) - 0x400000)
+            out.append(abs(sph_w) - 0x400000)
+        return out, pure, min_dph
+
+    def _sim_saw_char(pw_knob: int) -> tuple[list[int], list[int]]:
+        y1 = f2q(0.90 * pw_knob / 63.0)
+        ph = 0
+        out, pure = [], []
+        for _ in range(n_char):
+            ph = (ph + inc_200) & 0xFFFFFF
+            s = ph ^ 0x800000
+            if s >= 0x800000:
+                s -= 0x1000000
+            naive = s >> 1
+            blep = polyblep_q23(ph, inc_200, inv_lut)
+            x = sat24(naive - blep)
+            pure.append(x)
+            b = (0x200000 << 23) - x * x
+            x1 = sat24(b >> 23)
+            a = (x << 23) + 2 * (x1 * y1)
+            out.append(sat24(a >> 23))
+        return out, pure
+
+    for pw_k in (-63, 0, 32, 63):
+        w0, w0p = _sim_sine_char(pw_k)
+        w1, w1p, w1_dph = _sim_tri_char(pw_k)
+        w2, w2p = _sim_saw_char(pw_k)
+        assert max(abs(v) for v in w0) <= 0x400000, f"Wave 0 Sine Character clipped @ PW={pw_k}"
+        assert max(abs(v) for v in w1) <= 0x400000 and w1_dph > 0, f"Wave 1 Tri non-monotonic @ PW={pw_k}"
+        assert max(abs(v) for v in w2) <= int(0.62 * Q23_ONE), f"Wave 2 Saw Character clipped @ PW={pw_k}"
+        if pw_k == 0:
+            assert w0 == w0p, "Wave 0 Sine @ PW=0 not bit-exact!"
+            assert w1 == w1p, "Wave 1 Tri @ PW=0 not bit-exact!"
+            assert w2 == w2p, "Wave 2 Saw @ PW=0 not bit-exact!"
+    w0_63, _ = _sim_sine_char(63)
+    w1_63, _, _ = _sim_tri_char(63)
+    w2_63, _ = _sim_saw_char(63)
+    w2_0, _ = _sim_saw_char(0)
+    assert _harm_db(w0_63, 3) - _harm_db(w0_63, 1) > 0.0, "Wave 0 Sine Character fold too weak @ PW=63"
+    assert _harm_db(w1_63, 2) - _harm_db(w1_63, 1) > -15.0, "Wave 1 Tri tilt H2 too weak @ PW=63"
+    assert _harm_db(w2_63, 1) - _harm_db(w2_0, 1) > 0.8, "Wave 2 Saw parabolic bend too weak @ PW=63"
+    print(
+        f"PASS: v1.4.0 Basic Osc Character Morphs verified (PW=0 bit-exact; PW=63: "
+        f"Sine fold H3-H1={_harm_db(w0_63,3)-_harm_db(w0_63,1):+.1f}dB, "
+        f"Tri tilt H2-H1={_harm_db(w1_63,2)-_harm_db(w1_63,1):+.1f}dB, "
+        f"Saw bend H1 boost={_harm_db(w2_63,1)-_harm_db(w2_0,1):+.2f}dB, zero clipping)"
+    )
+
     # 4. ZDF 4-Pole Filter: Roland/Prophet clean sweep + Moog Overdrive + self-oscillation stability
     zdf_clean = Zdf4PoleFilter()
     zdf_moog = Zdf4PoleFilter()

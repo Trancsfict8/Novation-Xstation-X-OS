@@ -80,11 +80,17 @@ p_wt_recipes:
         dc      $011687,$020f04,$030d24,$0814a6,$091867,$0a14a6,$0b0f04,$000000
 
 ; =============================================================================
-; Wave 0: Linear-Interpolated Pure Sine (DO #16, hoisted m2 = $03FF)
+; Wave 0: Linear-Interpolated Sine + Character Wavefold (DO #16, m2 = $03FF)
+;   - PW == 0: 100% bit-exact pure Sine in [-0.5, +0.5] Q23
+;   - |PW| > 0: drives s*(1 + 2*|pw|) (±0.5 -> ±1.40) into shared owf_fold_1
 ; =============================================================================
 osc_w0_sine:
         movec   #>$0003ff,m2            ; Hardware modulo 1024 on X:$1000..$13FF
-        nop
+        move    y1,a                    ; Signed OSC_PW (±0.90)
+        abs     a                       ; |pw| in [0, 0.90] Q23
+        move    a,y:<Y_TMP8             ; Hoist |pw| for 16-sample block
+        move    #>$400000,x1            ; Hoist +0.5 fold threshold (preserved in loop!)
+        move    #>$c00000,y1            ; Hoist -0.5 fold threshold (preserved in loop!)
         do      #$10,ow0_end
         clr     a
         move    x:(r0)+,a1              ; 24-bit unsigned phase
@@ -97,13 +103,20 @@ osc_w0_sine:
         and     #>$003fff,b             ; 14-bit sub-index
         lsl     #$09,b                  ; -> Q23 fraction [0..1)
         move    b1,y0
-        move    x:(r2)+,x0              ; s0 (4 insns after r2!)
+        move    x:(r2)+,b               ; s0 (4 insns after r2, preserves x1=+0.5!)
         move    x:(r2),a                ; s1 (hw modulo wrap 1023 -> 0)
-        sub     x0,a
-        move    a,x1
-        move    x0,a
-        mac     x1,y0,a
-        move    a,x:(r3)+
+        sub     b,a
+        move    a,x0
+        mac     x0,y0,b                 ; b = pure linear-interp sine s in ±0.5
+        move    b,x0
+        tfr     b,a
+        move    y:<Y_TMP8,y0            ; y0 = |pw|
+        mac     x0,y0,a                 ; s * (1 + |pw|)
+        mac     x0,y0,a                 ; s * (1 + 2*|pw|) in ±1.40 (bit-exact s @ pw=0!)
+        jsr     <owf_fold_1             ; Smooth crest/trough fold into ±0.5 (LA - 3!)
+        nop                             ; Keep jsr <= LA - 3 (DSP56367 DO-loop rule!)
+        nop                             ; LA - 1
+        move    a,x:(r3)+               ; LA
 ow0_end:
         movec   #>$00ffff,m2            ; Restore linear addressing
         rts
@@ -188,7 +201,10 @@ osc_blamp_res:
         rts
 
 ; =============================================================================
-; Wave 2: PolyBLEP Clean Digisaw (DO #16, ±0.5 Q23)
+; Wave 2: PolyBLEP Clean Digisaw + Parabolic Ramp Bend Character (DO #16)
+;   - PW == 0: 100% bit-exact pure PolyBLEP Saw in [-0.5, +0.5] Q23
+;   - PW != 0: y = x + 2*y1*(0.25 - x^2), pinning reset edges at ±0.5 with
+;              bowed/sharkfin curvature and zero clipping!
 ; =============================================================================
 osc_w2_saw:
         do      #$10,ow2_end
@@ -199,9 +215,15 @@ osc_w2_saw:
         asr     a                       ; Naive saw in [-0.5, +0.5)
         move    a,y:<Y_TMP8
         move    y0,a1
-        jsr     <osc_polyblep           ; b = PolyBLEP residual (0 on ~15/16 samples)
+        jsr     <osc_polyblep           ; b = PolyBLEP residual (preserves y1 = OSC_PW!)
         move    y:<Y_TMP8,a
-        sub     b,a
+        sub     b,a                     ; a = x in [-0.5, +0.5]
+        move    a,x0                    ; x0 = x
+        move    #>$200000,b             ; b = 0.25 Q23
+        mac     -x0,x0,b                ; b = 0.25 - x^2 in [0, 0.25]
+        move    b,x1                    ; x1 = 0.25 - x^2
+        mac     x1,y1,a                 ; a = x + y1 * (0.25 - x^2)
+        mac     x1,y1,a                 ; a = x + 2*y1 * (0.25 - x^2)
         move    a,x:(r3)+
 ow2_end:
         rts
