@@ -7,7 +7,7 @@ This document defines the mandatory engineering invariants and release workflow 
 ## 1. Core Architectural Invariants
 
 1. **Permanent H8S/2320 Bootloader Sector Protection (Non-Negotiable):**
-   - Verified from `build/stock_rom.bin` H8S/2320 disassembly (`0x00000..0x03FFF`):
+   - Verified from `build/stock_rom.bin` H8S/2320 disassembly (`0x00000..0x03FFF`; full byte map in [`docs/bootloader_map.md`](bootloader_map.md)):
      - Hardware Flash bootloader sector is **`0x800000..0x803FFF`** (`16 KB`, hard write-protected by `0x0104A: cmp.l #0x4000, er0`; SysEx `RCVE` flashes the `.syx` image to **`0x804000..0x81B67F`** via `0x003E6: mov.l #0x804000, er6`).
      - Inside `stock_rom.bin` (copied to External SRAM `0xA00000` and remapped to `0x000000` on normal boot), the embedded bootloader, exception vectors (`vec[0]` Reset = `0x00000292`), remap entry (`0x00180: jmp @0x00000310`), 40-byte boot magic (`0x00190..0x001B7`, verified byte-for-byte at `0x00324..0x00340` against Flash `0x804190`), `RCVE` SysEx/USB flasher, `0x0102C` flash page programmer, and core ISRs occupy **`0x00000..0x01BF9`** (ending immediately before Main OS entry `0x00001BFA`), and the bootloader also calls `0x0313C` inside the `16 KB` sector mirror (`0x00000..0x03FFF`).
    - **Invariant:** Every byte in **`0x00000..0x001B7`**, **`0x001BA..0x01BF9`**, **`0x01BFA..0x03501`**, `0x0350E`, and **`0x0351A..0x03FFF`** MUST remain **100% byte-for-byte identical** to `build/stock_rom.bin`. The ONLY authorized edits below `0x04000` are the 2-byte `VERSION` slot **`0x001B8..0x001B9`** (outside the 40-byte boot magic) and the Global OS Screen ASCII strings at `0x03502..0x0350D` and `0x0350F..0x03519`.
