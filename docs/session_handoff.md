@@ -1,13 +1,35 @@
-# Session Handoff — Novation X-Station X-OS v1.4.1 (Dev Build — Pending Hardware Verification)
+# Session Handoff — Novation X-Station X-OS v1.4.2 (Dev Build — Pending Hardware Verification)
 
 **Date:** 2026-12-23  
 **Status:** **`dev` STAGE-VERIFIED — PENDING PHYSICAL HARDWARE VERIFICATION (DO NOT MERGE TO `main` YET)**  
-**Current `dev` Test Build:** `v1.4.1` (`dist/xstation_xos_v1.4.1.syx`, Grand Checksum **`0x03918FB27`**, SysEx Tag **`00 0c 01 00 00`** → hardware flash screen **`RCVE 1.4.01`**, Global screen **`XStation XOS` / `1.4.1`**)  
+**Current `dev` Test Build:** `v1.4.2` (`dist/xstation_xos_v1.4.2.syx`, Grand Checksum **`0x039109207`**, SysEx Tag **`00 0c 02 00 00`** → hardware flash screen **`RCVE 1.4.02`**, Global screen **`XStation XOS` / `1.4.2`**)  
 **Last Hardware-Verified Builds:** `v1.4.0` (`dev`, Grand Checksum `0x0393E8B06`); `v1.3.1` (`main` / `x-os`, Grand Checksum `0x0392F0143`, SysEx Tag `00 0b 01 00 00` → `RCVE 1.3.01`)
 
 ---
 
-## 0. v1.4.1 Update (`dev` — Surgical Display-Only H8S 10×8 CGRAM Wave-Shape Glyph Hook)
+## 0. v1.4.2 Update (`dev` — Analog RC-Attack & Musical Power-Law Decay/Release Envelopes for Env 1 & Env 2)
+- **Root Cause Diagnosed (`stock_rom.bin` + `voice_ctrl.inc`):**
+  - Stock H8S sends pre-mapped exponential Decay/Release rates spanning **13.21 octaves (`9,475:1`)** shifted **`3.03×` faster** than Attack (`0x46E8` vs `0x4082`), compressing `0..44` (bottom 35% of knob travel) into sub-35 ms clicks, squeezing the entire `50 ms – 1.6 s` musical pluck sweet spot into `48..96` (38% travel, `3.25×` per 16 ticks), and exploding `96..127` to `1.6 s – 14.5 s` (`28.5 s` to `-40 dB`, flat-topping Filter Cutoff at 19.8 kHz for up to 1–2 s).
+  - Secondary DSP bugs fixed: linear Attack could stall at 0 on ultra-low velocity (`peak * atk < 2^23`), Sustain-Up could stall below target, and idle-voice early exit left `VY_ENV2_LVL` frozen non-zero after short Amp Release.
+- **DSP56367 Envelope Redesign (`src/inc/voice_ctrl.inc`, `+32w` net in `voice_ctrl.inc`, **`-8w` net overall** after bit-exact 1-word cleanups):**
+  1. **Shared `14w` Power-Law Rate Remapper (`vc_remap_rate`):** Uses `clb + normf + sub 0.5 + mpy 0.78125 (#<$64) + add bias` tail-calling existing `vc_exp_lut` (`Y_EXP_LUT`, zero extra LUTs, `rate == 0` guard) to compress H8S's 13.2-oct rate onto a smooth **`10.3`-octave (`~1,400:1`)** analog knob curve (`2.4×` per 16 ticks, preserving 44.1/48 kHz SR compensation within `< 2%`).
+  2. **Unified 1-Pole Analog Envelope Engine (`vc_env_step`, Env 1 & Env 2):**
+     - **Analog RC-Charge Attack (`bias = #<$6E`):** Exponential charge toward `1.25 × peak` overshoot target (`half_tgt = 0.625 * peak` in Q22) for punchy rise and rounded knee into Decay, with a razor-sharp fast-attack bypass for `Atk 0..2` (`jset #$16, a1` → **`0.33 ms` @ Atk 0**, **`0.67 ms` @ Atk 1..2**), smooth pickup on retrigger, **`227 ms` @ 64**, **`8.06 s` @ 127**.
+     - **Musical Exponential Decay & Release (`bias = #<$67`):** **`6.3 ms` @ 0**, **`16.3 ms` @ 16**, **`40.7 ms` @ 32**, **`101 ms` @ 48**, **`251 ms` @ 64** (`t50% = 76 ms`), **`620 ms` @ 80**, **`1.53 s` @ 96**, **`3.79 s` @ 112**, **`8.84 s` @ 127** (`17.5 s` to `-40 dB`) — placing `6 ms – 1.53 s` across 75% of knob travel!
+     - **Zero Q23 Stalling Everywhere:** Hardware-saturated 24-bit step check (`move b, x0; move x0, b; tst b`) applies a `+1 LSB` anti-stall floor on upward truncation (low-velocity Attack down to `0.4%` peak & Sustain-Up at `Dec = 127`) while exact 56-bit `diff = (half_tgt << 1) - cur` guarantees exact `$000000` arrival on Release.
+  3. **Idle-Voice `VY_ENV2_LVL` Reset:** Clears `VY_ENV2_LVL` alongside `VS_FILT_S1..S4` when a voice reaches silence so recycled voices never inherit a frozen Env 2 level.
+  4. **Bit-Exact 1-Word Immediate & Pipeline Cleanups (`-40w` across `voice_ctrl.inc`, `osc_engine.inc`, `filter_zdf.inc`, `voice_audio.inc`, `fx_dist.inc`, `audio_io.inc`; `hw_init.inc` & bootloader 100% untouched):** Converted 31× `#>$XX0000` → 1-word `#<$XX`, 3× `n0/n2` short immediates, `and #$0f,a` / `cmp #$20,a` / `add #$30,a`, hoisted `vc_pan_gains` `$7FFFFF`, derived `atk_mask = gate_mask >> 3`, and removed redundant `tst a` / excess `nop`s before `DO`.
+- **Verification & P-RAM Footprint:**
+  - **P-RAM:** **`3,650 / 3,660` P-words (`99.7%`, `10`w Main Tail free — gained `+8w` over `v1.4.1`!)**, **`0` undecoded Ghidra words**, **`0` `lra` instructions**.
+  - **Bootloader Guardrail:** `PASS` before & after `.syx` round-trip (`0` bytes touched in `0x00000..0x03FFF` outside `0x001B8..0x001B9` & Global LCD).
+  - **`test_asm56367.py` & `dsp_sim.py --check`:** `PASS` (including new Section 8 envelope suite).
+  - **`DSP56300Emu` Machine-Code Verification & 8-Voice Benchmarks (`×1.36` est. silicon @ 48 kHz = `3,625` cyc/s):**
+    - Verified bit-exact Attack (`0=0.33ms, 1=0.67ms, 64=227.3ms, 127=8.06s, pickup@50%=155.3ms, vel0.4%=9.10s`), Decay/Release (`t10%`: `0=6.3ms, 32=40.7ms, 64=250.7ms, 96=1.53s, 127=8.84s`, exact `0` arrival), Sustain-Up zero-stall at `Dec = 127`, and idle-voice `VY_ENV2_LVL` reset.
+    - Idle (0v, FX off): **`116.6 cyc/s (4.38%)`** (`-0.6 cyc/s` faster than v1.4.0).
+    - 8v Single SSAW7 (mip) + 24 dB NL + Dist(Tube)+Mix+EQ: **`2,407.5 cyc/s (90.32%)`** (`+1.16%` vs v1.4.0).
+    - 8v Sine / Tri / Saw Character (PW=+63) + 24 dB NL + Dist(Tube)+Mix+EQ: **`2,244.6 / 2,249.0 / 2,259.1 cyc/s (84.21% / 84.38% / 84.76%)`**.
+
+## 0a. v1.4.1 Update (`dev` — Surgical Display-Only H8S 10×8 CGRAM Wave-Shape Glyph Hook)
 - **Zero DSP56367 Changes:** `src/` completely untouched — DSP P-RAM remains identical to `v1.4.0` (**`3,658 / 3,660` P-words (`99.9%`, `2`w Main Tail free)**, `0` undecoded DSP Ghidra words, `0` `lra` instructions).
 - **Pre-Patch H8S/2320 ROM Verification Findings (`build/stock_rom.bin`):**
   1. **Osc 1/2/3 Character (PW) Filter (`0x04AD0..0x04B96`):** Active control struct pointer `@0x0001D28C` has control type `@(0x10, er1) == 0x01` (MIDI CC), raw `0..127` Character value `@(0x19, er1)`, and CC number `@(0x17, er1)` = **`0x2D` (CC 45, Osc 1 PW)**, **`0x35` (CC 53, Osc 2 PW)**, **`0x3D` (CC 61, Osc 3 PW)** (verified from H8S CC→Patch table at `0x1161E`). Filtered via `(CC - 0x2D)` multiple-of-8 & `>> 3 <= 2` → exact `osc_idx ∈ {0, 1, 2}`.
@@ -114,21 +136,21 @@
 
 ---
 
-## 1. P-Word Breakdown (v1.3.1 → v1.4.0)
+## 1. P-Word Breakdown (v1.4.0/v1.4.1 → v1.4.2)
 
-| Module | v1.3.1 | v1.4.0 | Net Delta |
+| Module | v1.4.0/v1.4.1 | v1.4.2 | Net Delta |
 |---|---:|---:|---:|
 | `src/main.asm` (incl. `awb_master_limiter` + `fz_sat`) | 77 | 77 | 0 *(IVT1)* |
 | `src/inc/fx_eq.inc` (incl. `synth_bus_boost` + IVT2 helpers) | 192 | 192 | 0 *(IVT2)* |
-| `src/inc/hw_init.inc` | 201 | 201 | 0 |
+| `src/inc/hw_init.inc` | 201 | 201 | 0 *(untouched)* |
 | `src/inc/hi08.inc` | 49 | 49 | 0 |
-| `src/inc/audio_io.inc` | 224 | 224 | 0 |
-| `src/inc/voice_ctrl.inc` | 1,119 | 1,119 | 0 |
-| `src/inc/osc_engine.inc` | 947 | 967 | +20 *(+13 Sine, +7 Saw)* |
-| `src/inc/filter_zdf.inc` | 210 | 210 | 0 |
-| `src/inc/voice_audio.inc` | 267 | 267 | 0 |
-| `src/inc/fx_dist.inc` | 350 | 350 | 0 |
-| **Total Span (incl. IVT & `2`w reset gap)** | **3,638 / 3,660** | **3,658 / 3,660** | **+20 (`2w` free)** |
+| `src/inc/audio_io.inc` | 224 | 220 | -4 |
+| `src/inc/voice_ctrl.inc` | 1,119 | 1,151 | +32 *(analog envs + cleanups)* |
+| `src/inc/osc_engine.inc` | 967 | 947 | -20 *(1w short-imm & cleanups)* |
+| `src/inc/filter_zdf.inc` | 210 | 208 | -2 |
+| `src/inc/voice_audio.inc` | 267 | 261 | -6 |
+| `src/inc/fx_dist.inc` | 350 | 342 | -8 |
+| **Total Span (incl. IVT & `2`w reset gap)** | **3,658 / 3,660** | **3,650 / 3,660** | **-8 (`10w` free)** |
 
 ---
 
@@ -161,12 +183,11 @@
 
 ---
 
-## 4. Hardware Verification Gate (`v1.4.1` — Pending Physical Test on `dev`)
-- **Test Artifact to Flash:** **`dist/xstation_xos_v1.4.1.syx`** (Grand Checksum **`0x03918FB27`**, SysEx tag **`00 0c 01 00 00`** → flash screen **`RCVE 1.4.01`**, Global screen **`XStation XOS` / `1.4.1`**).
+## 4. Hardware Verification Gate (`v1.4.2` — Pending Physical Test on `dev`)
+- **Test Artifact to Flash:** **`dist/xstation_xos_v1.4.2.syx`** (Grand Checksum **`0x039109207`**, SysEx tag **`00 0c 02 00 00`** → flash screen **`RCVE 1.4.02`**, Global screen **`XStation XOS` / `1.4.2`**).
 - **Hardware Checklist before merging to `main`:**
-  1. Flash `dist/xstation_xos_v1.4.1.syx` and verify `RCVE 1.4.01` + `XStation XOS` / `1.4.1`.
-  2. Select Osc 1, 2, or 3 with **Wave 0 (Sine), Wave 1 (Tri), Wave 2 (Saw), or Wave 3 (Pulse)** and sweep the **PW / Character** knob from `-64` through `+0` to `+63`: confirm the 10×8 wave-shape glyph appears cleanly 2 spaces right of the numeric value (`+32  ██`), morphs smoothly through all 5 stages, and causes zero Line 2 corruption/flicker.
-  3. Switch Osc Wave to **Noise / SSAW7 / Virus / WT** (Wave `>= 4`) and turn PW: confirm no glyph appears (and no stale glyph remains).
-  4. Turn other bipolar knobs (e.g., Osc Detune, Semi, Balance) and **PAN Mod Rate = 0 (`  0-Spread Mode-`)**: confirm zero glyph interference and normal display.
-  5. Confirm Distortion (`Dist Mix`, `Dst Type`, `Dst Level`), EQ, and Pan Mod audio/controls remain 100% unaffected by the bypassed Chorus/Delay cave reuse.
+  1. Flash `dist/xstation_xos_v1.4.2.syx` and verify `RCVE 1.4.02` + `XStation XOS` / `1.4.2`.
+  2. **Filter & Amp Envelopes (`v1.4.2`):** On a pluck patch (`Cutoff = 20`, `Env Depth = +63`, `Mod Env Atk = 0`, `Sus = 0`), sweep **Mod Env Decay** smoothly from `0 → 32 → 64 → 96 → 127`: confirm snappy transient at `0`, tight pluck by `32` (9 o'clock), musical `~250 ms` pluck at `64` (12 o'clock), expressive `~1.5 s` sweep at `96` (3 o'clock), and smooth `~9 s` tail at `127`. Test **Amp/Filter Attack** (`0` = razor-sharp transient, `32..96` = smooth analog RC swell, retrigger pickup click-free), **Release = 0..127** (clean fade to silence with no stuck voices), and short Amp Release + long Filter Release (subsequent note starts clean from 0).
+  3. **Osc Character 10×8 CGRAM Wave Glyphs (`v1.4.1`):** Sweep Osc 1/2/3 PW on Waves `0..3` (smooth 5-stage morph glyph 2 spaces right of numeric value, zero flicker) and Waves `>= 4` (no glyph / stale glyph cleared), plus `PAN Mod Rate = 0` (`-Spread Mode-`).
+  4. **FX & 8-Voice CPU:** Confirm Distortion (`Dist Mix`, `Dst Type`, `Dst Level`), EQ, Pan Mod, and 8-voice polyphony run cleanly with zero overruns.
 - **Last Hardware-Verified Release (`main`):** `v1.3.1` (`dist/xstation_xos_v1.3.1.syx`, Grand Checksum `0x0392F0143`).

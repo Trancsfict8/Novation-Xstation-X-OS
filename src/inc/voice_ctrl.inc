@@ -141,7 +141,7 @@ vc_chk_lfo1_rst:
         jclr    #$16,a1,vc_lfo1_dly_ok
         move    #<0,x0
         jclr    #$10,a1,vc_lfo1_dly_st
-        move    #>$800000,x0
+        move    #<$80,x0
 vc_lfo1_dly_st:
         move    x0,y:(r4+VY_LFO1_DLY)
 vc_lfo1_dly_ok:
@@ -162,7 +162,7 @@ vc_chk_lfo2_rst:
         jclr    #$17,a1,vc_lfo2_dly_ok
         move    #<0,x0
         jclr    #$13,a1,vc_lfo2_dly_st
-        move    #>$800000,x0
+        move    #<$80,x0
 vc_lfo2_dly_st:
         move    x0,y:(r4+VY_LFO2_DLY)
 vc_lfo2_dly_ok:
@@ -239,8 +239,7 @@ vc_no_trig:
         add     #>VX_ENV1_PEAK,a
         move    a1,r1
         move    y:(r4+VY_ENV1_LVL),a
-        move    #>$000008,x1            ; Gate bit 3
-        move    #>$000001,y1            ; Attack bit 0
+        move    #>$000008,x1            ; Gate bit 3 (atk bit 0 = x1 >> 3)
         jsr     <vc_env_step
         move    a,y:(r4+VY_ENV1_LVL)    ; H8S reads Y:$0087 + v*$15 for voice stealing!
 
@@ -269,9 +268,9 @@ vc_pan_gains:
         ;   gain_L = clamp(1.0 - pan, 0, 1.0), gain_R = clamp(1.0 + pan, 0, 1.0)
         ;   At depth=0 (center): L=1.0, R=1.0; at depth=127: hard L/R alternating!
         move    a,x1                    ; x1 = saturated pan in [-1, +1)
-        move    #>$7fffff,a
+        move    #>$7fffff,y1            ; Hoist 1.0 across L & R
+        tfr     y1,a
         sub     x1,a
-        tst     a
         clr     a ifmi
         move    a,x0                    ; x0 = gain_L (0..1)
         move    x:(r5+VS_AMP_TGT),y0
@@ -281,9 +280,8 @@ vc_pan_gains:
         asr     #$04,a,a
         move    a,x:(r5+VS_AMP_STEP)
 
-        move    #>$7fffff,a
+        tfr     y1,a
         add     x1,a
-        tst     a
         clr     a ifmi
         move    a,x0                    ; x0 = gain_R (0..1)
         mpy     x0,y0,a                 ; amp_R_tgt
@@ -299,14 +297,15 @@ vc_pan_gains:
         move    x:(r5+VS_AMP_CUR),a
         move    x:(r5+VS_AMP_R_CUR),x0
         or      x0,a
-        cmp     #>$000020,a
+        cmp     #$20,a
         jge     <vc_env2
         clr     a
         move    a,x:(r5+VS_AMP_CUR)
         move    a,x:(r5+VS_AMP_STEP)
         move    a,x:(r5+VS_AMP_R_CUR)
         move    a,x:(r5+VS_AMP_R_STEP)
-        ; Also clear filter states when voice goes completely silent
+        ; Also clear filter states & Mod Env (Env 2) when voice goes completely silent
+        move    a,y:(r4+VY_ENV2_LVL)
         move    a,x:(r5+VS_FILT_S1)
         move    a,x:(r5+VS_FILT_S2)
         move    a,x:(r5+VS_FILT_S3)
@@ -317,8 +316,7 @@ vc_env2:
         add     #>VX_ENV2_PEAK,a
         move    a1,r1
         move    y:(r4+VY_ENV2_LVL),a
-        move    #>$000010,x1            ; Gate bit 4
-        move    #>$000002,y1            ; Attack bit 1
+        move    #>$000010,x1            ; Gate bit 4 (atk bit 1 = x1 >> 3)
         jsr     <vc_env_step
         move    a,y:(r4+VY_ENV2_LVL)
 
@@ -332,7 +330,7 @@ vc_env2:
         move    r5,a
         add     #>VS_LFO1_SH,a
         move    a1,r6
-        move    #>$010000,x1            ; LFO 1 One-Shot bit 16
+        move    #<$01,x1                ; LFO 1 One-Shot bit 16 ($010000)
         jsr     <vc_lfo_step
         move    a,y:(r4+VY_LFO1_OUT)
 
@@ -344,7 +342,7 @@ vc_env2:
         add     #$03,a
         move    a1,r2
         move    (r6)+
-        move    #>$080000,x1            ; LFO 2 One-Shot bit 19
+        move    #<$08,x1                ; LFO 2 One-Shot bit 19 ($080000)
         jsr     <vc_lfo_step
         move    a,y:(r4+VY_LFO2_OUT)
 
@@ -479,50 +477,120 @@ cub_done:
         rts
 
 ; -----------------------------------------------------------------------------
-; Shared ADSR Step Helper (Env 1 & Env 2) — Reclaims ~22 P-words
+; Unified Analog RC-Attack & Exponential Decay/Release Helper (Env 1 & Env 2)
+;   - Analog RC-charge Attack toward 1.25*peak overshoot target (razor-sharp
+;     0.33-0.67 ms bypass for Atk 0..2, smooth pickup on retrigger, 227 ms @ 64)
+;   - Musical ~10.3-octave Decay/Release curve via shared `vc_remap_rate`
+;     (p=0.78125, bias=$67 -> 6.3 ms @ 0, 41 ms @ 32, 251 ms @ 64, 1.53 s @ 96,
+;      8.84 s @ 127 to -20 dB; generous sweet spot across 75% of knob travel!)
+;   - Zero Q23 stalling in ALL phases (low-velocity Attack, Sustain-Up, Decay, Rel)
 ; Inputs:  r1 = &VX_ENVx_PEAK (+0=PEAK,+1=ATK,+2=DEC,+3=REL,+4=SUS)
-;          r3 = &VY_GATE_FLAGS, a = cur_lvl, x1 = gate mask, y1 = atk mask
+;          r3 = &VY_GATE_FLAGS, a = cur_lvl, x1 = gate mask ($08 or $10)
 ; Output:  a  = new_lvl (>= 0), atk bit cleared in y:(r3) when peak reached
 ; -----------------------------------------------------------------------------
 vc_env_step:
+        move    a,y:<Y_TMP0             ; Y_TMP0 = cur_lvl
         move    x:(r1+$00),y0           ; y0 = peak
         move    y:(r3),b                ; b = gate/atk flags
         and     x1,b                    ; Gate active?
         jeq     <ves_rel
+        move    x1,a                    ; Derive atk_mask = gate_mask >> 3 ($08->$01, $10->$02)
+        asr     #$03,a,a
+        move    a1,x0
         move    y:(r3),b
-        and     y1,b                    ; Attack phase?
+        and     x0,b                    ; Attack phase?
         jne     <ves_atk
-        ; Decay -> Sustain: a = peak*sus + (a - peak*sus) * (1 - dec)
-        move    x:(r1+$04),x0           ; sus
-        move    x:(r1+$02),x1           ; dec
-        mac     -y0,x0,a
-        move    a,y1
-        mac     -y1,x1,a
-        mac     y0,x0,a
-        jmp     <ves_clamp
+        ; Decay -> Sustain: half_tgt = 0.5 * peak * sus, raw_rate = x:(r1+$02)
+        move    x:(r1+$04),x0           ; x0 = sus
+        mpy     y0,x0,b
+        asr     b                       ; 0.5 * sus_tgt
+        move    b,y:<Y_TMP1             ; Y_TMP1 = half_tgt
+        move    x:(r1+$02),a            ; raw H8S dec
+        jmp     <ves_dr_bias
 ves_rel:
-        ; Release: a = a - a * rel (with denormal floor snap to exact 0)
-        move    a,x0
-        move    x:(r1+$03),y1           ; rel
-        mac     -x0,y1,a
-        cmp     #>$000040,a
-        jge     <ves_clamp
-        sub     #$01,a
-        jmp     <ves_clamp
+        clr     b
+        move    b,y:<Y_TMP1             ; Y_TMP1 = half_tgt = 0
+        move    x:(r1+$03),a            ; raw H8S rel
+ves_dr_bias:
+        move    #<$67,y1                ; Dec/Rel bias = $670000 (251 ms @ 64, 8.84 s @ 127)
+        move    #<0,x0                  ; Y_TMP2 = 0 (not attacking)
+        move    x0,y:<Y_TMP2
+        jmp     <ves_do_remap
 ves_atk:
-        ; Envelope Pickup Attack: ramps from existing level up to peak!
-        move    x:(r1+$01),x0           ; atk
-        mac     y0,x0,a
-        cmp     y0,a
-        jmi     <ves_clamp
-        move    y0,a
-        ; Clear attack bit in y:(r3): flags &= ~y1
+        ; Analog RC-charge Attack toward 1.25 * peak (half_tgt = 0.625 * peak)
+        ; x0 still holds atk_mask ($01 or $02) -> non-zero flags Attack!
+        tfr     y0,a
+        asr     a                       ; 0.5 * peak
+        tfr     a,b
+        asr     #$02,b,b                ; 0.125 * peak
+        add     b,a                     ; 0.625 * peak
+        move    a,y:<Y_TMP1             ; Y_TMP1 = half_tgt
+        move    x:(r1+$01),a            ; raw H8S atk
+        move    #<$6e,y1                ; Atk bias = $6E0000 (227 ms @ 64, 8.06 s @ 127)
+        move    x0,y:<Y_TMP2            ; Save atk_mask before fast-attack bypass!
+        jset    #$16,a1,ves_have_rate   ; Atk 0..2 (>= $400000): razor-sharp 0.33-0.67 ms!
+ves_do_remap:
+        jsr     <vc_remap_rate          ; a = r_eff (preserves y0, r0, r1, r3, r4, r5, r6!)
+ves_have_rate:
+        move    a,x1                    ; x1 = r_eff
+        move    y:<Y_TMP1,a             ; half_tgt
+        asl     a                       ; Exact 56-bit target (up to 1.25*peak, 0 overflow!)
+        move    y:<Y_TMP0,b             ; cur_lvl
+        sub     b,a                     ; Exact 56-bit diff = target - cur (exact to bit 0!)
+        jeq     <ves_ret_cur
+        asr     a                       ; 0.5 * diff (fits Q23 [-0.5..+0.625]; -1 >> 1 = -1!)
+        move    a,x0
+        mpy     x0,x1,b                 ; 0.5 * (target - cur) * r_eff
+        asl     b                       ; step = (target - cur) * r_eff
+        move    b,x0                    ; Hardware-saturated 24-bit step (clamps >1.0 to $7FFFFF!)
+        move    x0,b                    ; Exact 24-bit step in b (zeroes b0, sign-extends b2)
+        tst     b
+        jne     <ves_apply              ; Non-zero (incl. -1 borrow when diff < 0!)
+        move    #>$000001,b             ; +1 LSB anti-stall floor when diff > 0!
+ves_apply:
+        move    y:<Y_TMP0,a             ; cur_lvl
+        add     b,a                     ; new_lvl = cur + step
+        clr     a ifmi                  ; Clamp >= 0
+        move    y:<Y_TMP2,b             ; Attacking? (atk_mask != 0)
+        tst     b
+        jeq     <ves_done
+        cmp     y0,a                    ; Reached peak?
+        jmi     <ves_done
+        tfr     y0,a                    ; Clamp exact peak
+        move    b1,x0                   ; atk_mask
         move    y:(r3),b
-        eor     y1,b
+        eor     x0,b                    ; Clear atk bit in Y_GATE_FLAGS
         move    b1,y:(r3)
-ves_clamp:
+        rts
+ves_ret_cur:
+        move    y:<Y_TMP0,a
+ves_done:
+        rts
+
+; -----------------------------------------------------------------------------
+; Shared Power-Law Envelope Rate Remapper: a = 2^(y1 + 0.78125 * log2(a))
+; Compresses H8S's 13.2-oct rate onto a musical ~10.3-oct analog knob curve!
+; Inputs: a = raw H8S Q23 rate, y1 = bias ($670000 Dec/Rel, $6E0000 Atk)
+; Output: a = remapped Q23 rate (preserves y0, r0, r1, r3, r4, r5, r6)
+; -----------------------------------------------------------------------------
+vc_remap_rate:
         tst     a
+        jeq     <vrr_ret                ; Guard uninitialized rate == 0
+        clb     a,b                     ; b1 = -e in [-22..0]
+        normf   b1,a                    ; a = mantissa in [$400000..$7FFFFF]
+        move    #<$40,x0                ; 0.5 Q23 ($400000, 1w!)
+        sub     x0,a                    ; a - 0.5 in [0..$3FFFFF]
+        asr     #$04,a,a                ; frac in $040000/oct
+        asl     #$12,b,b                ; int in $040000/oct
+        add     b,a                     ; log2(r_h8s) in $040000/oct
+        move    a,x1
+        move    #<$64,x0                ; p = 0.78125 = $640000 (1w!)
+        mpy     x0,x1,a
+        asl     a                       ; p * log2(r_h8s) in $080000/oct
+        add     y1,a                    ; + bias
         clr     a ifmi
+        jmp     <vc_exp_lut             ; Tail-call shared H8S 2^x LUT!
+vrr_ret:
         rts
 
 ; -----------------------------------------------------------------------------
@@ -626,7 +694,7 @@ vls_saw:
 
 vls_sqr:
         move    b1,b
-        move    #>$400000,a
+        move    #<$40,a
         tst     b
         jpl     <vls_scale
         neg     a
@@ -646,7 +714,7 @@ vls_sh_latch:
         move    x0,y:(r2+$01)           ; -> VY_LFOx_PREV (+$09 / +$0C)
         clr     b
         move    y:<Y_LFSR_STATE,b1
-        move    #>$e10000,x0
+        move    #<$e1,x0
         lsr     b
         eor     x0,b    ifcs
         move    b1,y:<Y_LFSR_STATE
@@ -843,7 +911,6 @@ vcf_qn_ok:
         move    x0,y:<Y_TMP6            ; Save raw inverted damping for 12 dB SVF!
         move    #>$7fffff,a
         sub     x0,a
-        tst     a
         clr     a ifmi
         move    a,y:<Y_TMP2             ; res_lin in [0, 1.0)
 
@@ -895,13 +962,13 @@ vcf_bsm_st:
         move    #>$7fc000,x0
         cmp     x0,a
         tfr     x0,a    ifgt
-        move    #>$2c0000,x0
+        move    #<$2c,x0
         cmp     x0,a
         tfr     x0,a    iflt
 
         ; 2. Log cutoff -> f = 2*fc/fs via shared Y_EXP_LUT helper
         jsr     <vc_exp_lut
-        move    #>$700000,x0            ; Hard cap ~19.7 kHz (safely below Nyquist!)
+        move    #<$70,x0                ; Hard cap ~19.7 kHz (safely below Nyquist!)
         cmp     x0,a
         tfr     x0,a    ifgt
         move    #>$001000,x0
@@ -917,7 +984,7 @@ vcf_bsm_st:
         move    #>$3243f7,y0            ; pi/8 = 0.3927
         mpy     x0,y0,b
         jsr     <vc_div_q23
-        move    #>$720000,x0            ; Cap g <= 3.5625 (G <= 0.781 -> ~19.7 kHz @ 48k)
+        move    #<$72,x0                ; Cap g <= 3.5625 (G <= 0.781 -> ~19.7 kHz @ 48k)
         cmp     x0,a
         tfr     x0,a    ifgt
         move    a,y:<Y_TMP0             ; g_q21 = g / 4
@@ -958,7 +1025,7 @@ vcf_mode_rd:
         ; 4. Target smoothed parameter: G=g/(1+g) [24dB] or g_q21 [12dB]
         move    y:<Y_TMP0,b             ; g_q21
         jset    #$02,y:<Y_TMP3,vcf_sm_go
-        move    #>$200000,a             ; 0.25
+        move    #<$20,a                 ; 0.25
         add     b,a                     ; 0.25 + g_q21
         jsr     <vc_div_q23             ; a = G = g/(1+g)
         tfr     a,b
@@ -1024,7 +1091,7 @@ vcf_24_k_ok:
         move    x:(r5+VS_FILT_K),y0
         mpy     x1,y0,a                 ; (k/4) * G^4
         add     #>$200000,a             ; 0.25 + (k/4)*G^4
-        move    #>$200000,b
+        move    #<$20,b
         jsr     <vc_div_q23             ; 1 / (1 + k * G^4)
         move    a,x:(r5+VS_FILT_DEN)
         rts
@@ -1061,7 +1128,7 @@ vcf_12_r_ok:
         move    b,y0
         mpy     x0,y0,a                 ; 0.5 * g_q21 * (g_q21 + R_q21)
         add     #>$040000,a             ; 1/32 + 0.5*g_q21*(g_q21 + R_q21)
-        move    #>$040000,b
+        move    #<$04,b
         jsr     <vc_div_q23             ; Exact a1 = 1 / (1 + g*(g + 2R)) up to >20 kHz!
         move    a,x:(r5+VS_FILT_G1)
         move    a,x0
@@ -1097,7 +1164,6 @@ vc_calc_ss_incs:
         move    x:(r6+OSC_PW),a
         asr     a
         add     #>$39999a,a             ; +0.45 -> exact 0.000 at min PW (-0.90)!
-        tst     a
         clr     a ifmi
         tfr     a,b
         asr     #$03,b,b

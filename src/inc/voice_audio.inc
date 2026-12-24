@@ -19,8 +19,6 @@ render_block_8_voices:
         ; Clear 16-sample stereo synth bus accumulators Y_MIX_BUF_L & Y_MIX_BUF_R ($1140..$115F)
         move    #>Y_MIX_BUF_L,r4
         move    #<0,x0
-        nop
-        nop
         do      #$20,rb_clr_bus_end
         move    x0,y:(r4)+
 rb_clr_bus_end:
@@ -50,8 +48,6 @@ rb_voice_loop:
         ; Clear per-voice 16-sample mix buffer Y_VOICE_MIX[16]
         move    #>Y_VOICE_MIX,r4
         move    #<0,x0
-        nop
-        nop
         do      #$10,rb_clr_vm_end
         move    x0,y:(r4)+
 rb_clr_vm_end:
@@ -66,7 +62,6 @@ rb_clr_vm_end:
         move    r5,a
         add     #>VS_PH2,a
         move    a1,r6
-        nop
         nop
         jsr     <va_gen_phases          ; Fills X_PH_BUF[16] (skips if Wave 8!)
         move    #>X_OSC2_BUF,r3
@@ -203,7 +198,6 @@ rb_osc3:
         move    r5,a
         add     #>VS_PH3,a
         move    a1,r6
-        nop
         nop
         jsr     <va_gen_phases          ; Unmodulated carrier ph3 -> X_PH_BUF[16]
 

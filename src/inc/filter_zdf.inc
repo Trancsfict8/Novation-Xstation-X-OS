@@ -33,8 +33,8 @@ filter_zdf_block:
         add     #>VS_FILT_S1,a
         move    a1,r1
         move    #>Y_TMP6,r2
-        move    #>$000004,n2            ; Stride to rewind r2 -> Y_TMP6 in 1 cyc
-        move    #>$000005,n0            ; Stride to rewind r0 -> X_OSC_BUF in 1 cyc
+        move    #<$04,n2                ; Stride to rewind r2 -> Y_TMP6 in 1 cyc
+        move    #<$05,n0                ; Stride to rewind r0 -> X_OSC_BUF in 1 cyc
         do      #$04,fz_ld_s
         move    x:(r1)+,x0
         move    x0,y:(r2)+

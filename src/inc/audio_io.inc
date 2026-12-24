@@ -65,9 +65,8 @@ isr_dax_cs:
         clr     a
         move    y:<Y_DMA_FRAME_CNT,a1
         add     #$01,a
-        and     #>$00000f,a
+        and     #$0f,a
         move    a1,y:<Y_DMA_FRAME_CNT
-        tst     a
         jne     <isr_exit
 
         ; --- Frame 0 Boundary (every 16 samples): Measure SR & Swap Ping-Pong Half ---
@@ -244,8 +243,6 @@ awb_done:
 awb_scale_stereo:
         move    #>Y_MIX_BUF_L,r4
         move    #>Y_MIX_BUF_R,r0
-        nop
-        nop
         do      #$10,awb_ss_end
         add     y1,b
         move    b,y0

@@ -106,7 +106,6 @@ fxd_add_mw:
         move    x:>X_DIST_MW,x0
         move    y:>Y_SM_MOD_WHEEL,y0
         mac     x0,y0,a
-        tst     a
         clr     a       ifmi
         move    a,x0                    ; x0 = d_tgt
 
@@ -210,7 +209,7 @@ fxd_active:
         move    a,y0
         move    #>$7fffff,a
         mac     -x1,y0,a                ; 1.0 - c_curve * eff_comp
-        move    #>$080000,b             ; Floor = 0.0625 (squared -> -48 dB!)
+        move    #<$08,b                 ; Floor = 0.0625 (squared -> -48 dB!)
         cmp     b,a
         tfr     b,a     iflt
         move    a,x0
@@ -298,7 +297,7 @@ fxd_not_tube:
         ; Mode 1 — Hard Clip: Tight symmetric diode/fuzz rail clamp (±0.75 Q23)
         asl     a                       ; +6 dB harder bite into flat rail
         move    a,x0                    ; Hardware 24-bit hard-clip to [-1.0, +1.0)!
-        move    #>$600000,y0            ; 0.75 ceiling (level-matched to Tube!)
+        move    #<$60,y0                ; 0.75 ceiling (level-matched to Tube!)
         mpy     x0,y0,a
         rts
 
@@ -339,7 +338,7 @@ fx_dist_ch:
         ;    u_odd = 9/16*(x[n-1]+x[n-2]) - 1/16*(x[n]+x[n-3]), u_even = x[n-1]
         move    y:(r4),x0               ; x[n]
         move    x0,y:(r5)+              ; Overwrite oldest; r5 -> x[n-3]
-        move    #>$080000,x0            ; +1/16
+        move    #<$08,x0                ; +1/16
         move    y:(r5)+,y0              ; x[n-3] (exact 3.0-sample phase-aligned dry!)
         move    y0,y:<Y_TMP6            ; Save x[n-3] for parallel Dry/Wet mix
         mpy     -x0,y0,a  y:(r5)+,y1    ; -1/16*x[n-3], y1 = x[n-2]
@@ -347,7 +346,7 @@ fx_dist_ch:
         move    y0,y:<Y_TMP4            ; Save u_even
         move    y:(r5)+,x1              ; x1 = x[n] (r5 now at oldest for n+1!)
         mac     -x0,x1,a                ; -1/16*x[n]
-        move    #>$480000,x0            ; +9/16
+        move    #<$48,x0                ; +9/16
         mac     x0,y1,a                 ; +9/16*x[n-2]
         mac     x0,y0,a                 ; +9/16*x[n-1] -> a = u_odd
 
@@ -367,14 +366,14 @@ fx_dist_ch:
         move    y0,y:(r6)+              ; we2_new = old we1
         move    y:<Y_TMP5,x0            ; w_odd (n-1.5)
         move    x0,y:(r1)+              ; Overwrite oldest; r1 -> wo3
-        move    #>$400000,x0            ; 0.5
+        move    #<$40,x0                ; 0.5
         mpy     x0,x1,a   y:(r1)+,y0    ; 0.5*we2, y0 = wo3
-        move    #>$040000,x0            ; 1/32
+        move    #<$04,x0                ; 1/32
         mac     -x0,y0,a  y:(r1)+,y1    ; -1/32*wo3, y1 = wo2
         move    y:(r1)+,y0              ; y0 = wo1
         move    y:(r1)+,x1              ; x1 = w_odd (r1 now at oldest for n+1!)
         mac     -x0,x1,a                ; -1/32*w_odd
-        move    #>$240000,x0            ; 9/32
+        move    #<$24,x0                ; 9/32
         mac     x0,y1,a                 ; +9/32*wo2
         mac     x0,y0,a                 ; +9/32*wo1 -> a = y_raw
 

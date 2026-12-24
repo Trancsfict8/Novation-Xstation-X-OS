@@ -1170,6 +1170,122 @@ def run_checks(wav_dir: Path | None = None) -> None:
         f"Treble 14kHz: {t_cut:+.1f}/{t_boost:+.1f} dB)"
     )
 
+    # 8. v1.4.2 Analog RC-Attack & Musical Power-Law Decay/Release Envelopes (vc_env_step + vc_remap_rate)
+    def h8s_exp_148b6(r0_u16: int) -> int:
+        r0 = r0_u16 & 0xFFFF
+        r1l = ((r0 >> 8) & 0xFF) >> 2
+        er0 = ((((r0 >> 8) & 0x03) | 0x04) << 8) | (r0 & 0xFF)
+        sh = r1l - 11
+        er0 = (er0 << sh) & 0xFFFFFFFF if sh > 0 else (er0 >> (-sh)) & 0xFFFFFFFF
+        return (er0 >> 8) & 0xFFFFFF
+
+    def h8s_atk_q23(knob: int) -> int:
+        r0l = knob ^ 0x7F
+        r0 = (r0l * 0x6B) & 0xFFFF
+        if r0l > 0x75:
+            r0 = (r0 + ((r0l - 0x75) << 8)) & 0xFFFF
+        r0 = (r0 + 0x4082) & 0xFFFF
+        return h8s_exp_148b6(0x7FFF if (r0 & 0x8000) else r0)
+
+    def h8s_dec_q23(knob: int) -> int:
+        return h8s_exp_148b6((((knob ^ 0x7F) * 0x6B) + 0x46E8) & 0xFFFF)
+
+    def vc_exp_lut_q23(a_log: int) -> int:
+        a_log = max(0, min(Q23_MAX, a_log))
+        lut_v = exp_lut[(a_log >> 10) & 0x1FF]
+        return sat24((lut_v << ((a_log >> 19) + 9)) >> 24)
+
+    def vc_remap_rate_q23(r_raw: int, bias: int) -> int:
+        if r_raw <= 0:
+            return 0
+        b1 = clb_q23(r_raw)
+        m = r_raw << (-b1)
+        frac = (m & ~0x400000) >> 4
+        log2_q = sat24((b1 << 18) + frac)
+        scaled = sat24(((0x640000 * log2_q) >> 23) << 1)
+        idx = scaled + bias
+        return 0 if idx < 0 else vc_exp_lut_q23(idx)
+
+    def vc_env_tick_q23(cur: int, peak: int, raw_rate: int, sus: int, gate: bool, atk: bool) -> tuple[int, bool]:
+        if not gate:
+            half_tgt, r_eff, is_atk = 0, vc_remap_rate_q23(raw_rate, 0x670000), False
+        elif atk:
+            half_tgt = (peak >> 1) + (peak >> 3)
+            r_eff = raw_rate if (raw_rate & 0x400000) else vc_remap_rate_q23(raw_rate, 0x6E0000)
+            is_atk = True
+        else:
+            half_tgt = ((peak * sus) >> 23) >> 1
+            r_eff = vc_remap_rate_q23(raw_rate, 0x670000)
+            is_atk = False
+        diff56 = (half_tgt << 1) - cur
+        if diff56 == 0:
+            return cur, atk
+        half_diff = sat24(diff56 >> 1)
+        step = sat24(((half_diff * r_eff) << 1) >> 23)
+        if step == 0:
+            step = 1
+        nxt = max(0, sat24(cur + step))
+        if is_atk and nxt >= peak:
+            return peak, False
+        return nxt, atk
+
+    tick_ms = 1000.0 / (FS_DEFAULT / 16.0)
+    # 8a. Instant Atk=0 (0.33ms / 1 tick) & Atk=1 (0.67ms / 2 ticks), musical Atk=64 (~227ms) & Atk=127 (~8.1s)
+    def measure_atk_ms(knob: int, peak: int = Q23_MAX, start: int = 0) -> float:
+        cur, atk, raw = start, True, h8s_atk_q23(knob)
+        for t in range(1, 40000):
+            cur, atk = vc_env_tick_q23(cur, peak, raw, 0, True, atk)
+            if not atk:
+                return t * tick_ms
+        raise AssertionError(f"Attack stalled at knob={knob}, peak=0x{peak:06X} (cur=0x{cur:06X})")
+
+    a0_ms = measure_atk_ms(0)
+    a1_ms = measure_atk_ms(1)
+    a64_ms = measure_atk_ms(64)
+    a127_ms = measure_atk_ms(127)
+    a_lowvel_ms = measure_atk_ms(127, peak=0x008000)  # 0.4% peak anti-stall test!
+    a_pickup_ms = measure_atk_ms(64, peak=Q23_MAX, start=0x400000)  # Smooth retrigger pickup from 50%!
+    assert a0_ms <= 0.7 and a1_ms <= 0.7, f"Atk=0/1 not razor-sharp: {a0_ms:.2f}/{a1_ms:.2f}ms"
+    assert 190.0 <= a64_ms <= 260.0 and 7000.0 <= a127_ms <= 9500.0, f"Attack curve off: 64={a64_ms:.1f}ms, 127={a127_ms:.1f}ms"
+    assert a_pickup_ms < a64_ms * 0.75, f"Attack pickup did not resume from cur: {a_pickup_ms:.1f} vs {a64_ms:.1f}ms"
+
+    # 8b. Musical Decay/Release timing (bias=$67: 6.3ms @ 0, 41ms @ 32, 251ms @ 64, 1.53s @ 96, 8.84s @ 127)
+    def measure_dec_t10_ms(knob: int) -> tuple[float, int]:
+        cur, raw = Q23_MAX, h8s_dec_q23(knob)
+        t10 = None
+        for t in range(1, 60000):
+            cur, _ = vc_env_tick_q23(cur, Q23_MAX, raw, 0, False, False)
+            if t10 is None and cur <= 0.10 * Q23_MAX:
+                t10 = t * tick_ms
+            if cur == 0:
+                break
+        return t10 or 0.0, cur
+
+    d0_ms, d0_end = measure_dec_t10_ms(0)
+    d32_ms, _ = measure_dec_t10_ms(32)
+    d64_ms, d64_end = measure_dec_t10_ms(64)
+    d96_ms, _ = measure_dec_t10_ms(96)
+    d127_ms, _ = measure_dec_t10_ms(127)
+    assert d0_end == 0 and d64_end == 0, f"Release did not reach exact 0: d0={d0_end}, d64={d64_end}"
+    assert 4.0 <= d0_ms <= 9.0 and 30.0 <= d32_ms <= 55.0 and 220.0 <= d64_ms <= 290.0
+    assert 1300.0 <= d96_ms <= 1800.0 and 7500.0 <= d127_ms <= 10500.0
+
+    # 8c. Sustain-Up zero-stall test at Dec=127 (0 -> Sus=64 [$408100]) + rate==0 guard
+    cur_su, raw_d127 = 0, h8s_dec_q23(127)
+    sus_tgt_even = ((Q23_MAX * 0x408100) >> 23) & ~1
+    for _ in range(180000):
+        cur_su, _ = vc_env_tick_q23(cur_su, Q23_MAX, raw_d127, 0x408100, True, False)
+        if cur_su == sus_tgt_even:
+            break
+    assert cur_su == sus_tgt_even, f"Sustain-Up stalled at Dec=127: 0x{cur_su:06X} vs 0x{sus_tgt_even:06X}"
+    assert vc_remap_rate_q23(0, 0x670000) == 0, "vc_remap_rate(0) did not return 0!"
+    print(
+        f"PASS: v1.4.2 Analog Envelopes verified "
+        f"(Atk 0/64/127={a0_ms:.2f}/{a64_ms:.0f}/{a127_ms/1000:.2f}s, vel0.4%={a_lowvel_ms/1000:.2f}s; "
+        f"Dec/Rel t10% 0/32/64/96/127={d0_ms:.1f}/{d32_ms:.0f}/{d64_ms:.0f}ms/{d96_ms/1000:.2f}/{d127_ms/1000:.2f}s; "
+        f"zero-stall Sustain-Up & exact Release->0)"
+    )
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Q23 DSP56367 algorithm reference simulator")

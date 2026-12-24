@@ -89,8 +89,8 @@ osc_w0_sine:
         move    y1,a                    ; Signed OSC_PW (±0.90)
         abs     a                       ; |pw| in [0, 0.90] Q23
         move    a,y:<Y_TMP8             ; Hoist |pw| for 16-sample block
-        move    #>$400000,x1            ; Hoist +0.5 fold threshold (preserved in loop!)
-        move    #>$c00000,y1            ; Hoist -0.5 fold threshold (preserved in loop!)
+        move    #<$40,x1                ; Hoist +0.5 fold threshold (preserved in loop!)
+        move    #<$c0,y1                ; Hoist -0.5 fold threshold (preserved in loop!)
         do      #$10,ow0_end
         clr     a
         move    x:(r0)+,a1              ; 24-bit unsigned phase
@@ -219,7 +219,7 @@ osc_w2_saw:
         move    y:<Y_TMP8,a
         sub     b,a                     ; a = x in [-0.5, +0.5]
         move    a,x0                    ; x0 = x
-        move    #>$200000,b             ; b = 0.25 Q23
+        move    #<$20,b                 ; b = 0.25 Q23
         mac     -x0,x0,b                ; b = 0.25 - x^2 in [0, 0.25]
         move    b,x1                    ; x1 = 0.25 - x^2
         mac     x1,y1,a                 ; a = x + y1 * (0.25 - x^2)
@@ -243,9 +243,9 @@ osc_w3_pulse:
         clr     b
         move    y:<Y_TMP8,b1            ; pw_u24
         cmp     b,a
-        move    #>$400000,y0            ; +0.5
+        move    #<$40,y0                ; +0.5
         jlt     <ow3_naive_ok
-        move    #>$c00000,y0            ; -0.5
+        move    #<$c0,y0                ; -0.5
 ow3_naive_ok:
         move    y0,y:<Y_TMP9
         move    x1,a1
@@ -317,7 +317,7 @@ opb_eval_poly:
 osc_w4_wht:
         clr     a
         move    y:<Y_LFSR_STATE,a1
-        move    #>$e10000,x1            ; Maximal-period Galois feedback mask
+        move    #<$e1,x1                ; Maximal-period Galois feedback mask
         do      #$10,ow4_end
         lsr     a
         eor     x1,a ifcs
@@ -535,7 +535,7 @@ osc_w9_fatsaw:
         asr     a
         add     #>$400000,a                ; u in [0.05..0.95] Q23
         lsr     #$10,a                     ; [$06..$79]
-        add     #>$000030,a                ; [$000036..$0000A9] (~0.15..0.48 Hz @ 48k)
+        add     #$30,a                     ; [$000036..$0000A9] (~0.15..0.48 Hz @ 48k)
         clr     b
         move    x:(r6+OSC_INC),b1          ; b = inc_a
         move    b1,y:<Y_TMP9               ; Y_TMP9 = inc_a (pass 0)
@@ -545,8 +545,6 @@ osc_w9_fatsaw:
         ; Clear 16-sample accumulator Y_SS_ACC[0..15]
         move    #>Y_SS_ACC,r1
         move    #<0,x0
-        nop
-        nop
         do      #$10,ow9_clr_end
         move    x0,y:(r1)+
 ow9_clr_end:
@@ -593,7 +591,6 @@ ow9_mip_end:
         move    y:<Y_TMP6,a1
         sub     #$01,a
         move    a1,y:<Y_TMP6
-        tst     a
         jne     <ow9_mip_loop
         movec   #>$00ffff,m2               ; Restore linear addressing
         jmp     <ow9_tilt
@@ -603,7 +600,7 @@ ow9_naive_loop:
         move    #>Y_SS_ACC,r1
         move    x:(r0),b                   ; b = ph_a or ph_b
         move    y:<Y_TMP9,y0               ; Current saw increment
-        move    #>$200000,x1               ; 0.25 of ±1.0 = 0.5 of ±0.5 (±0.25)
+        move    #<$20,x1                   ; 0.25 of ±1.0 = 0.5 of ±0.5 (±0.25)
         do      #$10,ow9_nv_end
         add     y0,b
         move    b1,x0                      ; Rising naive saw in [-1.0, +1.0)
@@ -618,7 +615,6 @@ ow9_nv_end:
         move    y:<Y_TMP6,a1
         sub     #$01,a
         move    a1,y:<Y_TMP6
-        tst     a
         jne     <ow9_naive_loop
 
         ; --- Shared DC-Compensated Parabolic Ramp Tilt: y = x + 0.14*(x^2 - 1/24) ---
@@ -647,8 +643,8 @@ osc_w10_wavefold:
         add     #>$400000,b                ; drive_u in [0.05..0.95] (ONCE per block!)
         move    b,y:<Y_TMP8
         move    #>X_SINE_LUT,r2
-        move    #>$400000,x1               ; +0.5
-        move    #>$c00000,y1               ; -0.5
+        move    #<$40,x1                   ; +0.5
+        move    #<$c0,y1                   ; -0.5
 
         do      #$10,ow10_end
         clr     a
@@ -673,7 +669,7 @@ osc_w10_wavefold:
         move    a,x0
         move    #>$5c28f5,y0               ; 0.72 Q23
         mpy     x0,y0,a
-        move    #>$400000,x1               ; Restore +0.5 fold threshold (clobbered by fz_sat)
+        move    #<$40,x1                   ; Restore +0.5 fold threshold (clobbered by fz_sat)
         move    a,x:(r3)+
 ow10_end:
         rts
@@ -758,7 +754,7 @@ osc_wt_common:
         asr     a
         add     #>$400000,a                ; u in [0.05..0.95]
         move    a,x0
-        move    #>$600000,y0               ; 0.75 Q23
+        move    #<$60,y0                   ; 0.75 Q23
         mpy     x0,y0,a                    ; 0.75 * u
         move    a1,b1
         lsr     #$15,a                     ; frame = 0, 1, or 2
@@ -825,7 +821,7 @@ bio_eq_end:
         move    #>Y_VOICE_BASE,r4
         move    #>Y_VOICE_STRIDE,n4
         move    #>X_SS_PH_BASE,r0          ; Linear walk: 8 voices x 16 words ($2210..$228F)
-        move    #>$000009,n0               ; Advance +$07 (HPF1) + 9 -> next voice +$10!
+        move    #<$09,n0                   ; Advance +$07 (HPF1) + 9 -> next voice +$10!
         move    #>$51eb85,x1               ; Non-uniform quadratic stagger delta (0.320 cyc)
         move    #>osc_w0_sine,y0           ; Safe default handler ptr
         move    #>X_MIP_CLEAN,y1           ; Safe default mipmap ptr
@@ -853,7 +849,7 @@ bio_eq_end:
 bio_ss_ph_s_end:
         move    (r0)+n0                    ; Skip HPF1/Osc2/HPF2 (already 0 from hw_init)
         ; Stagger Osc 1/2/3 Fat Saw phase B by 180 deg (phase A already 0 from hw_init!)
-        move    #>$800000,x0
+        move    #<$80,x0
         move    x0,x:(r5+VS_FS1_PH1)
         move    x0,x:(r5+VS_FS2_PH1)
         move    x0,x:(r5+VS_FS3_PH1)
@@ -912,8 +908,6 @@ bio_wt_frame_end:
 bio_clr_256:
         move    r6,r0
         move    #<0,x0
-        nop
-        nop
         do      #$100,bio_c256_end
         move    x0,x:(r0)+
 bio_c256_end:
