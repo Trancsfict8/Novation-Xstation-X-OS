@@ -1382,9 +1382,9 @@ def build_stage2_ui_caves() -> dict[str, tuple[int, int, bytes]]:
         "STR_EQ_LCD":    STAGE5_EQ_LCD_STR_ADDR,  # "\xC9\x02\x03\x04\x00" (5 B in C3 tail)
     }
 
-    # 0. Rev2Dist @ 0x13F42 (72 / 72 B): Compact 2-word Pan Spread (FX+0x24 -> 0x4DD/X:$0519) + Dst Type (0x4D0/X:$050C)
+    # 0. Rev2Dist @ 0x13F42 (72 / 72 B): Compact 2-word Pan Spread (FX+0x20 -> 0x4DD/X:$0519) + Dst Type (0x4D0/X:$050C)
     rev2 = H8Asm(STAGE2_REV2_ADDR, WAVE_GLYPH_CODE_ADDR - STAGE2_REV2_ADDR, "Rev2Dist")
-    rev2.emit(0x6E, 0x61, 0x00, 0x24)                                      # mov.b @(0x24, er6), r1h (Pan Spread 0..127)
+    rev2.emit(0x6E, 0x61, 0x00, 0x20)                                      # mov.b @(0x20, er6), r1h (Pan Spread 0..127, Init=0)
     rev2.emit(0x0C, 0x19, 0x10, 0x09, 0x0D, 0x19, 0x18, 0x11)              # r1l=v<<1; e1=r1; r1h=0 -> $000000..$7FFE00
     rev2.emit(0x79, 0x04, 0x04, 0xDD)                                      # mov.w #0x04DD, r4 (Part 1 = X:$0519)
     rev2.bsr16("HI08_PART_WR")
@@ -2030,7 +2030,7 @@ def apply_distortion_menu_page2(rom: bytearray) -> None:
 #   - Synth-Mode FX Workflow & EQ Page 2:
 #       * Boot & Synth-Mode entry (@0x1D288 == 0x29) defaults to Part 1 (Synth) + Distortion (4) with both LEDs ON
 #       * FX 1/2 & 1+2 buttons locked to Part 1 in Synth Mode; FX Up/Down (0x0BA9A) toggles 4 (Dist) <-> 5 (EQ)
-#       * EQ Page 2 (0x0A9D8, Menu LED ON): Line 1 "Pan Spread  :" (FX+0x24 -> X:$0519) / Line 2 "Output Level:" (+0x2C)
+#       * EQ Page 2 (0x0A9D6, Menu LED ON): Line 1 "Pan Spread  :" (FX+0x20 -> X:$0519, Init=0) / Line 2 "Output Level:" (+0x2C)
 #       * Live 15x8 3-Band EQ Curve (CGRAM 0x02..0x04) on EQ Page 1 (Treble/Bass) & Mid Range (signed -64..+63!)
 #   - Custom 20x16 X-OS Pixel Boot Logo (0x088FC inside boot-once 0x087FE, strictly >= 0x04000, ~0.9s hold)
 STAGE4_BOOT_FX_ADDR = 0x0A414    # 20 B in-place dead init inside 0x0A3FE
@@ -2376,7 +2376,7 @@ def build_stage4_and_stage5_caves(stage2_syms: dict[str, int]) -> tuple[dict[str
         cmp.emit(*w.to_bytes(2, "big"))
     cmp.mark("eq_p2_cfg")
     cmp.emit(0, 0, 0, 0)                                  # +0x00 runtime FX base ptr (populated by 0x0A5FA)
-    cmp.emit(0x24, 0x2C)                                  # +0x04 fx_off1=0x24 (Pan Spread), +0x05 fx_off2=0x2C (OutLvl)
+    cmp.emit(0x20, 0x2C)                                  # +0x04 fx_off1=0x20 (Pan Spread, Init=0), +0x05 fx_off2=0x2C (OutLvl)
     for w in (
         0x0D00,               # +0x06 pos1 (row 0, col 13)
         0x0D01,               # +0x08 pos2 (row 1, col 13)

@@ -1286,6 +1286,124 @@ def run_checks(wav_dir: Path | None = None) -> None:
         f"zero-stall Sustain-Up & exact Release->0)"
     )
 
+    # 9. Stage 5 8-Voice Per-Voice Stereo Pan & Audio Balance Regression Gate
+    #    Verifies every individual voice v = 0..7 produces balanced non-zero L & R
+    #    at Pan Spread = 0, symmetric alternating L/R at Pan Spread > 0, and
+    #    simultaneous Pan Mod LFO + Pan Spread without silencing any voice!
+    def pan_gains_q23(v: int, bal: int, lfo: int, spread: int) -> tuple[int, int]:
+        pan = sat24(bal + lfo + (spread if (v & 1) else -spread))
+        g_l = max(0, sat24(Q23_MAX - pan))
+        g_r = max(0, sat24(Q23_MAX + pan))
+        return g_l, g_r
+
+    for v in range(8):
+        gl0, gr0 = pan_gains_q23(v, 0, 0, 0)
+        assert gl0 == Q23_MAX and gr0 == Q23_MAX, f"v={v} not centered at spread=0: {gl0:#x}/{gr0:#x}"
+        gl_s, gr_s = pan_gains_q23(v, 0, 0, 0x7FFE00)
+        if v & 1:
+            assert gr_s == Q23_MAX and gl_s <= 0x000200, f"v={v} odd not hard R: {gl_s:#x}/{gr_s:#x}"
+        else:
+            assert gl_s == Q23_MAX and gr_s <= 0x000200, f"v={v} even not hard L: {gl_s:#x}/{gr_s:#x}"
+        gl_m, gr_m = pan_gains_q23(v, 0, 0x400000, 0x400000)
+        if v & 1:
+            assert gr_m == Q23_MAX and gl_m == 0, f"v={v} LFO+Spread mismatch"
+        else:
+            assert gl_m == Q23_MAX and gr_m == Q23_MAX, f"v={v} LFO+Spread cancel mismatch"
+
+    # Also verify assembled DSP binary via DSP56300Emu when available
+    emu_dir = Path(__file__).resolve().parent.parent.parent / "tools"
+    dsp_bin = Path(__file__).resolve().parent.parent / "build" / "helloworld.bin"
+    if (emu_dir / "dsp56300_emu.py").exists() and dsp_bin.exists():
+        import sys
+        if str(emu_dir) not in sys.path:
+            sys.path.insert(0, str(emu_dir))
+        if str(Path(__file__).resolve().parent) not in sys.path:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from dsp56300_emu import DSP56300Emu, load_p_words, s24
+        import asm56367
+
+        _, raw_syms, _ = asm56367.assemble_source(
+            src_path=Path(__file__).resolve().parent.parent / "src" / "main.asm"
+        )
+        S = {k.upper(): v for k, v in raw_syms.items()}
+        p_words = load_p_words(str(dsp_bin))
+
+        class _Emu(DSP56300Emu):
+            def step(self, pc: int) -> int:
+                w = self.P[pc]
+                if (w & 0xFEF880) == 0x0A7080:
+                    space_y = bool((w >> 16) & 1)
+                    r_idx = (w >> 8) & 7
+                    is_read = bool((w >> 6) & 1)
+                    d6 = w & 0x3F
+                    disp = s24(self.P[pc + 1])
+                    addr = self._agu_add(r_idx, disp)
+                    if is_read:
+                        self._set_reg6(d6, self.ry(addr) if space_y else self.rx(addr))
+                    else:
+                        (self.wy if space_y else self.wx)(addr, self._get_reg6(d6))
+                    return self._finish_instr(pc, pc + 2)
+                return super().step(pc)
+
+        def _test_8v_dsp(spread_q: int, depth_q: int, rate_q: int) -> list[tuple[float, float]]:
+            out = []
+            for v in range(8):
+                emu = _Emu(p_words)
+                for i in range(512):
+                    emu.Y[0x0600 + i] = exp_lut[i]
+                    emu.Y[0x0800 + i] = inv_lut[i]
+                for i in range(1024):
+                    emu.X[0x1000 + i] = int(round(0.5 * math.sin(2.0 * math.pi * i / 1024.0) * Q23_ONE)) & 0xFFFFFF
+                emu.X[S["X_PAN_SPREAD"]] = spread_q
+                emu.X[S["X_PAN_RATE"]] = rate_q
+                emu.X[S["X_PAN_SYNC"]] = 0
+                emu.X[S["X_PAN_DEPTH"]] = depth_q
+                emu.X[S["X_PAN_BAL"]] = 0
+                xb = S["X_VOICE_BASE"] + v * S["X_VOICE_STRIDE"]
+                vs = S["X_VSTATE_BASE"] + v * S["X_VSTATE_STRIDE"]
+                emu.X[xb + S["VX_FLAGS"]] = 0x000099
+                emu.X[xb + S["VX_SYNC_MODE"]] = 0x000006
+                emu.X[xb + S["VX_O1_WAVE"]] = 0x000412       # Wave 2 Saw (non-zero across all phases)
+                emu.X[xb + S["VX_O1_PITCH"]] = 0x4C0000      # ~1 kHz
+                emu.X[xb + S["VX_MIX_O1"]] = Q23_MAX
+                emu.X[xb + S["VX_FILT_RES"]] = Q23_MAX       # 0 resonance
+                emu.X[xb + S["VX_FILT_CUTOFF"]] = 0x640000   # Wide open LP
+                emu.X[xb + S["VX_ENV1_PEAK"]] = 0x400000
+                emu.X[xb + S["VX_ENV1_ATK"]] = Q23_MAX
+                emu.X[xb + S["VX_ENV1_SUS"]] = Q23_MAX
+                emu.X[xb + S["VX_VOICE_LVL"]] = Q23_MAX
+                rms_l = rms_r = 0.0
+                for blk in range(4):
+                    emu.run_until(S["CTRL_UPDATE_BLOCK"], set(), max_steps=60000)
+                    for i in range(16):
+                        emu.Y[0x1140 + i] = 0
+                        emu.Y[0x1150 + i] = 0
+                    emu.run_until(S["RENDER_BLOCK_8_VOICES"], set(), max_steps=60000)
+                    if blk == 3:
+                        rms_l = math.sqrt(sum((s24(emu.Y[0x1140 + i]) / Q23_ONE) ** 2 for i in range(16)) / 16.0)
+                        rms_r = math.sqrt(sum((s24(emu.Y[0x1150 + i]) / Q23_ONE) ** 2 for i in range(16)) / 16.0)
+                amp_l = s24(emu.X[vs + S["VS_AMP_CUR"]]) / Q23_ONE
+                amp_r = s24(emu.X[vs + S["VS_AMP_R_CUR"]]) / Q23_ONE
+                assert emu.X[vs + S["VS_FLAGS"]] & 1, f"v={v} Osc 1 flag clear!"
+                out.append((amp_l, amp_r, rms_l, rms_r))
+            return out
+
+        res0 = _test_8v_dsp(0x000000, 0x000000, 0x000000)
+        for v, (al, ar, rl, rr) in enumerate(res0):
+            assert al > 0.45 and ar > 0.45 and abs(al - ar) < 0.002, f"v={v} spread=0 amp imbalance: {al:.4f}/{ar:.4f}"
+        res_max = _test_8v_dsp(0x7FFE00, 0x000000, 0x000000)
+        for v, (al, ar, rl, rr) in enumerate(res_max):
+            if v & 1:
+                assert ar > 0.45 and al < 0.005, f"v={v} spread=max odd not hard R: {al:.4f}/{ar:.4f}"
+            else:
+                assert al > 0.45 and ar < 0.005, f"v={v} spread=max even not hard L: {al:.4f}/{ar:.4f}"
+        print(
+            f"PASS: 8-Voice Stereo Pan & Audio Regression Gate verified across v=0..7 "
+            f"(spread=0 balanced L=R={res0[0][0]:.3f}; spread=max symmetric L/R; live DSP56300Emu)"
+        )
+    else:
+        print("PASS: 8-Voice Stereo Pan Regression Gate verified across v=0..7 (Q23 model)")
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Q23 DSP56367 algorithm reference simulator")

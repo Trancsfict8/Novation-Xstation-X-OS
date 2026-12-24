@@ -21,7 +21,7 @@ Single source of truth for all custom H8S/2320 ROM caves, hook sites, HD44780 CG
 | `0x0A89A..0x0A89B` | `A9 34` | `00 00` | — | Stage 5 (`v1.4.7`) | Unlink bypassed `Comp_P1` (`0x0A934`) so `S5_CompMega` spans `0x0A934..0x0AA6F` |
 | `0x0AAFE..0x0AB23` | Stock Dist Edit desc (`38 B`) | Updated in-place (`Dst Type`/`Dist Mix`, `next=0xAB3C`) | `NotAvail` | Stage 3 (`v1.4.5`) | Distortion Page 1 Quick-Edit linked to Page 2 Menu (`0x0AB3C`) |
 | `0x0AB8C..0x0AB8D` | `AB 9A` (`eq_mid_enter`) | `A6 02` (`S5_EqMidEnter`) | `S5_EqMidEnter` | Stage 5 (`v1.4.7`) | EQ Mid Range signed `-64..+63` (`0x0AE70`/`0x0AF4A`) + live 15×8 EQ curve + EQ P2 Menu LED |
-| `0x0ABCC..0x0ABCD` | `00 00` (`EQ_P1.next_page`) | `A9 D6` (`EQ_P2`) | `S5_CompMega` | Stage 5 (`v1.4.7`) | Link EQ Page 1 → EQ Page 2 (`Pan Spread  :` `+0x24` / `Output Level:` `+0x2C`, Menu LED ON) |
+| `0x0ABCC..0x0ABCD` | `00 00` (`EQ_P1.next_page`) | `A9 D6` (`EQ_P2`) | `S5_CompMega` | Stage 5 (`v1.4.7`) | Link EQ Page 1 → EQ Page 2 (`Pan Spread  :` `+0x20` / `Output Level:` `+0x2C`, Menu LED ON) |
 | `0x0ABE8..0x0ABED` | `B0 BA AF 4A AF 4A` | `A8 0E A8 14 A8 14` | `S5_ChorMega` | Stage 5 (`v1.4.7`) | EQ Page 1 `draw2` & `knob1`/`knob2` hooks for live 15×8 3-band EQ curve (`CGRAM 0x02..0x04`) |
 | `0x0B406..0x0B409` | `00 00 B9 BC` (FX `1/2` btn) | `00 00 AA 88` (`fx_btn12_guard`) | `Comp4` tail | Stage 4 (`v1.4.6`) | Lock FX `1/2` button in Synth Mode (`!= 0x29` passes through to `0x0B9BC`) |
 | `0x0B40C..0x0B40F` | `00 00 B9 EE` (FX `1+2` btn) | `00 00 AA 90` (`fx_btn_both_guard`) | `Comp4` tail | Stage 4 (`v1.4.6`) | Lock FX `1+2` button in Synth Mode (`!= 0x29` passes through to `0x0B9EE`) |
@@ -65,7 +65,7 @@ Single source of truth for all custom H8S/2320 ROM caves, hook sites, HD44780 CG
 | `C3` | `0x13AE6..0x13C1B` | `305 / 310 B` | `5 B` | Stage 2 + Stage 5 | Bypassed Comp HI08 sender; `Waves 8..13` (`300 B`) + `STR_EQ_LCD` (`b"\xC9\x02\x03\x04\0"` @ `0x13C12`) |
 | `C4` | `0x13C92..0x13D0D` | `120 / 124 B` | `4 B` | Stage 2 (`v1.4.4`) | Bypassed EQ-MW sender; `draw_seg` + `plot_vline` (shared by Stage 2 + Stage 5 EQ curve) |
 | `C1` | `0x13D8E..0x13F2B` | `414 / 414 B` | `0 B` | Stage 2 (`v1.4.4`) | Bypassed Chorus HI08 sender; `Waves 0..7` (`400 B`) + `" OPEN\0     \0\x04\0"` (`14 B`) |
-| `Rev2Dist` | `0x13F42..0x13F89` | `72 / 72 B` | `0 B` | Stage 5 (`v1.4.7`) | Compact 2-word HI08 sender: `FX+0x15` → `X:$04C4` (Dist Type) + `FX+0x24` → `X:$0519` (`X_PAN_SPREAD`) |
+| `Rev2Dist` | `0x13F42..0x13F89` | `72 / 72 B` | `0 B` | Stage 5 (`v1.4.7`) | Compact 2-word HI08 sender: `FX+0x0B` → `X:$050C` (Dist Type) + `FX+0x20` → `X:$0519` (`X_PAN_SPREAD`) |
 | `C2+` | `0x13F8A..0x141AF` | `544 / 550 B` | `6 B` | Stage 2/5 (`v1.4.7`) | Main `0x04B8E` dispatcher + `unpack_10x8` + `proc_enter`/`proc_finish` + shared `pf_stream`/`eq_finish` (`0x1418A`) |
 | `C11b` | `0x1424C..0x14265` | `15 / 26 B` | `11 B` | Stage 2 (`v1.4.4`) | Freed `isqrt`; `"Osc  Character "` (`15 B`) |
 | `C12` | `0x14310..0x1436F` | `90 / 96 B` | `6 B` | Stage 2 (`v1.4.4`) | Dead 0-XREF fn; Line 1 `0x049E6` `"Osc X Character "` hook |

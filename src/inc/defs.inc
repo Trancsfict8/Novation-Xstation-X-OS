@@ -210,7 +210,7 @@ X_EQ_TREBLE     equ     $04f3       ; Synth EQ Treble Level ($C00000..$7E0000, 0
 X_EQ_MID        equ     $04f4       ; Synth EQ Mid Range ($C00000..$7E0000, 0=0 dB, 2.0 kHz)
 X_DIST_MIX      equ     $04fe       ; Repurposed Part 1 Rev Level ($04C2+$3C) -> Parallel Dist Dry/Wet Mix (0..$7F0000)
 X_DIST_TYPE     equ     $050c       ; Repurposed Part 1 Rev Type (ws[7], $0002A0..$000E4E) -> 4-Mode Dist Selector!
-X_PAN_SPREAD    equ     $0519       ; Repurposed Part 1 Delay Width ($04DD+$3C) -> Independent Pan Spread (0..$7FFE00)
+X_PAN_SPREAD    equ     $0519       ; Repurposed Part 1 Delay Width ($04DD+$3C; H8S FX+0x20/patch[0xD8], Init=0) -> Pan Spread (0..$7FFE00)
 X_PAN_RATE      equ     $051a       ; Synth Pan Mod Rate (free; 0 when Rate==0 or Sync!=Off)
 X_PAN_SYNC      equ     $051b       ; Synth Pan Mod Sync Rate mult (0 when Sync==Off)
 X_PAN_DEPTH     equ     $051c       ; Synth Pan Mod Depth (0..$7FFF9C)

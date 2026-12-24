@@ -1,7 +1,7 @@
 # Session Handoff — Novation X-Station X-OS `v1.4.7` (`dev`)
 
 **Date:** 2026-12-24 | **Branch:** `dev` (pending physical hardware verification — do not merge to `main` yet)  
-**Current `dev` Build:** `v1.4.7` (`dist/xstation_xos_v1.4.7.syx`, Grand Checksum **`0x039245806`**, SysEx Tag **`00 0c 07 00 00`** → flash screen **`RCVE 1.4.07`**, Global **`XStation XOS` / `1.4.7`**)  
+**Current `dev` Build:** `v1.4.7` (`dist/xstation_xos_v1.4.7.syx`, Grand Checksum **`0x039245402`**, SysEx Tag **`00 0c 07 00 00`** → flash screen **`RCVE 1.4.07`**, Global **`XStation XOS` / `1.4.7`**)  
 **Last Hardware-Verified Baselines:** `dev`: `v1.4.6` (`24b7b06`, `0x039422991`); `main` / `x-os`: `v1.3.1` (`0x0392F0143`, `RCVE 1.3.01`)
 
 ---
@@ -16,7 +16,7 @@
 
 ## 2. Latest Stage — `v1.4.7` (Stage 5: Final UI & Workflow Polish — 5 Features)
 1. **EQ Page 2 (`Pan Spread  :` + `Output Level:` Mirror) & Independent Stock Pan Mod:**
-   - Linked `EQ_P1` (`0x0ABCC`) → **`EQ_P2`** (`0x0A9D6`, automatic physical **Menu LED ON**) hosting Line 1 `Pan Spread  :` (`FX+0x24`, `patch[0xDC]`, SRAM `0x18652`, defaults `0x00`, streamed via `Rev2Dist` `0x13F42` → **`X_PAN_SPREAD` `X:$0519`**) and Line 2 `Output Level:` mirror (`+0x2C`, `X:$04F1`).
+   - Linked `EQ_P1` (`0x0ABCC`) → **`EQ_P2`** (`0x0A9D6`, automatic physical **Menu LED ON**) hosting Line 1 `Pan Spread  :` (`FX+0x20`, `patch[0xD8]`, SRAM `0x1864E`, bypassed Comp Attack — verified `0x00` on Init & `0/100` stock presets, streamed via `Rev2Dist` `0x13F42` → **`X_PAN_SPREAD` `X:$0519`**) and Line 2 `Output Level:` mirror (`+0x2C`, `X:$04F1`).
    - Restored `0x04B6A` to stock (`bsr 0x089EE`) and updated [`src/inc/voice_ctrl.inc`](../src/inc/voice_ctrl.inc) so **Pan Mod Rate/Depth LFO** runs 100% stock simultaneously with per-voice `±X_PAN_SPREAD`.
    - Retired obsolete Reverb-page `X_DIST_DECAY` last-touched logic in [`src/inc/fx_dist.inc`](../src/inc/fx_dist.inc) (`-50`w, eliminates ghost drive on stock patches) and removed obsolete `CC 25` check from `C2+`.
 2. **Skip Dead FX Blocks (`4 ↔ 5`) & Boot Default Distortion (`4`):**
