@@ -1,13 +1,49 @@
-# Session Handoff — Novation X-Station X-OS v1.4.3 (Dev Build — Pending Hardware Verification)
+# Session Handoff — Novation X-Station X-OS v1.4.4 (Dev Build — Pending Hardware Verification)
 
 **Date:** 2026-12-23  
 **Status:** **`dev` STAGE-VERIFIED — PENDING PHYSICAL HARDWARE VERIFICATION (DO NOT MERGE TO `main` YET)**  
-**Current `dev` Test Build:** `v1.4.3` (`dist/xstation_xos_v1.4.3.syx`, Grand Checksum **`0x039328ADA`**, SysEx Tag **`00 0c 03 00 00`** → hardware flash screen **`RCVE 1.4.03`**, Global screen **`XStation XOS` / `1.4.3`**)  
+**Current `dev` Test Build:** `v1.4.4` (`dist/xstation_xos_v1.4.4.syx`, Grand Checksum **`0x039384A23`**, SysEx Tag **`00 0c 04 00 00`** → hardware flash screen **`RCVE 1.4.04`**, Global screen **`XStation XOS` / `1.4.4`**)  
 **Last Hardware-Verified Builds:** `v1.4.0` (`dev`, Grand Checksum `0x0393E8B06`); `v1.3.1` (`main` / `x-os`, Grand Checksum `0x0392F0143`, SysEx Tag `00 0b 01 00 00` → `RCVE 1.3.01`)
 
 ---
 
-## 0. v1.4.3 Update (`dev` — All-17-Wave Live 10×8 CGRAM Wave-Shape Glyphs with Lossless 5-Bit Packing)
+## 0. v1.4.4 Update (`dev` — Stage 2 H8S UI Hooks: Line 1 `Character` Rename + Live Distortion / Filter / ADSR CGRAM Graphics & Smart Readouts)
+- **Zero DSP56367 Changes:** `src/` 100% untouched — DSP P-RAM remains **`3,650 / 3,660` P-words (`99.7%`, `10`w Main Tail free)**, identical to `v1.4.2`/`v1.4.3`.
+- **Escape-Safe CGRAM Budget:** Strictly uses CGRAM slots **`0x02..0x04`** (`0x05..0x08` untouched and reserved for Stage 4 Idle Telemetry).
+- **Stage 2 Features Implemented (All Display-Only H8S/2320 Hooks, Bootloader `0x00000..0x03FFF` 100% Untouched):**
+  1. **Dynamic Line 1 `"Osc 1/2/3 Character "` Rename (`0x049E6` → `C12` `0x14310`):** Replaces Template 42's `"Osc X Manual PW "` on Line 1 strictly when `@0x0001D288 == 0x29` (Synth Mode) and `CC ∈ {45, 53, 61}` (`0x2D/0x35/0x3D`); all other 253 CCs, non-CC controls, and non-Synth templates pass directly through to `0x00007B62` with `r1l = 0x10` and `er0..er7`/stack untouched.
+  2. **Distortion Transfer Curves (`10×8`, CGRAM `0x02..0x03`) + Smart `BYP` (`CC 90/91/25`):** On `Distort Level` (`0x5A`), `Dist Mix` (`0x5B`), or `Dst Level` (`0x19`), unpacks the active `Dst Type` (`@0x0001865B`: `0=Tube`, `1=H-Clip`, `2=Rectif`, `3=SRR`, `4..5→Tube`) from `40 B` 5-bit packed curves in `C6` and appends **` BYP`** whenever bypassed (matching `fx_dist.inc`: `live_val == 0`, or turning `Dist Mix > 0` with both `DistortLvl == 0 && DstLvl == 0`, or turning drive `> 0` with `DistMix == 0`), or `"     "` to clear stale `BYP`.
+  3. **Live Procedural Filter Response (`10×8`, CGRAM `0x02..0x03`) + Smart `OPEN` (`CC 104/105/106`):** On `Overdrive` (`0x68`), `Cutoff` (`0x69`), or `Resonance` (`0x6A`), reads live Filter Type (`@0x00018602`: `0=LP, 1=BP, 2=HP`), Cutoff (`@0x000185A4`), Resonance (`@0x000185A2`), and Overdrive (`@0x000185A1`) with live-knob substitution, renders a connected 10×8 frequency-response curve, and appends **` OPEN`** iff `LP && Cut==127 && Res==0 && Drive==0` (matching DSP Wide-Open LP Bypass), or `"     "` otherwise.
+  4. **Live Procedural ADSR Contour (`15×8`, CGRAM `0x02..0x04`) (`CC 108..111`, `114..117`):** On Amp Env (Env 1: `@0x000185B4..0x000185B7`) or Mod/Filter Env (Env 2: odd-aligned `@0x000185B9..0x000185BC`, alignment-safe byte reads), renders a connected 5-segment 15×8 ADSR contour reflecting all 4 live A/D/S/R values.
+  5. **All-17-Wave Osc Character Glyphs (`v1.4.3`) & Pan Spread (`0 -Spread Mode-`) Preserved 100%.**
+- **Verified Cave Usage Summary (`0` External XREFs, All Outside `0x00000..0x03FFF`):**
+  - `C1` (`0x13D8A..0x13F2B`, Bypassed Chorus): Waves `0..7` (`400 B`) + `" OPEN\0"` / `"     \0"` / `"\x04\0"` (`14 B`) = **`414 / 414 B`** (`0 B` spare)
+  - `C3` (`0x13AE2..0x13C1B`, Bypassed Comp): Waves `8..13` = **`300 / 310 B`** (`10 B` spare)
+  - `C5` (`0x11B4C..0x11BED`, Bypassed WT Boot): Waves `14..16` = **`150 / 158 B`** (`8 B` spare)
+  - `C6` (`0x11C1C..0x11C49`, Dead WT Helper): 4 Dist curves (`40 B`) + `" BYP\0"` (`5 B`) = **`45 / 46 B`** (`1 B` spare)
+  - `RevTbl` + `Rev2Dist` (`0x0DEF6..0x0DF0D` `24 B` + `0x13F42..0x13F9D` **`92 / 94 B`**): Bit-exact 2-word `0x4C4` (`X_DIST_DECAY`) + `0x4D0` (`X_DIST_TYPE`) HI08 sender (`2 B` spare)
+  - `C2+` (`0x13F9E..0x141AF`, Freed Reverb+Delay): Main `0x04B8E` dispatcher + Osc 0..16 + Dist(`BYP`) + `unpack_10x8` + `proc_enter`/`proc_finish` + `append_2c_tag` = **`530 / 530 B`** (`0 B` spare)
+  - `C13` (`0x1389C..0x13947`, Dead 0-XREF fn): `do_filter` = **`168 / 172 B`** (`4 B` spare)
+  - `C9+` (`0x0DF0E..0x0DFA1`, Freed Rev/Delay tables): `do_adsr` = **`144 / 148 B`** (`4 B` spare)
+  - `C4` (`0x13C8E..0x13D0D`, Bypassed EQ-MW `0x4B2..0x4B4`): `draw_seg` + `plot_vline` = **`120 / 124 B`** (`4 B` spare)
+  - `C12` (`0x14310..0x1436F`, Dead 0-XREF fn): Line 1 `0x049E6` hook = **`90 / 96 B`** (`6 B` spare)
+  - `C7` (`0x0DDFA..0x0DE41`, Freed WT table): `plot_px` + `shr5_r0l`/`shr4_r0l` = **`66 / 72 B`** (`6 B` spare)
+  - `C11b` (`0x1424C..0x14265`, Freed `isqrt`): `"Osc  Character "` = **`15 / 26 B`** (`11 B` spare)
+  - **Untouched Reserve for Stages 3–4:** `C8` (`0x14EFA..0x14F2B`, **`48 B`** completely untouched) + **`56 B`** spare tails + additional audited dead ROM caves.
+- **Verification (All `PASS` on `build/verify_roundtrip_rom.bin`):**
+  - **Bootloader Guardrail:** `PASS` before & after `.syx` round-trip (`0` bytes modified in `0x00000..0x03FFF` outside `0x001B8..0x001B9` & Global LCD).
+  - **Ghidra H8S Disassembly (`H8:BE:32:H8300`):** **`459` instructions, `0` undecoded bytes** across all 12 patched ranges; exact branch targets and balanced stack verified.
+  - **Ghidra DSP56367 Disassembly (`helloworld_verified.asm`):** `3,650 / 3,660` words, `0` undecoded words, `0` `lra` instructions.
+  - **Exhaustive H8/300H Instruction Emulator (`11,719` runs):**
+    - `6,528` Osc 1..3 × Waves `0..16` × `0..127` (`PASS`)
+    - `576` Distortion `CC 90/91/25` × 6 `Dst Types` × active/`BYP` matrix (`PASS`, Sanity Check #1)
+    - `810` Filter `CC 104/105/106` × LP/BP/HP × Cutoff/Res/Drive + `OPEN` (`PASS`)
+    - `1,250` ADSR Env 1 & Env 2 (odd `0x185B9`) 15×8 renders (`PASS`)
+    - `261` Line 1 `0x049E6` checks (`3` exact matches + `258` strict pass-throughs with `r1l = 0x10` & `er0..er7`/stack preserved, `PASS`, Sanity Check #2)
+    - `2,048` `Rev2Dist` runs (`0x4C4` + `0x4D0` 100% bit-exact vs `stock_rom.bin` across 44.1/48 kHz & all types/decays, `PASS`)
+    - `246` Line 2 pass-through guards (all 239 unhooked CCs, non-Synth templates, V12 Spread Mode `0x10C79`, non-CC, wave > 16, `PASS`).
+
+## 0a. v1.4.3 Update (`dev` — All-17-Wave Live 10×8 CGRAM Wave-Shape Glyphs with Lossless 5-Bit Packing)
 - **Zero DSP56367 Changes:** `src/` 100% untouched — DSP P-RAM remains **`3,650 / 3,660` P-words (`99.7%`, `10`w Main Tail free)**, identical to `v1.4.2`.
 - **Full 17-Waveform Coverage (`Waves 0..16`, 85 Frames × 5 Character Stages):**
   - **Waves `0..3` (Sine, Tri, Saw, Pulse):** Preserved existing Stage 1 5-stage morph bitmaps.
@@ -204,11 +240,13 @@
 
 ---
 
-## 4. Hardware Verification Gate (`v1.4.3` — Pending Physical Test on `dev`)
-- **Test Artifact to Flash:** **`dist/xstation_xos_v1.4.3.syx`** (Grand Checksum **`0x039328ADA`**, SysEx tag **`00 0c 03 00 00`** → flash screen **`RCVE 1.4.03`**, Global screen **`XStation XOS` / `1.4.3`**).
+## 4. Hardware Verification Gate (`v1.4.4` — Pending Physical Test on `dev`)
+- **Test Artifact to Flash:** **`dist/xstation_xos_v1.4.4.syx`** (Grand Checksum **`0x039384A23`**, SysEx tag **`00 0c 04 00 00`** → flash screen **`RCVE 1.4.04`**, Global screen **`XStation XOS` / `1.4.4`**).
 - **Hardware Checklist before merging to `main`:**
-  1. Flash `dist/xstation_xos_v1.4.3.syx` and verify faster power-on boot (Cave 5 skips stock 9-block WT upload), `RCVE 1.4.03` + `XStation XOS` / `1.4.3`.
-  2. **All-17-Wave Osc Character 10×8 CGRAM Glyphs (`v1.4.3`):** Sweep Osc 1/2/3 Character (PW) across **all 17 waveforms (`0..16`)**: confirm smooth 5-stage morph glyphs 2 spaces right of numeric value for Waves `0..3` (Sine/Tri/Saw/Pulse), Waves `4..7` (White/HP/BP/HBP Noise), Wave `8` (`SSAW7` detune comb bars), Wave `9` (`VIRUS SAW` dual-saw beat), Wave `10` (`WAVEFOLD`), Wave `11` (`THRU-Z FM`), and Waves `12..16` (`WT:GLASS`..`WT:ACID`), plus `PAN Mod Rate = 0` (`-Spread Mode-`) and non-PW controls untouched.
-  3. **Filter & Amp Envelopes (`v1.4.2`):** On a pluck patch (`Cutoff = 20`, `Env Depth = +63`, `Mod Env Atk = 0`, `Sus = 0`), sweep **Mod Env Decay** smoothly from `0 → 32 → 64 → 96 → 127`: confirm snappy transient at `0`, tight pluck by `32` (9 o'clock), musical `~250 ms` pluck at `64` (12 o'clock), expressive `~1.5 s` sweep at `96` (3 o'clock), and smooth `~9 s` tail at `127`. Test **Amp/Filter Attack** (`0` = razor-sharp transient, `32..96` = smooth analog RC swell, retrigger pickup click-free), **Release = 0..127** (clean fade to silence with no stuck voices), and short Amp Release + long Filter Release (subsequent note starts clean from 0).
-  4. **FX & 8-Voice CPU:** Confirm Distortion (`Dist Mix`, `Dst Type`, `Dst Level`), EQ, Pan Mod, and 8-voice polyphony run cleanly with zero overruns.
+  1. Flash `dist/xstation_xos_v1.4.4.syx` and verify boot (`RCVE 1.4.04` + `XStation XOS` / `1.4.4`).
+  2. **Stage 2 Line 1 `Character` Rename (`0x049E6`):** Turn Osc 1/2/3 PW knobs in Synth Mode → verify Line 1 reads **`Osc 1 Character `**, **`Osc 2 Character `**, **`Osc 3 Character `**; confirm all other Synth knobs and non-Synth MIDI templates retain their exact stock Line 1 labels.
+  3. **Stage 2 Distortion Transfer Curves + `BYP`:** Turn `Distort Level`, `Dist Mix`, and `Dst Level` across `Dst Type` (`Tube`, `H-Clip`, `Rectif`, `SRR`) → verify crisp 10×8 transfer curves and `BYP` appearing whenever bypassed (and clearing cleanly when active), plus confirm `Dst Type` & `Dst Level` audio matches stock (`Rev2Dist`).
+  4. **Stage 2 Live Filter Response + `OPEN`:** Sweep Filter `Cutoff`, `Resonance`, and `Overdrive` across `LP`, `BP`, `HP` → verify live shifting slope & rising resonance peak, and **`OPEN`** appearing exclusively at `LP + Cutoff=127 + Res=0 + Overdrive=0` (and clearing cleanly otherwise).
+  5. **Stage 2 Live ADSR Contour (Env 1 & Env 2):** Turn Amp Env (`A/D/S/R`) and Mod/Filter Env (`A/D/S/R`) → verify live 15×8 3-char ADSR contour (`0x02..0x04`) updating smoothly for both envelopes.
+  6. **All-17-Wave Osc Character Glyphs (`v1.4.3`), `PAN Mod Rate = 0` (`-Spread Mode-`), Analog Envelopes (`v1.4.2`), & 8-Voice CPU:** Confirm all 17 waveforms render smoothly, envelopes feel musical (`~250 ms` pluck @ 64), and 8-voice polyphony + FX run cleanly with zero overruns.
 - **Last Hardware-Verified Release (`main`):** `v1.3.1` (`dist/xstation_xos_v1.3.1.syx`, Grand Checksum `0x0392F0143`).

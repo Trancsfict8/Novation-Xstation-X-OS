@@ -217,27 +217,38 @@ def apply_spread_lcd_hook(rom: bytearray) -> None:
     print("Applied V12 display-only H8S '-Spread Mode-' LCD hook (0x04B6A -> 0x10C02/10C44/10C79)")
 
 
-# Display-only H8S/2320 UI hook (v1.4.1 -> v1.4.3): Dynamic 10x8 CGRAM wave-shape glyph for ALL 17 Osc Waveforms (0..16)
-# Uses lossless 5-bit CGRAM packing (10 bytes per 10x8 frame; 85 frames = 850 bytes total) across 4 verified
-# permanently-bypassed ROM caves (0 external callers; Reverb active params, Dist, EQ, Pan Mod, and 0x00000..0x03FFF
-# bootloader 100% untouched):
-#   - Cave 1 (0x13D8A..0x13F2B, Bypassed Chorus/Phaser, 414 B usable): Waves 0..7  (40 frames x 10 B = 400 B, 14 B spare)
-#   - Cave 3 (0x13AE2..0x13C1B, Bypassed Compressor,    310 B usable): Waves 8..13 (30 frames x 10 B = 300 B, 10 B spare)
-#   - Cave 5 (0x11B4C..0x11BED, Bypassed 9-Blk WT Boot, 158 B usable): Waves 14..16(15 frames x 10 B = 150 B,  8 B spare)
-#   - Cave 2 (0x1405C..0x141AF, Bypassed RevOut+Delay,  336 B usable): H8/300H Trampoline + 5-bit Unpacker
+# Display-only H8S/2320 UI hooks (v1.4.1 -> v1.4.4 Stage 2):
+#   - Line 1 Hook (0x049E6 -> C12 @ 0x14310): Dynamic "Osc 1/2/3 Character " label (Synth Mode Osc 1/2/3 PW only)
+#   - Line 2 Hook (0x04B8E -> C2+ @ 0x13F9E):
+#       * Osc 1/2/3 Character (CC 45/53/61): All 17 Waveforms (0..16, 85 frames x 10 B lossless 5-bit packed)
+#       * Distortion (CC 90/91/25): 4 Transfer Curves (Tube/H-Clip/Rectif/SRR, 40 B packed) + smart " BYP" readout
+#       * Filter (CC 104/105/106): Procedural 10x8 live LP/BP/HP response + Wide-Open LP " OPEN" readout
+#       * Env 1/2 ADSR (CC 108..111, 114..117): Procedural 15x8 live ADSR contour (CGRAM 0x02..0x04)
+#   - Strictly uses escape-safe CGRAM slots 0x02..0x04 (0x05..0x08 reserved for Stage 4 Idle Telemetry)
+#   - Bootloader sector 0x00000..0x03FFF, all active HI08 FX/EQ/Dist/Pan senders, and DSP56367 100% untouched.
+LINE1_CHAR_HOOK_ADDR = 0x049E6
 WAVE_GLYPH_HOOK_ADDR = 0x04B8E
 WAVE_GLYPH_CAVE1_SKIP = 0x13D8A
 WAVE_GLYPH_CAVE1_END = 0x13F2C
-WAVE_GLYPH_BANK0_ADDR = 0x13D8E   # Waves 0..7  (400 B: 0x13D8E..0x13F1D)
+WAVE_GLYPH_BANK0_ADDR = 0x13D8E   # C1: Waves 0..7 (400 B) + STR_OPEN/CLR/ADSR (14 B) = 414/414 B
 WAVE_GLYPH_CAVE3_SKIP = 0x13AE2
 WAVE_GLYPH_CAVE3_END = 0x13C1C
-WAVE_GLYPH_BANK1_ADDR = 0x13AE6   # Waves 8..13 (300 B: 0x13AE6..0x13C11)
+WAVE_GLYPH_BANK1_ADDR = 0x13AE6   # C3: Waves 8..13 (300/310 B)
 WAVE_GLYPH_CAVE5_SKIP = 0x11B4C
 WAVE_GLYPH_CAVE5_END = 0x11BEE
-WAVE_GLYPH_BANK2_ADDR = 0x11B50   # Waves 14..16 (150 B: 0x11B50..0x11BE5)
-WAVE_GLYPH_CAVE2_SKIP = 0x1405C
+WAVE_GLYPH_BANK2_ADDR = 0x11B50   # C5: Waves 14..16 (150/158 B)
+STAGE2_CAVE4_SKIP = 0x13C8E       # C4: Bypassed EQ-MW 0x4B2..0x4B4 (bra 0x13D0E + draw_seg/plot_vline, 120/124 B)
+STAGE2_CAVE4_END = 0x13D0E
+STAGE2_CAVE6_ADDR = 0x11C1C       # C6: Dead WT helper (Dist 4 curves 40 B + " BYP\0" 5 B = 45/46 B)
+STAGE2_CAVE7_ADDR = 0x0DDFA       # C7: Freed WT table (plot_px + shr5/4_r0l = 66/72 B)
+STAGE2_REVTBL_ADDR = 0x0DEF6      # Compact 6x4B Reverb Type table (24 B: 0x0DEF6..0x0DF0D)
+STAGE2_CAVE9_ADDR = 0x0DF0E       # C9+: Freed Reverb/Delay tables (do_adsr, 144/148 B)
+STAGE2_CAVE13_ADDR = 0x1389C      # C13: Dead 0-XREF fn (do_filter, 168/172 B)
+STAGE2_REV2_ADDR = 0x13F42        # Compact 2-word exact 0x4C4+0x4D0 sender (92/94 B)
+WAVE_GLYPH_CODE_ADDR = 0x13F9E    # C2+: Main 0x04B8E dispatcher + Dist + unpack_10x8 + proc_enter/finish (530/530 B)
 WAVE_GLYPH_CAVE2_END = 0x141B0
-WAVE_GLYPH_CODE_ADDR = 0x14060    # H8/300H trampoline (max 336 B: 0x14060..0x141AF)
+STAGE2_CAVE11B_ADDR = 0x1424C     # C11b: Freed isqrt ("Osc  Character " 15/26 B)
+STAGE2_CAVE12_ADDR = 0x14310      # C12: Dead 0-XREF fn (Line 1 "Osc X Character " hook, 90/96 B)
 
 # 85 frames (17 waves x 5 stages) x 8 rows x 10 cols:
 # Left 5 cols -> HD44780 CGRAM slot 0x02 (5 packed bytes); Right 5 cols -> CGRAM slot 0x03 (5 packed bytes).
@@ -1113,16 +1124,59 @@ WAVE_GLYPH_FRAMES: list[tuple[str, str, list[str]]] = [
 ]
 
 
-def encode_wave_glyph_table() -> bytes:
-    """Lossless 5-bit pack all 85 10x8 frames into 850 bytes (10 B/frame: 5 B left + 5 B right)."""
-    assert len(WAVE_GLYPH_FRAMES) == 85
+DIST_CURVE_FRAMES: list[tuple[str, str, list[str]]] = [
+    ("Dist 0: Tube", "S-Curve Soft Clip", [
+        ".......###",
+        "......#...",
+        ".....#....",
+        "....#.....",
+        "....#.....",
+        "...#......",
+        "..#.......",
+        "##........",
+    ]),
+    ("Dist 1: H-Clip", "Flat-Top Rail Clamp", [
+        ".....#####",
+        ".....#....",
+        "....#.....",
+        "....#.....",
+        "....#.....",
+        "....#.....",
+        "...#......",
+        "####......",
+    ]),
+    ("Dist 2: Rectif", "Full-Wave Folded V", [
+        "#........#",
+        "#........#",
+        ".#......#.",
+        ".#......#.",
+        "..#....#..",
+        "..#....#..",
+        "...#..#...",
+        "....##....",
+    ]),
+    ("Dist 3: SRR", "Stepped Staircase", [
+        ".......###",
+        ".......#..",
+        ".....###..",
+        ".....#....",
+        "..####....",
+        "..#.......",
+        "###.......",
+        "#.........",
+    ]),
+]
+
+
+def encode_packed_10x8_frames(frames: list[tuple[str, str, list[str]]]) -> bytes:
+    """Lossless 5-bit pack 10x8 CGRAM frames into 10 B/frame (5 B left char + 5 B right char)."""
     out = bytearray()
-    for wave_name, stage_name, rows in WAVE_GLYPH_FRAMES:
-        assert len(rows) == 8, f"{wave_name} {stage_name}: expected 8 rows"
+    for name, stage_name, rows in frames:
+        assert len(rows) == 8, f"{name} {stage_name}: expected 8 rows"
         left40 = 0
         right40 = 0
         for r_idx, row in enumerate(rows):
-            assert len(row) == 10 and set(row) <= {"#", "."}, f"{wave_name} {stage_name}: invalid row {row!r}"
+            assert len(row) == 10 and set(row) <= {"#", "."}, f"{name} {stage_name}: invalid row {row!r}"
             lb = 0
             rb = 0
             for c in range(5):
@@ -1132,12 +1186,27 @@ def encode_wave_glyph_table() -> bytes:
             right40 |= rb << (5 * r_idx)
         out.extend(left40.to_bytes(5, "big"))
         out.extend(right40.to_bytes(5, "big"))
-    assert len(out) == 850
     return bytes(out)
 
 
+def encode_wave_glyph_table() -> bytes:
+    """Lossless 5-bit pack all 85 10x8 Osc frames into 850 bytes."""
+    assert len(WAVE_GLYPH_FRAMES) == 85
+    out = encode_packed_10x8_frames(WAVE_GLYPH_FRAMES)
+    assert len(out) == 850
+    return out
+
+
+def encode_dist_curve_table() -> bytes:
+    """Lossless 5-bit pack the 4 10x8 Distortion transfer curves into 40 bytes."""
+    assert len(DIST_CURVE_FRAMES) == 4
+    out = encode_packed_10x8_frames(DIST_CURVE_FRAMES)
+    assert len(out) == 40
+    return out
+
+
 def format_wave_glyph_preview() -> str:
-    """Render an ASCII preview grid of all 85 10x8 CGRAM wave glyphs (Waves 0..16)."""
+    """Render an ASCII preview grid of all 85 Osc wave glyphs + 4 Distortion transfer curves."""
     lines: list[str] = []
     for w_idx in range(17):
         chunk = WAVE_GLYPH_FRAMES[w_idx * 5 : (w_idx + 1) * 5]
@@ -1146,173 +1215,509 @@ def format_wave_glyph_preview() -> str:
         for r in range(8):
             lines.append("  ".join(f"{rows[r][:5]}|{rows[r][5:]}  " for _, _, rows in chunk))
         lines.append("")
+    lines.append("=== Distortion Transfer Curves ===")
+    lines.append("  ".join(f"{name[:13]:<13}" for name, _, _ in DIST_CURVE_FRAMES))
+    for r in range(8):
+        lines.append("  ".join(f"{rows[r][:5]}|{rows[r][5:]}  " for _, _, rows in DIST_CURVE_FRAMES))
+    lines.append("")
     return "\n".join(lines)
 
 
-def build_wave_glyph_trampoline(
-    base_addr: int, bank0_addr: int, bank1_addr: int, bank2_addr: int
-) -> bytes:
-    """Assemble the H8/300H 17-wave 5-bit-unpacked LCD display trampoline at base_addr."""
-    buf = bytearray()
-    labels: dict[str, int] = {}
-    fixups: list[tuple[int, str, int]] = []  # (offset, label, width: 1=d:8, 2=d:16)
+class H8Asm:
+    """Minimal byte-exact H8/300H assembler/linker for surgical display-only ROM caves."""
 
-    def emit(*bs: int) -> None:
-        buf.extend(bs)
+    def __init__(self, base: int, limit: int, name: str):
+        self.base = base
+        self.limit = limit
+        self.name = name
+        self.buf = bytearray()
+        self.labels: dict[str, int] = {}
+        self.fixups: list[tuple[int, str, int]] = []  # (offset, label, kind: 1=d8, 2=d16, 3=aa24, 4=imm32)
 
-    def mark(name: str) -> None:
-        labels[name] = len(buf)
+    def pc(self) -> int:
+        return self.base + len(self.buf)
 
-    def bcc16(cond_hi: int, target: str) -> None:
-        emit(0x58, cond_hi)
-        fixups.append((len(buf), target, 2))
-        emit(0x00, 0x00)
+    def emit(self, *bs: int) -> None:
+        self.buf.extend(bs)
 
-    def bcc8(op: int, target: str) -> None:
-        emit(op)
-        fixups.append((len(buf), target, 1))
-        emit(0x00)
+    def mark(self, name: str) -> None:
+        self.labels[name] = self.pc()
 
-    # Fast pass-through guard: Synth Mode (@0x0001D288 == 0x29)
-    emit(0x01, 0x00, 0x6D, 0xF0)                          # push.l er0
-    emit(0x6A, 0x28, 0x00, 0x01, 0xD2, 0x88)              # mov.b  @0x0001D288, r0l
-    emit(0xA8, 0x29)                                      # cmp.b  #0x29, r0l
-    bcc16(0x60, "pass0")                                  # bne    pass0
+    def bcc8(self, op: int, target: str) -> None:
+        self.emit(op)
+        self.fixups.append((len(self.buf), target, 1))
+        self.emit(0x00)
 
-    # Defensive RAM buffer guard (er6 == 0x0001904D from 0x06CD2) & MIDI CC control check
-    emit(0x01, 0x00, 0x6D, 0xF1)                          # push.l er1
-    emit(0x7A, 0x26, 0x00, 0x01, 0x90, 0x4D)              # cmp.l  #0x0001904D, er6
-    bcc16(0x60, "pass1")                                  # bne    pass1
-    emit(0x01, 0x00, 0x6B, 0x21, 0x00, 0x01, 0xD2, 0x8C)  # mov.l  @0x0001D28C, er1
-    emit(0x6E, 0x18, 0x00, 0x10)                          # mov.b  @(0x10, er1), r0l
-    emit(0xA8, 0x01)                                      # cmp.b  #0x01, r0l (MIDI CC)
-    bcc16(0x60, "pass1")                                  # bne    pass1
+    def bcc16(self, cond_hi: int, target: str) -> None:
+        self.emit(0x58, cond_hi)
+        self.fixups.append((len(self.buf), target, 2))
+        self.emit(0x00, 0x00)
 
-    # Exact Osc 1/2/3 Character (PW) filter: CC in {45=0x2D, 53=0x35, 61=0x3D} -> osc_idx in {0,1,2}
-    emit(0x6E, 0x18, 0x00, 0x17)                          # mov.b  @(0x17, er1), r0l
-    emit(0x88, 0xD3)                                      # add.b  #0xD3, r0l  (CC - 0x2D)
-    emit(0x0C, 0x80)                                      # mov.b  r0l, r0h
-    emit(0xE0, 0x07)                                      # and.b  #0x07, r0h
-    bcc16(0x60, "pass1")                                  # bne    pass1
-    emit(0x11, 0x08)                                      # shlr.b r0l
-    emit(0x11, 0x08)                                      # shlr.b r0l
-    emit(0x11, 0x08)                                      # shlr.b r0l
-    emit(0xA8, 0x02)                                      # cmp.b  #0x02, r0l
-    bcc16(0x20, "pass1")                                  # bhi    pass1
+    def bsr16(self, target: str) -> None:
+        self.emit(0x5C, 0x00)
+        self.fixups.append((len(self.buf), target, 2))
+        self.emit(0x00, 0x00)
 
-    # Load active oscillator waveform from Synth Patch RAM 0x000185F6[osc_idx] (0..16)
-    emit(0x17, 0x50)                                      # extu.w r0
-    emit(0x17, 0x70)                                      # extu.l er0
-    emit(0x78, 0x00, 0x6A, 0x20, 0x00, 0x01, 0x85, 0xF6)  # mov.b  @(0x000185F6, er0), r0h
-    emit(0xA0, 0x10)                                      # cmp.b  #0x10, r0h  (0..16 valid)
-    bcc16(0x20, "pass1")                                  # bhi    pass1
+    def jmp24(self, target: str) -> None:
+        self.emit(0x5A)
+        self.fixups.append((len(self.buf), target, 3))
+        self.emit(0x00, 0x00, 0x00)
 
-    # Map raw Character value @(0x19, er1) (0..127) -> 5 stages: (val + 16) >> 5 in 0..4
-    emit(0x6E, 0x18, 0x00, 0x19)                          # mov.b  @(0x19, er1), r0l
-    emit(0xE8, 0x7F)                                      # and.b  #0x7F, r0l
-    emit(0x88, 0x10)                                      # add.b  #0x10, r0l
-    emit(0x11, 0x08)                                      # shlr.b r0l
-    emit(0x11, 0x08)                                      # shlr.b r0l
-    emit(0x11, 0x08)                                      # shlr.b r0l
-    emit(0x11, 0x08)                                      # shlr.b r0l
-    emit(0x11, 0x08)                                      # shlr.b r0l
+    def jsr24(self, target: str) -> None:
+        self.emit(0x5E)
+        self.fixups.append((len(self.buf), target, 3))
+        self.emit(0x00, 0x00, 0x00)
 
-    # 3-bank ROM cave lookup: Bank0 (W0..7), Bank1 (W8..13), Bank2 (W14..16) -> er1 = base, r0h = local_wave
-    emit(0xA0, 0x08)                                      # cmp.b  #0x08, r0h
-    bcc8(0x44, "chk_b1")                                  # bcc    chk_b1 (wave >= 8)
-    emit(0x7A, 0x01, *bank0_addr.to_bytes(4, "big"))      # mov.l  #bank0_addr, er1
-    bcc8(0x40, "calc_ptr")                                # bra    calc_ptr
-    mark("chk_b1")
-    emit(0xA0, 0x0E)                                      # cmp.b  #0x0E, r0h
-    bcc8(0x44, "use_b2")                                  # bcc    use_b2 (wave >= 14)
-    emit(0x80, 0xF8)                                      # add.b  #0xF8, r0h (wave - 8)
-    emit(0x7A, 0x01, *bank1_addr.to_bytes(4, "big"))      # mov.l  #bank1_addr, er1
-    bcc8(0x40, "calc_ptr")                                # bra    calc_ptr
-    mark("use_b2")
-    emit(0x80, 0xF2)                                      # add.b  #0xF2, r0h (wave - 14)
-    emit(0x7A, 0x01, *bank2_addr.to_bytes(4, "big"))      # mov.l  #bank2_addr, er1
+    def movl_imm(self, reg: int, target: str) -> None:
+        self.emit(0x7A, reg & 7)
+        self.fixups.append((len(self.buf), target, 4))
+        self.emit(0, 0, 0, 0)
 
-    # Save work regs & compute er0 = bank_base + (local_wave * 5 + stage) * 10
-    mark("calc_ptr")
-    emit(0x01, 0x00, 0x6D, 0xF2)                          # push.l er2
-    emit(0x01, 0x00, 0x6D, 0xF3)                          # push.l er3
-    emit(0x01, 0x00, 0x6D, 0xF6)                          # push.l er6
-    emit(0x0C, 0x0A)                                      # mov.b  r0h, r2l
-    emit(0xF2, 0x05)                                      # mov.b  #0x05, r2h
-    emit(0x50, 0x22)                                      # mulxu.b r2h, r2    (local_wave * 5)
-    emit(0x08, 0x8A)                                      # add.b  r0l, r2l    (+ stage)
-    emit(0xF2, 0x0A)                                      # mov.b  #0x0A, r2h
-    emit(0x50, 0x22)                                      # mulxu.b r2h, r2    (* 10 bytes/frame)
-    emit(0x17, 0x72)                                      # extu.l er2
-    emit(0x0F, 0x90)                                      # mov.l  er1, er0
-    emit(0x0A, 0xA0)                                      # add.l  er2, er0
+    def resolve(self, ext_syms: dict[str, int]) -> bytes:
+        syms = {**ext_syms, **self.labels}
+        for off, name, kind in self.fixups:
+            tgt = syms[name]
+            if kind == 1:
+                disp = tgt - (self.base + off + 1)
+                assert -128 <= disp <= 127 and (disp & 1) == 0, f"{self.name}: d8 overflow {name}: {disp}"
+                self.buf[off] = disp & 0xFF
+            elif kind == 2:
+                disp = tgt - (self.base + off + 2)
+                assert -32768 <= disp <= 32767 and (disp & 1) == 0, f"{self.name}: d16 overflow {name}: {disp}"
+                self.buf[off : off + 2] = disp.to_bytes(2, "big", signed=True)
+            elif kind == 3:
+                self.buf[off : off + 3] = tgt.to_bytes(3, "big")
+            elif kind == 4:
+                self.buf[off : off + 4] = tgt.to_bytes(4, "big")
+        assert len(self.buf) <= self.limit, f"{self.name}: OVERFLOW {len(self.buf)} > {self.limit}"
+        assert self.base >= BOOTLOADER_SECTOR_END, f"{self.name}: violates bootloader protection!"
+        return bytes(self.buf)
 
-    # Unpack 2 x 5-byte (40-bit) glyphs -> 16 rows in HD44780 CGRAM slots 0x02 & 0x03 (offset 0x10..0x1F)
-    emit(0xFE, 0x10)                                      # mov.b  #0x10, r6l  (CGRAM slot 0x02)
-    emit(0x5E, 0x00, 0x07, 0x4A)                          # jsr    @0x0000074A (lcd_set_cgram_addr)
-    emit(0xF1, 0x02)                                      # mov.b  #0x02, r1h  (2 chars: 0x02, 0x03)
-    mark("char_loop")
-    # Byte-wise alignment-safe load of 40-bit big-endian glyph into (r3l : er2)
-    emit(0x6C, 0x0B)                                      # mov.b  @er0+, r3l  (bits 39..32)
-    emit(0x6C, 0x02)                                      # mov.b  @er0+, r2h  (bits 31..24)
-    emit(0x6C, 0x0A)                                      # mov.b  @er0+, r2l  (bits 23..16)
-    emit(0x0D, 0x2A)                                      # mov.w  r2, e2      (e2 = bits 31..16)
-    emit(0x6C, 0x02)                                      # mov.b  @er0+, r2h  (bits 15..8)
-    emit(0x6C, 0x0A)                                      # mov.b  @er0+, r2l  (bits 7..0)
-    emit(0xF9, 0x08)                                      # mov.b  #0x08, r1l  (8 rows)
-    mark("row_loop")
-    emit(0x0C, 0xAE)                                      # mov.b  r2l, r6l
-    emit(0xEE, 0x1F)                                      # and.b  #0x1F, r6l
-    emit(0x5E, 0x00, 0x07, 0x52)                          # jsr    @0x00000752 (lcd_write_cgram_data)
-    emit(0xF3, 0x05)                                      # mov.b  #0x05, r3h  (shift right 5 bits)
-    mark("sh_loop")
-    emit(0x11, 0x0B)                                      # shlr.b r3l
-    emit(0x13, 0x32)                                      # rotxr.l er2
-    emit(0x1A, 0x03)                                      # dec.b  r3h
-    bcc8(0x46, "sh_loop")                                 # bne    sh_loop
-    emit(0x1A, 0x09)                                      # dec.b  r1l
-    bcc8(0x46, "row_loop")                                # bne    row_loop
-    emit(0x1A, 0x01)                                      # dec.b  r1h
-    bcc8(0x46, "char_loop")                               # bne    char_loop
-    emit(0x5E, 0x00, 0x6E, 0x60)                          # jsr    @0x00006E60 (restore DDRAM Line 2 Col 0)
-    emit(0x01, 0x00, 0x6D, 0x76)                          # pop.l  er6
-    emit(0x01, 0x00, 0x6D, 0x73)                          # pop.l  er3
-    emit(0x01, 0x00, 0x6D, 0x72)                          # pop.l  er2
 
-    # Append "  \x02\x03\x00" to 0x0001904D[3..7] (immediately after 3-char right-justified number)
-    emit(0xF8, 0x20)                                      # mov.b  #0x20, r0l
-    emit(0x6E, 0xE8, 0x00, 0x03)                          # mov.b  r0l, @(0x03, er6)
-    emit(0x6E, 0xE8, 0x00, 0x04)                          # mov.b  r0l, @(0x04, er6)
-    emit(0xF8, 0x02)                                      # mov.b  #0x02, r0l
-    emit(0x6E, 0xE8, 0x00, 0x05)                          # mov.b  r0l, @(0x05, er6)
-    emit(0xF8, 0x03)                                      # mov.b  #0x03, r0l
-    emit(0x6E, 0xE8, 0x00, 0x06)                          # mov.b  r0l, @(0x06, er6)
-    emit(0xF8, 0x00)                                      # mov.b  #0x00, r0l
-    emit(0x6E, 0xE8, 0x00, 0x07)                          # mov.b  r0l, @(0x07, er6)
+def build_stage2_ui_caves() -> dict[str, tuple[int, int, bytes]]:
+    """Assemble and cross-link all Stage 2 (v1.4.4) H8/300H UI caves."""
+    ext = {
+        "HI08_PART_WR":  0x00011CBC,
+        "PAN_MOD_START": 0x000141B0,
+        "BANK0":         WAVE_GLYPH_BANK0_ADDR,
+        "BANK1":         WAVE_GLYPH_BANK1_ADDR,
+        "BANK2":         WAVE_GLYPH_BANK2_ADDR,
+        "DIST_TBL":      STAGE2_CAVE6_ADDR,
+        "STR_OPEN":      0x00013F1E,  # " OPEN\0" (6 B in C1 tail)
+        "STR_CLR":       0x00013F24,  # "     \0" (6 B in C1 tail)
+        "STR_ADSR":      0x00013F2A,  # "\x04\0"  (2 B in C1 tail)
+        "STR_EMPTY":     0x00013F2B,  # "\0"      (shared null!)
+        "STR_BYP":       0x00011C44,  # " BYP\0"  (5 B in C6 tail)
+        "STR_OSC_CHAR":  STAGE2_CAVE11B_ADDR,  # "Osc  Character " (15 B in C11b)
+    }
 
-    mark("pass1")
-    emit(0x01, 0x00, 0x6D, 0x71)                          # pop.l  er1
-    mark("pass0")
-    emit(0x01, 0x00, 0x6D, 0x70)                          # pop.l  er0
-    emit(0x5A, 0x00, 0x7B, 0x6C)                          # jmp    @0x00007B6C
+    # 0. Rev2Dist @ 0x13F42 (92 / 94 B): Bit-exact 2-word X_DIST_DECAY (0x4C4) + X_DIST_TYPE (0x4D0) HI08 sender
+    rev2 = H8Asm(STAGE2_REV2_ADDR, 0x5E, "Rev2Dist")
+    rev2.emit(0x78, 0x60, 0x6A, 0x28, 0x00, 0x00, 0x00, 0x0B, 0xA8, 0x05)  # r0l = min(RevType, 5)
+    rev2.bcc8(0x43, "r_ok")
+    rev2.emit(0xF8, 0x05)
+    rev2.mark("r_ok")
+    rev2.emit(0x10, 0x08, 0x10, 0x08, 0x17, 0x50, 0x17, 0x70)              # er0 = type * 4
+    rev2.emit(0x7A, 0x10, 0x00, 0x00, 0xDE, 0xF6, 0x0F, 0x82)              # er2 = 0x0DEF6 + type * 4
+    rev2.emit(0x78, 0x60, 0x6A, 0x20, 0x00, 0x00, 0x00, 0x0C)              # r0h = RevDecay (0..127)
+    rev2.emit(0x6E, 0x28, 0x00, 0x01, 0x50, 0x00, 0x68, 0x21, 0x08, 0x10)  # r0 = (t1 * decay) + (t0 << 8)
+    rev2.emit(0x0D, 0x09, 0x18, 0x11, 0x79, 0x04, 0x04, 0xC4)              # e1 = r0, r1h = 0, r4 = 0x04C4
+    rev2.bsr16("HI08_PART_WR")
+    rev2.emit(0x6F, 0x21, 0x00, 0x02, 0x10, 0x11)                          # r1 = w7 << 1
+    rev2.emit(0x6B, 0x28, 0x00, 0x01, 0x7A, 0x84, 0x52, 0x81)              # er1 = (w7<<1) * sample_rate
+    rev2.emit(0x79, 0x01, 0x01, 0x00, 0x52, 0x91, 0x79, 0x04, 0x04, 0xD0)  # er1 = e1 << 8, r4 = 0x04D0
+    rev2.bsr16("HI08_PART_WR")
+    rev2.bcc16(0x00, "PAN_MOD_START")
 
-    # Resolve branch displacements
-    for off, name, width in fixups:
-        disp = labels[name] - (off + width)
-        if width == 1:
-            assert -128 <= disp <= 127 and (disp & 1) == 0, f"d:8 overflow for {name}: {disp}"
-            buf[off] = disp & 0xFF
-        else:
-            assert -32768 <= disp <= 32767 and (disp & 1) == 0, f"d:16 overflow for {name}: {disp}"
-            buf[off : off + 2] = disp.to_bytes(2, "big", signed=True)
+    assert (rev2.pc() + 1) & ~1 == WAVE_GLYPH_CODE_ADDR
 
-    assert base_addr >= BOOTLOADER_SECTOR_END
-    return bytes(buf)
+    # 1. C2+ @ 0x13F9E (530 / 530 B): Main 0x04B8E dispatcher + Osc 0..16 + Dist(BYP) + unpack_10x8 + proc_enter/finish
+    c2 = H8Asm(WAVE_GLYPH_CODE_ADDR, WAVE_GLYPH_CAVE2_END - WAVE_GLYPH_CODE_ADDR, "C2_Mega")
+    c2.mark("entry_04b8e")
+    c2.emit(0x01, 0x00, 0x6D, 0xF0)                                        # push.l er0
+    c2.emit(0x6A, 0x28, 0x00, 0x01, 0xD2, 0x88, 0xA8, 0x29)                # Synth Mode (@0x1D288 == 0x29)?
+    c2.bcc16(0x60, "pass0")
+    c2.emit(0x01, 0x00, 0x6D, 0xF1)                                        # push.l er1
+    c2.emit(0x7A, 0x26, 0x00, 0x01, 0x90, 0x4D)                            # er6 == 0x0001904D?
+    c2.bcc16(0x60, "pass1")
+    c2.emit(0x01, 0x00, 0x6B, 0x21, 0x00, 0x01, 0xD2, 0x8C)                # er1 = active ctrl struct ptr
+    c2.emit(0x6E, 0x18, 0x00, 0x10, 0xA8, 0x01)                            # ctrl_type == 0x01 (MIDI CC)?
+    c2.bcc16(0x60, "pass1")
+
+    # Osc 1/2/3 Character (PW): CC in {0x2D, 0x35, 0x3D} -> osc_idx in {0, 1, 2}
+    c2.emit(0x6E, 0x18, 0x00, 0x17, 0x88, 0xD3, 0x0C, 0x80, 0xE0, 0x07)
+    c2.bcc8(0x46, "s2_router")
+    c2.emit(0x11, 0x08, 0x11, 0x08, 0x11, 0x08, 0xA8, 0x02)
+    c2.bcc8(0x42, "s2_router")
+
+    # Osc 1/2/3 Waves 0..16 lookup
+    c2.emit(0x17, 0x50, 0x17, 0x70, 0x78, 0x00, 0x6A, 0x20, 0x00, 0x01, 0x85, 0xF6, 0xA0, 0x10)
+    c2.bcc16(0x20, "pass1")
+    c2.emit(0x6E, 0x18, 0x00, 0x19, 0xE8, 0x7F, 0x88, 0x10)
+    c2.jsr24("shr5_r0l")
+    c2.emit(0xA0, 0x08)
+    c2.bcc8(0x44, "chk_b1")
+    c2.movl_imm(1, "BANK0")
+    c2.bcc8(0x40, "calc_ptr")
+    c2.mark("chk_b1")
+    c2.emit(0xA0, 0x0E)
+    c2.bcc8(0x44, "use_b2")
+    c2.emit(0x80, 0xF8)
+    c2.movl_imm(1, "BANK1")
+    c2.bcc8(0x40, "calc_ptr")
+    c2.mark("use_b2")
+    c2.emit(0x80, 0xF2)
+    c2.movl_imm(1, "BANK2")
+
+    c2.mark("calc_ptr")
+    c2.emit(0x01, 0x00, 0x6D, 0xF2)
+    c2.emit(0x0C, 0x0A, 0xF2, 0x05, 0x50, 0x22, 0x08, 0x8A, 0xF2, 0x0A, 0x50, 0x22)
+    c2.emit(0x17, 0x72, 0x0F, 0x90, 0x0A, 0xA0, 0x01, 0x00, 0x6D, 0x72)
+    c2.bsr16("unpack_10x8")
+    c2.movl_imm(0, "STR_EMPTY")
+    c2.bcc16(0x00, "append_2c_tag")
+
+    # Stage 2 CC Router: r0l = CC, r0h = live_val (0..127)
+    c2.mark("s2_router")
+    c2.emit(0x6E, 0x18, 0x00, 0x17, 0x6E, 0x10, 0x00, 0x19, 0xE0, 0x7F)
+    c2.emit(0xA8, 0x68)
+    c2.bcc8(0x45, "s2_chk_dist")
+    c2.emit(0xA8, 0x6A)
+    c2.bcc8(0x43, "proc_enter")
+    c2.emit(0xA8, 0x6C)
+    c2.bcc8(0x45, "s2_pass")
+    c2.emit(0xA8, 0x6F)
+    c2.bcc8(0x43, "proc_enter")
+    c2.emit(0xA8, 0x72)
+    c2.bcc8(0x45, "s2_pass")
+    c2.emit(0xA8, 0x75)
+    c2.bcc8(0x43, "proc_enter")
+    c2.mark("s2_pass")
+    c2.bcc16(0x00, "pass1")
+
+    # Shared procedural prologue: push er2..er5 + 24 B zeroed stack (CGRAM @ er5) -> Filter or ADSR
+    c2.mark("proc_enter")
+    c2.emit(0x01, 0x00, 0x6D, 0xF2, 0x01, 0x00, 0x6D, 0xF3, 0x01, 0x00, 0x6D, 0xF4, 0x01, 0x00, 0x6D, 0xF5)
+    c2.emit(0x1A, 0xD5, 0xF9, 0x06)                                        # er5 = 0, push 6 x 4B = 24 B
+    c2.mark("pe_z")
+    c2.emit(0x01, 0x00, 0x6D, 0xF5, 0x1A, 0x09)
+    c2.bcc8(0x46, "pe_z")
+    c2.emit(0x0F, 0xF5)                                                    # er5 = sp (24 B CGRAM buf)
+    c2.emit(0xA8, 0x6A)                                                    # CC <= 0x6A -> Filter, else ADSR
+    c2.bcc8(0x42, "pe_adsr")
+    c2.jmp24("do_filter")
+    c2.mark("pe_adsr")
+    c2.jmp24("do_adsr")
+
+    c2.mark("s2_chk_dist")
+    c2.emit(0xA8, 0x5A)                                                    # CC 90 = Distort Level
+    c2.bcc8(0x47, "do_dist")
+    c2.emit(0xA8, 0x5B)                                                    # CC 91 = Dist Mix
+    c2.bcc8(0x47, "do_dist")
+    c2.emit(0xA8, 0x19)                                                    # CC 25 = Dst Level
+    c2.bcc8(0x46, "s2_pass")
+
+    # Distortion handler (r0l = CC, r0h = live_val): BYP matches fx_dist.inc true-bypass
+    c2.mark("do_dist")
+    c2.emit(0xF9, 0x01, 0x0C, 0x00)                                        # r1l = 1 (BYP); live_val == 0?
+    c2.bcc8(0x47, "d_byp")
+    c2.emit(0xA8, 0x5B)                                                    # Turning Dist Mix (>0)?
+    c2.bcc8(0x46, "d_cmix")
+    c2.emit(0x6A, 0x28, 0x00, 0x01, 0x85, 0xD7)                            # Distort Level > 0 -> active
+    c2.bcc8(0x46, "d_act")
+    c2.emit(0x6A, 0x28, 0x00, 0x01, 0x85, 0xE3)                            # Dst Level == 0 -> BYP
+    c2.bcc8(0x47, "d_byp")
+    c2.bcc8(0x40, "d_act")
+    c2.mark("d_cmix")
+    c2.emit(0x6A, 0x28, 0x00, 0x01, 0x85, 0xE1)                            # Turning drive (>0): Dist Mix == 0 -> BYP
+    c2.bcc8(0x47, "d_byp")
+    c2.mark("d_act")
+    c2.emit(0xF9, 0x00)                                                    # r1l = 0 (Active)
+    c2.mark("d_byp")
+    c2.emit(0x6A, 0x28, 0x00, 0x01, 0x86, 0x5B, 0xA8, 0x03)                # Dst Type (0..3; 4..5 -> 0 Tube)
+    c2.bcc8(0x43, "d_tok")
+    c2.emit(0xF8, 0x00)
+    c2.mark("d_tok")
+    c2.emit(0xF0, 0x0A, 0x50, 0x00, 0x17, 0x70)                            # er0 = type * 10
+    c2.emit(0x7A, 0x10, *STAGE2_CAVE6_ADDR.to_bytes(4, "big"))             # add.l #DIST_TBL, er0
+    c2.bcc8(0x55, "unpack_10x8")
+    c2.movl_imm(0, "STR_CLR")
+    c2.emit(0x0C, 0x99)
+    c2.bcc16(0x70, "append_2c_tag")
+    c2.movl_imm(0, "STR_BYP")
+    c2.bcc16(0x00, "append_2c_tag")
+
+    # Shared alignment-safe 5-bit unpacker (er0 = packed 10 B ptr -> CGRAM 0x02..0x03 + DDRAM restore)
+    c2.mark("unpack_10x8")
+    c2.emit(0x01, 0x00, 0x6D, 0xF1, 0x01, 0x00, 0x6D, 0xF2)
+    c2.emit(0x01, 0x00, 0x6D, 0xF3, 0x01, 0x00, 0x6D, 0xF6)
+    c2.emit(0xFE, 0x10, 0x5E, 0x00, 0x07, 0x4A, 0xF1, 0x02)
+    c2.mark("u_char")
+    c2.emit(0x6C, 0x0B, 0x6C, 0x02, 0x6C, 0x0A, 0x0D, 0x2A, 0x6C, 0x02, 0x6C, 0x0A, 0xF9, 0x08)
+    c2.mark("u_row")
+    c2.emit(0x0C, 0xAE, 0xEE, 0x1F, 0x5E, 0x00, 0x07, 0x52, 0xF3, 0x05)
+    c2.mark("u_sh")
+    c2.emit(0x11, 0x0B, 0x13, 0x32, 0x1A, 0x03)
+    c2.bcc8(0x46, "u_sh")
+    c2.emit(0x1A, 0x09)
+    c2.bcc8(0x46, "u_row")
+    c2.emit(0x1A, 0x01)
+    c2.bcc8(0x46, "u_char")
+    c2.emit(0x5E, 0x00, 0x6E, 0x60)
+    c2.emit(0x01, 0x00, 0x6D, 0x76, 0x01, 0x00, 0x6D, 0x73)
+    c2.emit(0x01, 0x00, 0x6D, 0x72, 0x01, 0x00, 0x6D, 0x71, 0x54, 0x70)
+
+    # Shared procedural epilogue: streams r1l bytes from @er5+ to CGRAM 0x02.., restores DDRAM & stack
+    c2.mark("proc_finish")
+    c2.emit(0x01, 0x00, 0x6D, 0xF6, 0xFE, 0x10, 0x5E, 0x00, 0x07, 0x4A)
+    c2.mark("pf_lp")
+    c2.emit(0x6C, 0x5E, 0x5E, 0x00, 0x07, 0x52, 0x1A, 0x09)
+    c2.bcc8(0x46, "pf_lp")
+    c2.emit(0x5E, 0x00, 0x6E, 0x60, 0x01, 0x00, 0x6D, 0x76)
+    c2.emit(0x7A, 0x17, 0x00, 0x00, 0x00, 0x18)                            # add.l #24, sp
+    c2.emit(0x01, 0x00, 0x6D, 0x75, 0x01, 0x00, 0x6D, 0x74, 0x01, 0x00, 0x6D, 0x73, 0x01, 0x00, 0x6D, 0x72)
+
+    # Append "  \x02\x03" (aligned 32-bit store @ 0x00019050) + NUL-terminated suffix @ er0 -> 0x00019054
+    # Uses r6l as scratch byte (mov.b sets Z; adds #1 preserves CCR) and restores r6l=0x4D (er6==0x0001904D).
+    c2.mark("append_2c_tag")
+    c2.emit(0x7A, 0x01, 0x20, 0x20, 0x02, 0x03)
+    c2.emit(0x01, 0x00, 0x6B, 0xA1, 0x00, 0x01, 0x90, 0x50)
+    c2.emit(0x7A, 0x01, 0x00, 0x01, 0x90, 0x54)
+    c2.mark("app_cp")
+    c2.emit(0x6C, 0x0E, 0x68, 0x9E, 0x0B, 0x01)
+    c2.bcc8(0x46, "app_cp")
+    c2.emit(0xFE, 0x4D)
+    c2.mark("pass1")
+    c2.emit(0x01, 0x00, 0x6D, 0x71)
+    c2.mark("pass0")
+    c2.emit(0x01, 0x00, 0x6D, 0x70)
+    c2.emit(0x5A, 0x00, 0x7B, 0x6C)
+
+    # 2. C4 @ 0x13C92 (120 / 124 B): draw_seg(r2h=x0, r2l=y0, r3h=x1, r3l=y1, er5=buf) + plot_vline
+    c4 = H8Asm(STAGE2_CAVE4_SKIP + 4, STAGE2_CAVE4_END - (STAGE2_CAVE4_SKIP + 4), "C4_DrawSeg_Vline")
+    c4.mark("draw_seg")
+    c4.emit(0x01, 0x00, 0x6D, 0xF0, 0x01, 0x00, 0x6D, 0xF1, 0x01, 0x00, 0x6D, 0xF4)
+    c4.emit(0x0C, 0x3C, 0x18, 0x2C, 0x0C, 0xA1, 0x0C, 0x24, 0xF9, 0x00)    # r4l=dx, r1h=y0, r4h=x0, r1l=0
+    c4.mark("ds_lp")
+    c4.emit(0x0C, 0xCC)
+    c4.bcc8(0x46, "ds_c")
+    c4.emit(0x0C, 0xB8)
+    c4.bcc8(0x40, "ds_vl")
+    c4.mark("ds_c")
+    c4.emit(0x0C, 0xB8, 0x18, 0xA8)
+    c4.bcc8(0x44, "ds_p")
+    c4.emit(0x17, 0x88, 0x0C, 0x90, 0x50, 0x00, 0x51, 0xC0)
+    c4.emit(0x0C, 0xA0, 0x18, 0x80, 0x0C, 0x08)
+    c4.bcc8(0x40, "ds_vl")
+    c4.mark("ds_p")
+    c4.emit(0x0C, 0x90, 0x50, 0x00, 0x51, 0xC0, 0x08, 0xA8)
+    c4.mark("ds_vl")
+    c4.emit(0x6D, 0xF4, 0x0C, 0x8C)
+    c4.bcc8(0x55, "plot_vline")
+    c4.emit(0x6D, 0x74, 0x0C, 0x81, 0x0A, 0x04, 0x0A, 0x09, 0x1C, 0xC9)
+    c4.bcc8(0x43, "ds_lp")
+    c4.emit(0x01, 0x00, 0x6D, 0x74, 0x01, 0x00, 0x6D, 0x71, 0x01, 0x00, 0x6D, 0x70, 0x54, 0x70)
+
+    c4.mark("plot_vline")
+    c4.emit(0x6D, 0xF4)
+    c4.jsr24("plot_px")
+    c4.mark("pv_lp")
+    c4.emit(0x1C, 0x1C)
+    c4.bcc8(0x47, "pv_dn")
+    c4.bcc8(0x44, "pv_dec")
+    c4.emit(0x0A, 0x0C)
+    c4.bcc8(0x40, "pv_go")
+    c4.mark("pv_dec")
+    c4.emit(0x1A, 0x0C)
+    c4.mark("pv_go")
+    c4.jsr24("plot_px")
+    c4.bcc8(0x40, "pv_lp")
+    c4.mark("pv_dn")
+    c4.emit(0x6D, 0x74, 0x54, 0x70)
+
+    # 3. C7 @ 0x0DDFA (66 / 72 B): plot_px(r4h=x, r4l=y, er5=buf) + shared shr5_r0l / shr4_r0l
+    c7 = H8Asm(STAGE2_CAVE7_ADDR, 72, "C7_PlotPx_Shr")
+    c7.mark("plot_px")
+    c7.emit(0x01, 0x00, 0x6D, 0xF0, 0x6D, 0xF1)
+    c7.emit(0x0C, 0x48, 0x17, 0x50, 0xF9, 0x05, 0x51, 0x90)
+    c7.emit(0x10, 0x08, 0x10, 0x08, 0x10, 0x08, 0x08, 0xC8)
+    c7.emit(0xF9, 0x10, 0x0C, 0x00)
+    c7.bcc8(0x47, "px_m")
+    c7.mark("px_sh")
+    c7.emit(0x11, 0x09, 0x1A, 0x00)
+    c7.bcc8(0x46, "px_sh")
+    c7.mark("px_m")
+    c7.emit(0x17, 0x50, 0x17, 0x70, 0x0A, 0xD0)
+    c7.emit(0x68, 0x01, 0x14, 0x91, 0x68, 0x81)
+    c7.emit(0x6D, 0x71, 0x01, 0x00, 0x6D, 0x70, 0x54, 0x70)
+    c7.mark("shr5_r0l")
+    c7.emit(0x11, 0x08)
+    c7.mark("shr4_r0l")
+    c7.emit(0x11, 0x08, 0x11, 0x08, 0x11, 0x08, 0x11, 0x08, 0x54, 0x70)
+
+    # 4. C13 @ 0x1389C (168 / 172 B): Live 10x8 Procedural Filter Response (LP/BP/HP) + Wide-Open LP " OPEN"
+    c13 = H8Asm(STAGE2_CAVE13_ADDR, 172, "C13_Filter")
+    c13.mark("do_filter")
+    c13.emit(0x7A, 0x03, 0x00, 0x01, 0x85, 0xA1)                           # er3 = 0x185A1 (Drive)
+    c13.emit(0x6E, 0x32, 0x00, 0x03, 0x6E, 0x3A, 0x00, 0x01, 0x68, 0x34, 0x6E, 0x3B, 0x00, 0x61)
+    c13.emit(0xA8, 0x69)
+    c13.bcc8(0x46, "fc1")
+    c13.emit(0x0C, 0x02)
+    c13.mark("fc1")
+    c13.emit(0xA8, 0x6A)
+    c13.bcc8(0x46, "fc2")
+    c13.emit(0x0C, 0x0A)
+    c13.mark("fc2")
+    c13.emit(0xA8, 0x68)
+    c13.bcc8(0x46, "fc3")
+    c13.emit(0x0C, 0x04)
+    c13.mark("fc3")
+    c13.emit(0xF9, 0x00, 0x0C, 0xBB)                                       # OPEN iff LP && Cut==127 && Res==0 && Drv==0
+    c13.bcc8(0x46, "fno")
+    c13.emit(0xA2, 0x7F)
+    c13.bcc8(0x46, "fno")
+    c13.emit(0x0C, 0xAA)
+    c13.bcc8(0x46, "fno")
+    c13.emit(0x0C, 0x44)
+    c13.bcc8(0x46, "fno")
+    c13.emit(0xF9, 0x01)
+    c13.mark("fno")
+    c13.emit(0xA2, 0x7F)
+    c13.bcc8(0x46, "fsc")
+    c13.emit(0xF2, 0x09)
+    c13.bcc8(0x40, "fsr")
+    c13.mark("fsc")
+    c13.emit(0x11, 0x02, 0x11, 0x02, 0x11, 0x02, 0x11, 0x02, 0x0A, 0x02)
+    c13.mark("fsr")
+    c13.emit(0x0C, 0xA8)
+    c13.jsr24("shr5_r0l")
+    c13.emit(0x0C, 0x8A, 0xF4, 0x00)
+    c13.mark("flp")
+    c13.emit(0x0C, 0x48, 0x18, 0x28)
+    c13.bcc8(0x46, "fnz")
+    c13.emit(0xFC, 0x03, 0x18, 0xAC)
+    c13.bcc8(0x40, "fpl")
+    c13.mark("fnz")
+    c13.bcc8(0x4B, "fng")
+    c13.emit(0xAB, 0x02)
+    c13.bcc8(0x47, "ffl")
+    c13.bcc8(0x40, "fsl")
+    c13.mark("fng")
+    c13.emit(0x0C, 0xBB)
+    c13.bcc8(0x47, "ffl")
+    c13.emit(0x17, 0x88)
+    c13.mark("fsl")
+    c13.emit(0x10, 0x08, 0x88, 0x03, 0xA8, 0x07)
+    c13.bcc8(0x43, "fcl")
+    c13.emit(0xF8, 0x07)
+    c13.mark("fcl")
+    c13.emit(0x0C, 0x8C)
+    c13.bcc8(0x40, "fpl")
+    c13.mark("ffl")
+    c13.emit(0xFC, 0x03)
+    c13.mark("fpl")
+    c13.emit(0x0C, 0x44)
+    c13.bcc8(0x46, "fgo")
+    c13.emit(0x0C, 0xC1)
+    c13.mark("fgo")
+    c13.jsr24("plot_vline")
+    c13.emit(0x0C, 0xC1, 0x0A, 0x04, 0xA4, 0x0A)
+    c13.bcc8(0x45, "flp")
+    c13.movl_imm(0, "STR_CLR")
+    c13.emit(0x0C, 0x99)
+    c13.bcc8(0x47, "fdn")
+    c13.movl_imm(0, "STR_OPEN")
+    c13.mark("fdn")
+    c13.emit(0xF9, 0x10)
+    c13.jmp24("proc_finish")
+
+    # 5. C9+ @ 0x0DF0E (144 / 148 B): Live 15x8 Procedural ADSR Contour (Env 1 & Env 2, CGRAM 0x02..0x04)
+    c9 = H8Asm(STAGE2_CAVE9_ADDR, 148, "C9+_ADSR")
+    c9.mark("do_adsr")
+    c9.emit(0x7A, 0x01, 0x00, 0x01, 0x85, 0xB4)
+    c9.emit(0x88, 0x94, 0xA8, 0x04)
+    c9.bcc8(0x45, "ald")
+    c9.emit(0x88, 0xFA, 0x0B, 0x91, 0x0B, 0x01)
+    c9.mark("ald")
+    c9.emit(0x6C, 0x14, 0x6C, 0x1C, 0x6C, 0x13, 0x6C, 0x1B, 0x0D, 0x31)
+    c9.emit(0x0C, 0x88)
+    c9.bcc8(0x46, "as1")
+    c9.emit(0x0C, 0x04)
+    c9.mark("as1")
+    c9.emit(0x1A, 0x08)
+    c9.bcc8(0x46, "as2")
+    c9.emit(0x0C, 0x0C)
+    c9.mark("as2")
+    c9.emit(0x1A, 0x08)
+    c9.bcc8(0x46, "as3")
+    c9.emit(0x0C, 0x01)
+    c9.mark("as3")
+    c9.emit(0x1A, 0x08)
+    c9.bcc8(0x46, "acv")
+    c9.emit(0x0C, 0x09)
+    c9.mark("acv")
+    c9.emit(0x0C, 0x48)
+    c9.jsr24("shr5_r0l")
+    c9.emit(0x0C, 0x84)
+    c9.emit(0x0C, 0xC8)
+    c9.jsr24("shr5_r0l")
+    c9.emit(0x08, 0x48, 0x0A, 0x08, 0x0C, 0x8C)
+    c9.emit(0x0C, 0x18)
+    c9.jsr24("shr4_r0l")
+    c9.emit(0xF0, 0x07, 0x18, 0x80, 0x0C, 0x01)
+    c9.emit(0x0C, 0x98)
+    c9.jsr24("shr5_r0l")
+    c9.emit(0x88, 0x0B, 0x0C, 0x89)
+    c9.emit(0x79, 0x02, 0x00, 0x07, 0x0C, 0x43, 0xFB, 0x00)
+    c9.bcc8(0x55, "ad_seg")
+    c9.emit(0x0C, 0xC3, 0x0C, 0x1B)
+    c9.bcc8(0x55, "ad_seg")
+    c9.emit(0xF3, 0x0A)
+    c9.bcc8(0x55, "ad_seg")
+    c9.emit(0x0C, 0x93, 0xFB, 0x07)
+    c9.bcc8(0x55, "ad_seg")
+    c9.emit(0xF3, 0x0E)
+    c9.bcc8(0x55, "ad_seg")
+    c9.movl_imm(0, "STR_ADSR")
+    c9.emit(0xF9, 0x18)
+    c9.jmp24("proc_finish")
+    c9.mark("ad_seg")
+    c9.jsr24("draw_seg")
+    c9.emit(0x0D, 0x32, 0x54, 0x70)
+
+    # 6. C12 @ 0x14310 (90 / 96 B): Dynamic Line 1 "Osc 1/2/3 Character " Hook (strictly Synth Mode Osc 1..3 PW)
+    c12 = H8Asm(STAGE2_CAVE12_ADDR, 96, "C12_Line1")
+    c12.mark("line1_hook")
+    c12.emit(0x6D, 0xF2, 0x6A, 0x2A, 0x00, 0x01, 0xD2, 0x88, 0xAA, 0x29)
+    c12.bcc8(0x46, "l1p")
+    c12.emit(0x6E, 0x0A, 0x00, 0x10, 0xAA, 0x01)
+    c12.bcc8(0x46, "l1p")
+    c12.emit(0x6E, 0x0A, 0x00, 0x17, 0x8A, 0xD3, 0x0C, 0xA2, 0xE2, 0x07)
+    c12.bcc8(0x46, "l1p")
+    c12.emit(0x11, 0x0A, 0x11, 0x0A, 0x11, 0x0A, 0xAA, 0x02)
+    c12.bcc8(0x42, "l1p")
+    c12.emit(0x01, 0x00, 0x6D, 0xF0, 0x6D, 0xF6)
+    c12.movl_imm(0, "STR_OSC_CHAR")
+    c12.emit(0xF9, 0x04, 0x5E, 0x00, 0x7B, 0x62)
+    c12.emit(0x0C, 0xAE, 0x8E, 0x31, 0x5E, 0x00, 0x7B, 0x24)
+    c12.emit(0xF9, 0x0B, 0x5E, 0x00, 0x7B, 0x62)
+    c12.emit(0x6D, 0x76, 0x01, 0x00, 0x6D, 0x70, 0x6D, 0x72, 0x54, 0x70)
+    c12.mark("l1p")
+    c12.emit(0x6D, 0x72, 0x5A, 0x00, 0x7B, 0x62)
+
+    blocks = (rev2, c2, c4, c7, c13, c9, c12)
+    all_syms = dict(ext)
+    for b in blocks:
+        all_syms.update(b.labels)
+    return {b.name: (b.base, b.limit, b.resolve(all_syms)) for b in blocks}
 
 
 def apply_wave_glyph_lcd_hook(rom: bytearray) -> None:
-    """Apply display-only H8S 10x8 CGRAM wave-shape glyph hook for ALL 17 Osc Waveforms (0..16)."""
+    """Apply Stage 2 (v1.4.4) display-only H8S Line 1 + Line 2 CGRAM UI hooks across verified ROM caves."""
     # Strict stock-ROM assertions before touching a single byte
+    assert bytes(rom[LINE1_CHAR_HOOK_ADDR : LINE1_CHAR_HOOK_ADDR + 4]) == bytes([0x5C, 0x00, 0x31, 0x78]), (
+        "Unexpected stock opcode at 0x049E6 (expected bsr 0x00007B62)"
+    )
     assert bytes(rom[WAVE_GLYPH_HOOK_ADDR : WAVE_GLYPH_HOOK_ADDR + 4]) == bytes([0x5C, 0x00, 0x2F, 0xDA]), (
         "Unexpected stock opcode at 0x04B8E (expected bsr 0x00007B6C)"
     )
@@ -1325,53 +1730,85 @@ def apply_wave_glyph_lcd_hook(rom: bytearray) -> None:
     assert bytes(rom[WAVE_GLYPH_CAVE5_SKIP : WAVE_GLYPH_CAVE5_SKIP + 8]) == bytes(
         [0x7A, 0x00, 0x00, 0x00, 0xDD, 0xFA, 0x7A, 0x02]
     ), "Unexpected stock bytes at bypassed 9-Block WT boot uploader cave 0x11B4C"
-    assert bytes(rom[WAVE_GLYPH_CAVE2_SKIP : WAVE_GLYPH_CAVE2_SKIP + 8]) == bytes(
-        [0x1A, 0x91, 0x6A, 0x21, 0x00, 0x01, 0x7A, 0xB4]
-    ), "Unexpected stock bytes at bypassed ReverbOut+Delay cave 0x1405C"
+    assert bytes(rom[STAGE2_CAVE4_SKIP : STAGE2_CAVE4_SKIP + 8]) == bytes(
+        [0x6A, 0x28, 0x00, 0x01, 0x7A, 0xB9, 0x47, 0x5E]
+    ), "Unexpected stock bytes at bypassed EQ-MW cave C4 0x13C8E"
+    assert bytes(rom[STAGE2_CAVE6_ADDR : STAGE2_CAVE6_ADDR + 8]) == bytes(
+        [0x79, 0x04, 0x8C, 0x00, 0x5C, 0x00, 0x2F, 0x06]
+    ), "Unexpected stock bytes at dead WT helper cave C6 0x11C1C"
+    assert bytes(rom[STAGE2_CAVE7_ADDR : STAGE2_CAVE7_ADDR + 8]) == bytes(
+        [0x04, 0x00, 0x00, 0x00, 0x27, 0x10, 0x00, 0x00]
+    ), "Unexpected stock bytes at freed WT table cave C7 0x0DDFA"
+    assert bytes(rom[STAGE2_CAVE13_ADDR : STAGE2_CAVE13_ADDR + 8]) == bytes(
+        [0xF8, 0x00, 0x6A, 0xA8, 0x00, 0x01, 0x7A, 0x99]
+    ), "Unexpected stock bytes at dead 0-XREF cave C13 0x1389C"
+    assert bytes(rom[STAGE2_REV2_ADDR : STAGE2_REV2_ADDR + 8]) == bytes(
+        [0x6A, 0x28, 0x00, 0x01, 0x7A, 0xB9, 0x47, 0x1C]
+    ), "Unexpected stock bytes at Reverb sender 0x13F42"
+    assert bytes(rom[STAGE2_CAVE11B_ADDR : STAGE2_CAVE11B_ADDR + 8]) == bytes(
+        [0x6D, 0xF1, 0x18, 0x88, 0xF0, 0x80, 0x08, 0x08]
+    ), "Unexpected stock bytes at freed isqrt cave C11b 0x1424C"
+    assert bytes(rom[STAGE2_CAVE12_ADDR : STAGE2_CAVE12_ADDR + 8]) == bytes(
+        [0x5C, 0x00, 0x05, 0x8C, 0x78, 0x00, 0x6A, 0xAD]
+    ), "Unexpected stock bytes at dead 0-XREF cave C12 0x14310"
+
+    # Extract 6x4B compact Reverb Type table [t0, t1, w7_hi, w7_lo] from stock 0x0DEF6..0x0DF6D BEFORE overwriting
+    rev_compact = bytearray()
+    for t in range(6):
+        row = rom[STAGE2_REVTBL_ADDR + t * 20 : STAGE2_REVTBL_ADDR + (t + 1) * 20]
+        rev_compact.extend([row[0], row[1], row[14], row[15]])
+    assert len(rev_compact) == 24
+    assert bytes(rev_compact) == bytes.fromhex("1E6E01F4207302BC208203E8208C04E2209B06D620AA09C4")
 
     table = encode_wave_glyph_table()
     bank0 = table[0:400]      # Waves 0..7   (40 frames x 10 B)
     bank1 = table[400:700]    # Waves 8..13  (30 frames x 10 B)
     bank2 = table[700:850]    # Waves 14..16 (15 frames x 10 B)
-    trampoline = build_wave_glyph_trampoline(
-        WAVE_GLYPH_CODE_ADDR, WAVE_GLYPH_BANK0_ADDR, WAVE_GLYPH_BANK1_ADDR, WAVE_GLYPH_BANK2_ADDR
-    )
+    dist_tbl = encode_dist_curve_table()  # 4 frames x 10 B = 40 B
+    caves = build_stage2_ui_caves()
 
-    assert WAVE_GLYPH_BANK0_ADDR + len(bank0) <= WAVE_GLYPH_CAVE1_END, "Bank 0 overflows Cave 1 (Chorus)"
-    assert WAVE_GLYPH_BANK1_ADDR + len(bank1) <= WAVE_GLYPH_CAVE3_END, "Bank 1 overflows Cave 3 (Compressor)"
-    assert WAVE_GLYPH_BANK2_ADDR + len(bank2) <= WAVE_GLYPH_CAVE5_END, "Bank 2 overflows Cave 5 (WT boot)"
-    assert WAVE_GLYPH_CODE_ADDR + len(trampoline) <= WAVE_GLYPH_CAVE2_END, "Trampoline overflows Cave 2 (RevOut+Delay)"
-
-    # Cave 1 (0x13D8A): bra 0x00013F2C + Bank 0 (Waves 0..7, 400 B)
+    # C1 (0x13D8A): bra 0x00013F2C + Bank 0 (400 B) + Stage 2 literals (14 B) = 414/414 B
     c1_disp = WAVE_GLYPH_CAVE1_END - (WAVE_GLYPH_CAVE1_SKIP + 4)
     rom[WAVE_GLYPH_CAVE1_SKIP : WAVE_GLYPH_CAVE1_SKIP + 4] = bytes([0x58, 0x00]) + c1_disp.to_bytes(2, "big")
-    rom[WAVE_GLYPH_BANK0_ADDR : WAVE_GLYPH_BANK0_ADDR + len(bank0)] = bank0
+    rom[WAVE_GLYPH_BANK0_ADDR : WAVE_GLYPH_BANK0_ADDR + 400] = bank0
+    c1_lits = b" OPEN\x00     \x00\x04\x00"
+    assert len(c1_lits) == 14 and 0x13F1E + len(c1_lits) == WAVE_GLYPH_CAVE1_END
+    rom[0x13F1E : 0x13F1E + len(c1_lits)] = c1_lits
 
-    # Cave 3 (0x13AE2): bra 0x00013C1C + Bank 1 (Waves 8..13, 300 B)
+    # C3 (0x13AE2): bra 0x00013C1C + Bank 1 (300/310 B)
     c3_disp = WAVE_GLYPH_CAVE3_END - (WAVE_GLYPH_CAVE3_SKIP + 4)
     rom[WAVE_GLYPH_CAVE3_SKIP : WAVE_GLYPH_CAVE3_SKIP + 4] = bytes([0x58, 0x00]) + c3_disp.to_bytes(2, "big")
-    rom[WAVE_GLYPH_BANK1_ADDR : WAVE_GLYPH_BANK1_ADDR + len(bank1)] = bank1
+    rom[WAVE_GLYPH_BANK1_ADDR : WAVE_GLYPH_BANK1_ADDR + 300] = bank1
 
-    # Cave 5 (0x11B4C): bra 0x00011BEE + Bank 2 (Waves 14..16, 150 B)
+    # C5 (0x11B4C): bra 0x00011BEE + Bank 2 (150/158 B)
     c5_disp = WAVE_GLYPH_CAVE5_END - (WAVE_GLYPH_CAVE5_SKIP + 4)
     rom[WAVE_GLYPH_CAVE5_SKIP : WAVE_GLYPH_CAVE5_SKIP + 4] = bytes([0x58, 0x00]) + c5_disp.to_bytes(2, "big")
-    rom[WAVE_GLYPH_BANK2_ADDR : WAVE_GLYPH_BANK2_ADDR + len(bank2)] = bank2
+    rom[WAVE_GLYPH_BANK2_ADDR : WAVE_GLYPH_BANK2_ADDR + 150] = bank2
 
-    # Cave 2 (0x1405C): bra 0x000141B0 + H8/300H trampoline
-    c2_disp = WAVE_GLYPH_CAVE2_END - (WAVE_GLYPH_CAVE2_SKIP + 4)
-    rom[WAVE_GLYPH_CAVE2_SKIP : WAVE_GLYPH_CAVE2_SKIP + 4] = bytes([0x58, 0x00]) + c2_disp.to_bytes(2, "big")
-    rom[WAVE_GLYPH_CODE_ADDR : WAVE_GLYPH_CODE_ADDR + len(trampoline)] = trampoline
+    # C4 (0x13C8E): bra 0x00013D0E + draw_seg/plot_vline
+    c4_disp = STAGE2_CAVE4_END - (STAGE2_CAVE4_SKIP + 4)
+    rom[STAGE2_CAVE4_SKIP : STAGE2_CAVE4_SKIP + 4] = bytes([0x58, 0x00]) + c4_disp.to_bytes(2, "big")
 
-    # Hook site (0x04B8E): jsr @0x00014060 (tail-calls 0x00007B6C)
+    # C6 (0x11C1C): 4 Dist curves (40 B) + " BYP\0" (5 B) = 45/46 B
+    rom[STAGE2_CAVE6_ADDR : STAGE2_CAVE6_ADDR + 40] = dist_tbl
+    rom[0x11C44:0x11C49] = b" BYP\x00"
+
+    # Compact Reverb Type table (0x0DEF6..0x0DF0D, 24 B) + C11b ("Osc  Character ", 15/26 B)
+    rom[STAGE2_REVTBL_ADDR : STAGE2_REVTBL_ADDR + 24] = rev_compact
+    osc_char_str = b"Osc  Character "
+    assert len(osc_char_str) == 15
+    rom[STAGE2_CAVE11B_ADDR : STAGE2_CAVE11B_ADDR + 15] = osc_char_str
+
+    # Write all assembled Stage 2 H8/300H code caves
+    for name, (base, limit, payload) in caves.items():
+        rom[base : base + len(payload)] = payload
+
+    # Hook Line 1 (0x049E6 -> jsr @0x00014310) & Line 2 (0x04B8E -> jsr @0x00013F9E)
+    rom[LINE1_CHAR_HOOK_ADDR : LINE1_CHAR_HOOK_ADDR + 4] = bytes([0x5E]) + STAGE2_CAVE12_ADDR.to_bytes(3, "big")
     rom[WAVE_GLYPH_HOOK_ADDR : WAVE_GLYPH_HOOK_ADDR + 4] = bytes([0x5E]) + WAVE_GLYPH_CODE_ADDR.to_bytes(3, "big")
 
-    print(
-        f"Applied display-only H8S 17-wave 10x8 CGRAM wave-glyph hook "
-        f"(0x{WAVE_GLYPH_HOOK_ADDR:05X} -> code 0x{WAVE_GLYPH_CODE_ADDR:05X} [{len(trampoline)}/336 B], "
-        f"packed 5b banks: W0..7@0x{WAVE_GLYPH_BANK0_ADDR:05X} [400/414 B], "
-        f"W8..13@0x{WAVE_GLYPH_BANK1_ADDR:05X} [300/310 B], "
-        f"W14..16@0x{WAVE_GLYPH_BANK2_ADDR:05X} [150/158 B])"
-    )
+    summary = ", ".join(f"{n}@0x{b:05X}[{len(p)}/{l}B]" for n, (b, l, p) in caves.items())
+    print(f"Applied Stage 2 display-only H8S UI hooks (Line1 0x{LINE1_CHAR_HOOK_ADDR:05X}, Line2 0x{WAVE_GLYPH_HOOK_ADDR:05X}): {summary}")
 
 
 def verify_with_ghidra(le24_bin: Path, out_asm: Path, ghidra_bat: Path) -> None:

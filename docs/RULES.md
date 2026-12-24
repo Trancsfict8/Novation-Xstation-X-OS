@@ -21,7 +21,15 @@ This document defines the mandatory engineering invariants and release workflow 
      3. Verified via Ghidra H8S disassembly (`0` invalid/undecoded instructions, exact branch targets, balanced stack push/pop).
    - Current approved display-only H8S hooks:
      - **V12 `-Spread Mode-` LCD hook** (`0x04B6A` → dead KS4/KS5 string pockets `0x10C02`/`0x10C44`/`0x10C79`).
-     - **`v1.4.3` All-17-Wave Osc Character 10×8 CGRAM wave-shape glyph hook** (`0x04B8E` → lossless 5-bit packed `10 B/frame` across 4 verified bypassed caves: Cave 1 Chorus/Phaser `0x13D8A..0x13F2B` for Waves `0..7` [`400/414 B`], Cave 3 Compressor `0x13AE2..0x13C1B` for Waves `8..13` [`300/310 B`], Cave 5 Stock 9-Block WT Boot Uploader `0x11B4C..0x11BED` for Waves `14..16` [`150/158 B`], and Cave 2 merged ReverbOut+Delay `0x1405C..0x141AF` for the `278/336 B` H8/300H unpacker trampoline; active Reverb/Dist/EQ/Pan Mod senders and `0x00000..0x03FFF` bootloader 100% untouched).
+     - **`v1.4.4` Stage 2 Line 1 + Line 2 CGRAM UI Hooks** (strictly escape-safe CGRAM slots `0x02..0x04`, reserving `0x05..0x08` for Stage 4 Idle Telemetry; `0x00000..0x03FFF` bootloader and all active HI08 FX/Dist/EQ/Pan senders 100% preserved):
+       - **Line 1 `"Osc 1/2/3 Character "` hook** (`0x049E6` → dead 0-XREF `C12` `0x14310..0x1436F` [`90/96 B`] + `"Osc  Character "` in freed `isqrt` `C11b` `0x1424C..0x14265` [`15/26 B`]).
+       - **Line 2 Multi-Graphics & Smart Readouts hook** (`0x04B8E` → `C2+` `0x13F9E..0x141AF` [`530/530 B`], unlocked by compact bit-exact 2-word `X_DIST_DECAY`/`X_DIST_TYPE` sender `Rev2Dist` `0x13F42..0x13F9D` [`92/94 B`] + `24 B` compact Reverb table `0x0DEF6..0x0DF0D`):
+         - Osc 1/2/3 All-17-Wave 10×8 packed glyphs (`C1` `0x13D8A..0x13F2B` [`414/414 B` incl. `14 B` suffixes], `C3` `0x13AE2..0x13C1B` [`300/310 B`], `C5` `0x11B4C..0x11BED` [`150/158 B`]).
+         - Distortion 4 Transfer Curves (`Tube`/`H-Clip`/`Rectif`/`SRR`) + smart **`BYP`** (`C6` dead WT helper `0x11C1C..0x11C49` [`45/46 B`]).
+         - Live Procedural 10×8 Filter Response (LP/BP/HP) + Wide-Open LP **`OPEN`** (`C13` dead 0-XREF fn `0x1389C..0x13947` [`168/172 B`]).
+         - Live Procedural 15×8 Env 1/2 ADSR Contour (`C9+` freed Reverb/Delay tables `0x0DF0E..0x0DFA1` [`144/148 B`]).
+         - Shared procedural helpers (`C4` bypassed EQ-MW `0x13C8E..0x13D0D` [`120/124 B` `draw_seg`/`plot_vline`], `C7` freed WT table `0x0DDFA..0x0DE41` [`66/72 B` `plot_px`/`shr5`/`shr4`]).
+         - Untouched reserve retained for Stages 3–4: `C8` (`0x14EFA..0x14F2B`, `48 B` untouched) + `57 B` spare tails + additional verified dead ROM caves.
 3. **P-RAM & Silicon Ceilings:**
    - DSP56367 Stage 2 payload MUST stay `<= 3,660` words (`0x0E4C`), respecting the IVT pocket boundaries (`P:$0040..$00FF` and `P:$0100..$0E4B`).
    - Internal X-RAM hard silicon ceiling is `X:$2BFF`; internal Y-RAM ceiling is `Y:$1BFF`.
