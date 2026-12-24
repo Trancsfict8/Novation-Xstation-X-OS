@@ -217,19 +217,31 @@ def apply_spread_lcd_hook(rom: bytearray) -> None:
     print("Applied V12 display-only H8S '-Spread Mode-' LCD hook (0x04B6A -> 0x10C02/10C44/10C79)")
 
 
-# Display-only H8S/2320 UI hook (v1.4.1): Dynamic 10x8 CGRAM wave-shape glyph next to Osc 1/2/3 Character (PW)
-# Uses permanently bypassed Chorus/Phaser (0x13D8A..0x13F2B) and Delay (0x14088..0x141AF) HI08 sender caves
-# (zero external callers; Reverb 0x13F2C..0x14087, Dist, EQ, Pan Mod, and 0x00000..0x03FFF bootloader untouched).
+# Display-only H8S/2320 UI hook (v1.4.1 -> v1.4.3): Dynamic 10x8 CGRAM wave-shape glyph for ALL 17 Osc Waveforms (0..16)
+# Uses lossless 5-bit CGRAM packing (10 bytes per 10x8 frame; 85 frames = 850 bytes total) across 4 verified
+# permanently-bypassed ROM caves (0 external callers; Reverb active params, Dist, EQ, Pan Mod, and 0x00000..0x03FFF
+# bootloader 100% untouched):
+#   - Cave 1 (0x13D8A..0x13F2B, Bypassed Chorus/Phaser, 414 B usable): Waves 0..7  (40 frames x 10 B = 400 B, 14 B spare)
+#   - Cave 3 (0x13AE2..0x13C1B, Bypassed Compressor,    310 B usable): Waves 8..13 (30 frames x 10 B = 300 B, 10 B spare)
+#   - Cave 5 (0x11B4C..0x11BED, Bypassed 9-Blk WT Boot, 158 B usable): Waves 14..16(15 frames x 10 B = 150 B,  8 B spare)
+#   - Cave 2 (0x1405C..0x141AF, Bypassed RevOut+Delay,  336 B usable): H8/300H Trampoline + 5-bit Unpacker
 WAVE_GLYPH_HOOK_ADDR = 0x04B8E
-WAVE_GLYPH_CHORUS_CAVE = 0x13D8A
-WAVE_GLYPH_CHORUS_END = 0x13F2C
-WAVE_GLYPH_TABLE_ADDR = 0x13D8E   # 20 frames x 16 bytes = 320 bytes (0x13D8E..0x13ECD)
-WAVE_GLYPH_DELAY_CAVE = 0x14088
-WAVE_GLYPH_DELAY_END = 0x141B0
-WAVE_GLYPH_CODE_ADDR = 0x1408C    # H8S trampoline (max 292 bytes: 0x1408C..0x141AF)
+WAVE_GLYPH_CAVE1_SKIP = 0x13D8A
+WAVE_GLYPH_CAVE1_END = 0x13F2C
+WAVE_GLYPH_BANK0_ADDR = 0x13D8E   # Waves 0..7  (400 B: 0x13D8E..0x13F1D)
+WAVE_GLYPH_CAVE3_SKIP = 0x13AE2
+WAVE_GLYPH_CAVE3_END = 0x13C1C
+WAVE_GLYPH_BANK1_ADDR = 0x13AE6   # Waves 8..13 (300 B: 0x13AE6..0x13C11)
+WAVE_GLYPH_CAVE5_SKIP = 0x11B4C
+WAVE_GLYPH_CAVE5_END = 0x11BEE
+WAVE_GLYPH_BANK2_ADDR = 0x11B50   # Waves 14..16 (150 B: 0x11B50..0x11BE5)
+WAVE_GLYPH_CAVE2_SKIP = 0x1405C
+WAVE_GLYPH_CAVE2_END = 0x141B0
+WAVE_GLYPH_CODE_ADDR = 0x14060    # H8/300H trampoline (max 336 B: 0x14060..0x141AF)
 
-# 20 frames (4 waves x 5 stages) x 8 rows x 10 cols:
-# Left 5 cols -> HD44780 CGRAM slot 0x02 (bytes 0..7); Right 5 cols -> CGRAM slot 0x03 (bytes 8..15).
+# 85 frames (17 waves x 5 stages) x 8 rows x 10 cols:
+# Left 5 cols -> HD44780 CGRAM slot 0x02 (5 packed bytes); Right 5 cols -> CGRAM slot 0x03 (5 packed bytes).
+# Waves 12..16 are derived directly from `p_wt_recipes` in src/inc/osc_engine.inc at u = 0.05, 0.275, 0.50, 0.725, 0.95.
 WAVE_GLYPH_FRAMES: list[tuple[str, str, list[str]]] = [
     # Wave 0: Sine (symmetric wavefold on |PW|)
     ("W0 Sine", "S0 Deep Fold (-64..-49)", [
@@ -435,36 +447,699 @@ WAVE_GLYPH_FRAMES: list[tuple[str, str, list[str]]] = [
         "#.......#.",
         "#........#",
     ]),
+    # Wave 4: White Noise (5 subtle full-band speckle textures)
+    ("W4 White", "S0 Speckle 0", [
+        ".#...#..#.",
+        "...#..#...",
+        "#...#....#",
+        "..#...#...",
+        ".#..#...#.",
+        "...#..#..#",
+        "#....#..#.",
+        "..#.#....#",
+    ]),
+    ("W4 White", "S1 Speckle 1", [
+        "..#.#...#.",
+        "#....#.#..",
+        "..#...#..#",
+        ".#..#...#.",
+        "....#..#..",
+        "#.#...#..#",
+        "...#.#....",
+        ".#....#.#.",
+    ]),
+    ("W4 White", "S2 Speckle 2", [
+        "#..#..#...",
+        "..#....#.#",
+        ".#..#.#...",
+        "...#...#.#",
+        "#....#..#.",
+        "..#.#....#",
+        ".#...#.#..",
+        "...#....#.",
+    ]),
+    ("W4 White", "S3 Speckle 3", [
+        "...#.#..#.",
+        ".#....#..#",
+        "..#.#...#.",
+        "#....#.#..",
+        "..#...#..#",
+        ".#..#....#",
+        "#..#..#...",
+        "....#..#.#",
+    ]),
+    ("W4 White", "S4 Speckle 4", [
+        ".#..#....#",
+        "...#..#.#.",
+        "#.#....#..",
+        "...#.#...#",
+        ".#....#.#.",
+        "..#.#...#.",
+        "#....#..#.",
+        "..#...#..#",
+    ]),
+    # Wave 5: HP Noise (1-pole HP slope sweeping L -> R)
+    ("W5 HP Noise", "S0 Low Cut", [
+        "..########",
+        ".#..#..#.#",
+        ".#.#..#...",
+        "#...#..#.#",
+        "#.#...#...",
+        "#...#..#.#",
+        "#.#..#..#.",
+        "#.........",
+    ]),
+    ("W5 HP Noise", "S1 Mid-Lo HP", [
+        "....######",
+        "...#..#..#",
+        "..#.#...#.",
+        "..#...#..#",
+        ".#..#..#..",
+        ".#...#..#.",
+        "#..#..#..#",
+        "#.........",
+    ]),
+    ("W5 HP Noise", "S2 Mid HP", [
+        ".....#####",
+        "....#..#.#",
+        "...#.#..#.",
+        "...#..#..#",
+        "..#..#..#.",
+        "..#...#..#",
+        ".#..#..#..",
+        "##........",
+    ]),
+    ("W5 HP Noise", "S3 Mid-Hi HP", [
+        ".......###",
+        "......#..#",
+        ".....#.#..",
+        ".....#..#.",
+        "....#..#.#",
+        "....#.#..#",
+        "...#...#..",
+        "####......",
+    ]),
+    ("W5 HP Noise", "S4 High HP", [
+        "........##",
+        ".......#.#",
+        ".......#..",
+        "......#..#",
+        "......#.#.",
+        ".....#..#.",
+        ".....#...#",
+        "######....",
+    ]),
+    # Wave 6: BP Noise (band-pass peak sweeping L -> R)
+    ("W6 BP Noise", "S0 Lo Band", [
+        ".##.......",
+        "#..#......",
+        "#.#.#.....",
+        "#...#.....",
+        "#.#..#....",
+        "#..#.#....",
+        "#.#...#...",
+        "#......###",
+    ]),
+    ("W6 BP Noise", "S1 Mid-Lo BP", [
+        "..##......",
+        ".#..#.....",
+        ".#.#.#....",
+        "#....#....",
+        "#.#..#....",
+        "#..#..#...",
+        "#.#...#...",
+        "#......###",
+    ]),
+    ("W6 BP Noise", "S2 Center BP", [
+        "....##....",
+        "...#..#...",
+        "...#.#.#..",
+        "..#....#..",
+        "..#.#..#..",
+        ".#...#..#.",
+        ".#..#.#.#.",
+        "##.......#",
+    ]),
+    ("W6 BP Noise", "S3 Mid-Hi BP", [
+        "......##..",
+        ".....#..#.",
+        "....#.#.#.",
+        "....#....#",
+        "....#..#.#",
+        "...#..#..#",
+        "...#...#.#",
+        "###......#",
+    ]),
+    ("W6 BP Noise", "S4 Hi Band", [
+        ".......##.",
+        "......#..#",
+        ".....#.#.#",
+        ".....#...#",
+        "....#..#.#",
+        "....#.#..#",
+        "...#...#.#",
+        "###......#",
+    ]),
+    # Wave 7: HBP / Air Noise (steep 2-pole HP wall sweeping L -> R)
+    ("W7 HBP Air", "S0 Wide Air", [
+        ".#########",
+        ".#.#..#.#.",
+        ".#..#..#.#",
+        ".#.#.#...#",
+        ".#..#..#..",
+        ".#.#..#.#.",
+        ".#...#..#.",
+        "##........",
+    ]),
+    ("W7 HBP Air", "S1 Lo-Mid Air", [
+        "...#######",
+        "...#.#..#.",
+        "...#..#..#",
+        "...#.#.#..",
+        "...#..#..#",
+        "...#.#..#.",
+        "...#..#..#",
+        "####......",
+    ]),
+    ("W7 HBP Air", "S2 Mid Air", [
+        ".....#####",
+        ".....#.#.#",
+        ".....#..#.",
+        ".....#.#.#",
+        ".....#..#.",
+        ".....#.#.#",
+        ".....#..#.",
+        "######....",
+    ]),
+    ("W7 HBP Air", "S3 Bright Air", [
+        ".......###",
+        ".......#.#",
+        ".......#..",
+        ".......#.#",
+        ".......#..",
+        ".......#.#",
+        ".......#..",
+        "########..",
+    ]),
+    ("W7 HBP Air", "S4 Top Air", [
+        "........##",
+        "........##",
+        "........#.",
+        "........##",
+        "........#.",
+        "........##",
+        "........#.",
+        "#########.",
+    ]),
+    # Wave 8: SSAW7 (JP-8000 Detune Spread Bars: 0% Unison -> Wide Fan)
+    ("W8 SSAW7", "S0 0% Unison", [
+        "....##....",
+        "....##....",
+        "....##....",
+        "....##....",
+        "....##....",
+        "....##....",
+        "....##....",
+        "....##....",
+    ]),
+    ("W8 SSAW7", "S1 1% Tight", [
+        "....#.....",
+        "....#.....",
+        "....#.....",
+        "..#.#.#...",
+        "..#.#.#...",
+        "..#.#.#...",
+        "..#.#.#...",
+        "..#.#.#...",
+    ]),
+    ("W8 SSAW7", "S2 2% Lush", [
+        "....#.....",
+        "....#.....",
+        "..#.#.#...",
+        "..#.#.#...",
+        "#.#.#.#.#.",
+        "#.#.#.#.#.",
+        "#.#.#.#.#.",
+        "#.#.#.#.#.",
+    ]),
+    ("W8 SSAW7", "S3 5% Wide", [
+        "....#.....",
+        "....#.....",
+        "..#.#..#..",
+        "..#.#..#..",
+        "#.#.##.#.#",
+        "#.#.##.#.#",
+        "#.#.##.#.#",
+        "#.#.##.#.#",
+    ]),
+    ("W8 SSAW7", "S4 100% Fan", [
+        "....##....",
+        "..#.##.#..",
+        "..#.##.#..",
+        "#.#.##.#.#",
+        "#.#.##.#.#",
+        "#.#.##.#.#",
+        "#.#.##.#.#",
+        "#.#.##.#.#",
+    ]),
+    # Wave 9: Virus TI Fat Saw (dual saw teeth separating wider)
+    ("W9 Virus Saw", "S0 Tight Lock", [
+        "........##",
+        ".......#.#",
+        "......#..#",
+        ".....#...#",
+        "....#....#",
+        "...#.....#",
+        "..#......#",
+        "##.......#",
+    ]),
+    ("W9 Virus Saw", "S1 Slow Beat", [
+        ".......#.#",
+        "......##.#",
+        ".....#.#.#",
+        "....#.#..#",
+        "...#.#...#",
+        "..#.#....#",
+        ".#.#.....#",
+        "##......##",
+    ]),
+    ("W9 Virus Saw", "S2 Warm Drift", [
+        "......#..#",
+        ".....##..#",
+        "....#.#.#.",
+        "...#..#.#.",
+        "..#...##..",
+        ".#...#.#..",
+        "#...#..#..",
+        "#..#.....#",
+    ]),
+    ("W9 Virus Saw", "S3 Wide Beat", [
+        ".....#...#",
+        "....##..##",
+        "...#.#.#.#",
+        "..#..#.#.#",
+        ".#...##..#",
+        "#...#.#..#",
+        "...#..#..#",
+        "..#......#",
+    ]),
+    ("W9 Virus Saw", "S4 180 Dual", [
+        "....#....#",
+        "...##...##",
+        "..#.#..#.#",
+        ".#..#.#..#",
+        ".#..#.#..#",
+        "#...##...#",
+        "#...##...#",
+        "#...##...#",
+    ]),
+    # Wave 10: West-Coast Wavefolder (clean sine -> 1 -> 2 -> 3 Buchla folds)
+    ("W10 Wavefold", "S0 Pure Sine", [
+        "..#.......",
+        ".#.#......",
+        "#...#.....",
+        "#...#.....",
+        ".....#...#",
+        ".....#...#",
+        "......#.#.",
+        ".......#..",
+    ]),
+    ("W10 Wavefold", "S1 1st Fold", [
+        ".#.#......",
+        "#.#.#.....",
+        "#...#.....",
+        "....#.....",
+        ".....#....",
+        ".....#...#",
+        ".....#.#.#",
+        "......#.#.",
+    ]),
+    ("W10 Wavefold", "S2 2nd Fold", [
+        "#...#.....",
+        "#.#.#.....",
+        "#.#.#.....",
+        "..#.#.....",
+        ".....#.#..",
+        ".....#.#.#",
+        ".....#.#.#",
+        ".....#...#",
+    ]),
+    ("W10 Wavefold", "S3 Deep Fold", [
+        "#.#.#.....",
+        "#.#.#..#..",
+        "#.#.#.#.#.",
+        "#.#.#.#.#.",
+        ".#.#.#.#.#",
+        ".#.#.#.#.#",
+        "..#..#.#.#",
+        ".....#.#.#",
+    ]),
+    ("W10 Wavefold", "S4 Max Buchla", [
+        "#.#.#.#.#.",
+        "#.#.#.#.#.",
+        "#.#.#.#.#.",
+        "#.#.#.#.#.",
+        ".#.#.#.#.#",
+        ".#.#.#.#.#",
+        ".#.#.#.#.#",
+        ".#.#.#.#.#",
+    ]),
+    # Wave 11: Thru-Zero Linear FM (2:1 carrier morph)
+    ("W11 TZFM", "S0 Pure Sine", [
+        "..#.......",
+        ".#.#......",
+        "#...#.....",
+        "#...#.....",
+        ".....#...#",
+        ".....#...#",
+        "......#.#.",
+        ".......#..",
+    ]),
+    ("W11 TZFM", "S1 Mild Pinch", [
+        ".###......",
+        "#...#.....",
+        "#...#.....",
+        "....#.....",
+        ".....#....",
+        ".....#...#",
+        ".....#...#",
+        "......###.",
+    ]),
+    ("W11 TZFM", "S2 Double Lobe", [
+        "#.#.......",
+        "#.#.#.....",
+        "#...#.....",
+        ".#..#.....",
+        ".....#..#.",
+        ".....#...#",
+        ".....#.#.#",
+        ".......#.#",
+    ]),
+    ("W11 TZFM", "S3 Deep TZFM", [
+        "#..#......",
+        "#.##.#....",
+        "#.#..#.#..",
+        ".#...#.#..",
+        "..#.#...#.",
+        "..#.#..#.#",
+        "....#.##.#",
+        "......#..#",
+    ]),
+    ("W11 TZFM", "S4 Metallic", [
+        "#.#...#...",
+        "#.#.#.#.#.",
+        ".#.#.#.#.#",
+        ".#.#.#.#..",
+        "..#.#.#.#.",
+        "#.#.#.#.#.",
+        ".#.#.#.#.#",
+        "...#...#.#",
+    ]),
+    # Wave 12: WT:GLASS (data-driven p_wt_recipes at u = 0.05, 0.275, 0.50, 0.725, 0.95)
+    ("W12 WT:GLASS", "S0 u=0.05", [
+        ".##.......",
+        "#..#......",
+        "....#.....",
+        "....#.....",
+        ".....#....",
+        ".....#....",
+        "......#..#",
+        ".......##.",
+    ]),
+    ("W12 WT:GLASS", "S1 u=0.275", [
+        ".#.#......",
+        "#.#.#.....",
+        "....#.....",
+        "....#.....",
+        ".....#....",
+        ".....#....",
+        ".....#.#.#",
+        "......#.#.",
+    ]),
+    ("W12 WT:GLASS", "S2 u=0.50", [
+        "..#.......",
+        "##.#......",
+        "...##.....",
+        "....#.....",
+        ".....#....",
+        ".....##...",
+        ".......###",
+        ".......#..",
+    ]),
+    ("W12 WT:GLASS", "S3 u=0.725", [
+        "..#.......",
+        "#.#.......",
+        ".#.##.....",
+        "...##.....",
+        ".....##...",
+        ".....##.#.",
+        ".......###",
+        ".......#..",
+    ]),
+    ("W12 WT:GLASS", "S4 u=0.95", [
+        "..#.......",
+        "#.###.....",
+        ".#.##.....",
+        ".#..#.....",
+        ".....#..#.",
+        ".....##.##",
+        ".....#.#.#",
+        ".......#..",
+    ]),
+    # Wave 13: WT:VOCAL (data-driven p_wt_recipes)
+    ("W13 WT:VOCAL", "S0 u=0.05", [
+        "##........",
+        "..#.......",
+        "...#......",
+        "....#.....",
+        ".....#....",
+        "......#...",
+        ".......#..",
+        "........##",
+    ]),
+    ("W13 WT:VOCAL", "S1 u=0.275", [
+        "#.........",
+        "#.#.......",
+        ".##.......",
+        ".#.#.##...",
+        "...##.#.#.",
+        ".......##.",
+        ".......#.#",
+        ".........#",
+    ]),
+    ("W13 WT:VOCAL", "S2 u=0.50", [
+        "#.........",
+        ".#........",
+        ".###......",
+        "....#.....",
+        ".....#....",
+        "......###.",
+        ".........#",
+        ".........#",
+    ]),
+    ("W13 WT:VOCAL", "S3 u=0.725", [
+        "#.........",
+        "#.#.......",
+        ".####.....",
+        ".#..#...#.",
+        ".#...#..#.",
+        ".....###.#",
+        ".......#.#",
+        ".........#",
+    ]),
+    ("W13 WT:VOCAL", "S4 u=0.95", [
+        "#.........",
+        "#.#.......",
+        ".###......",
+        ".#..#...#.",
+        ".#...#..#.",
+        "......##.#",
+        ".......#.#",
+        ".........#",
+    ]),
+    # Wave 14: WT:BRASS (data-driven p_wt_recipes)
+    ("W14 WT:BRASS", "S0 u=0.05", [
+        "#.........",
+        ".#........",
+        ".###......",
+        "....#.....",
+        ".....#....",
+        "......###.",
+        ".........#",
+        ".........#",
+    ]),
+    ("W14 WT:BRASS", "S1 u=0.275", [
+        "#.........",
+        ".#..#.....",
+        "..###.....",
+        "....#.....",
+        ".....#....",
+        ".....###..",
+        ".....#..#.",
+        ".........#",
+    ]),
+    ("W14 WT:BRASS", "S2 u=0.50", [
+        "#.........",
+        ".#..#.....",
+        ".####.....",
+        "....#.....",
+        ".....##...",
+        ".....####.",
+        ".....#...#",
+        ".........#",
+    ]),
+    ("W14 WT:BRASS", "S3 u=0.725", [
+        "#.........",
+        ".#........",
+        ".##.#.....",
+        "...##.#...",
+        "...#.###..",
+        ".....#.##.",
+        ".........#",
+        ".........#",
+    ]),
+    ("W14 WT:BRASS", "S4 u=0.95", [
+        "#.........",
+        ".#........",
+        "..###.....",
+        "....#.....",
+        ".....#....",
+        ".....###..",
+        "........#.",
+        ".........#",
+    ]),
+    # Wave 15: WT:METAL (data-driven p_wt_recipes)
+    ("W15 WT:METAL", "S0 u=0.05", [
+        "#.........",
+        ".#........",
+        "..##......",
+        "....#.....",
+        ".....#....",
+        "......##..",
+        "........#.",
+        ".........#",
+    ]),
+    ("W15 WT:METAL", "S1 u=0.275", [
+        "#.........",
+        ".#........",
+        ".##.#.....",
+        "...##.#...",
+        "...#.###..",
+        ".....#.##.",
+        ".........#",
+        ".........#",
+    ]),
+    ("W15 WT:METAL", "S2 u=0.50", [
+        "#.........",
+        ".#.#......",
+        ".##.#.....",
+        "...#.#.#..",
+        "..#.#.#.#.",
+        ".....#.##.",
+        "......#.#.",
+        ".........#",
+    ]),
+    ("W15 WT:METAL", "S3 u=0.725", [
+        "#.#.......",
+        "#.#.......",
+        ".##.#.#...",
+        ".#.##.#...",
+        "...#.##.#.",
+        "...#.#.##.",
+        ".......#.#",
+        ".......#.#",
+    ]),
+    ("W15 WT:METAL", "S4 u=0.95", [
+        "#.........",
+        "#.........",
+        ".##.......",
+        ".#.##.#...",
+        "...#.#.##.",
+        ".......##.",
+        ".........#",
+        ".........#",
+    ]),
+    # Wave 16: WT:ACID (data-driven p_wt_recipes)
+    ("W16 WT:ACID", "S0 u=0.05", [
+        ".##.......",
+        "#.#.......",
+        "...#......",
+        "...##.....",
+        ".....##...",
+        "......#...",
+        ".......#.#",
+        ".......##.",
+    ]),
+    ("W16 WT:ACID", "S1 u=0.275", [
+        "#.#.......",
+        ".##.......",
+        ".#.#......",
+        "...#..#...",
+        "...#.###..",
+        "....#..##.",
+        ".......###",
+        ".......#.#",
+    ]),
+    ("W16 WT:ACID", "S2 u=0.50", [
+        "#.........",
+        ".##.......",
+        "..#.......",
+        "...#.##...",
+        "...##..#..",
+        ".......#..",
+        "........#.",
+        ".........#",
+    ]),
+    ("W16 WT:ACID", "S3 u=0.725", [
+        "#.........",
+        "#.#.......",
+        ".###......",
+        ".#.##...#.",
+        ".#...##.#.",
+        ".......#.#",
+        ".......#.#",
+        ".........#",
+    ]),
+    ("W16 WT:ACID", "S4 u=0.95", [
+        "#.........",
+        "#.#.......",
+        ".##.#.....",
+        ".#.##.#...",
+        "...#.##.#.",
+        ".....#.##.",
+        ".......#.#",
+        ".........#",
+    ]),
 ]
 
 
 def encode_wave_glyph_table() -> bytes:
-    """Encode all 20 10x8 wave-shape frames into 320 bytes (20 x 16 bytes for CGRAM 0x02 & 0x03)."""
-    assert len(WAVE_GLYPH_FRAMES) == 20
+    """Lossless 5-bit pack all 85 10x8 frames into 850 bytes (10 B/frame: 5 B left + 5 B right)."""
+    assert len(WAVE_GLYPH_FRAMES) == 85
     out = bytearray()
     for wave_name, stage_name, rows in WAVE_GLYPH_FRAMES:
         assert len(rows) == 8, f"{wave_name} {stage_name}: expected 8 rows"
-        left = bytearray()
-        right = bytearray()
-        for row in rows:
+        left40 = 0
+        right40 = 0
+        for r_idx, row in enumerate(rows):
             assert len(row) == 10 and set(row) <= {"#", "."}, f"{wave_name} {stage_name}: invalid row {row!r}"
             lb = 0
             rb = 0
             for c in range(5):
                 lb = (lb << 1) | (1 if row[c] == "#" else 0)
                 rb = (rb << 1) | (1 if row[c + 5] == "#" else 0)
-            left.append(lb)
-            right.append(rb)
-        out.extend(left)
-        out.extend(right)
-    assert len(out) == 320
+            left40 |= lb << (5 * r_idx)
+            right40 |= rb << (5 * r_idx)
+        out.extend(left40.to_bytes(5, "big"))
+        out.extend(right40.to_bytes(5, "big"))
+    assert len(out) == 850
     return bytes(out)
 
 
 def format_wave_glyph_preview() -> str:
-    """Render an ASCII preview grid of all 20 10x8 CGRAM wave glyphs."""
+    """Render an ASCII preview grid of all 85 10x8 CGRAM wave glyphs (Waves 0..16)."""
     lines: list[str] = []
-    for w_idx in range(4):
+    for w_idx in range(17):
         chunk = WAVE_GLYPH_FRAMES[w_idx * 5 : (w_idx + 1) * 5]
         lines.append(f"=== {chunk[0][0]} ===")
         lines.append("  ".join(f"{stage[:13]:<13}" for _, stage, _ in chunk))
@@ -474,8 +1149,10 @@ def format_wave_glyph_preview() -> str:
     return "\n".join(lines)
 
 
-def build_wave_glyph_trampoline(base_addr: int, table_addr: int) -> bytes:
-    """Assemble the H8/300H wave-glyph LCD display trampoline at base_addr (pure H8/300H opcodes)."""
+def build_wave_glyph_trampoline(
+    base_addr: int, bank0_addr: int, bank1_addr: int, bank2_addr: int
+) -> bytes:
+    """Assemble the H8/300H 17-wave 5-bit-unpacked LCD display trampoline at base_addr."""
     buf = bytearray()
     labels: dict[str, int] = {}
     fixups: list[tuple[int, str, int]] = []  # (offset, label, width: 1=d:8, 2=d:16)
@@ -523,12 +1200,12 @@ def build_wave_glyph_trampoline(base_addr: int, table_addr: int) -> bytes:
     emit(0xA8, 0x02)                                      # cmp.b  #0x02, r0l
     bcc16(0x20, "pass1")                                  # bhi    pass1
 
-    # Load active oscillator waveform from Synth Patch RAM 0x000185F6[osc_idx] (0=Sine..3=Pulse)
+    # Load active oscillator waveform from Synth Patch RAM 0x000185F6[osc_idx] (0..16)
     emit(0x17, 0x50)                                      # extu.w r0
     emit(0x17, 0x70)                                      # extu.l er0
     emit(0x78, 0x00, 0x6A, 0x20, 0x00, 0x01, 0x85, 0xF6)  # mov.b  @(0x000185F6, er0), r0h
-    emit(0xA0, 0x03)                                      # cmp.b  #0x03, r0h
-    bcc16(0x20, "clear_glyph")                            # bhi    clear_glyph (wave > 3)
+    emit(0xA0, 0x10)                                      # cmp.b  #0x10, r0h  (0..16 valid)
+    bcc16(0x20, "pass1")                                  # bhi    pass1
 
     # Map raw Character value @(0x19, er1) (0..127) -> 5 stages: (val + 16) >> 5 in 0..4
     emit(0x6E, 0x18, 0x00, 0x19)                          # mov.b  @(0x19, er1), r0l
@@ -540,32 +1217,67 @@ def build_wave_glyph_trampoline(base_addr: int, table_addr: int) -> bytes:
     emit(0x11, 0x08)                                      # shlr.b r0l
     emit(0x11, 0x08)                                      # shlr.b r0l
 
-    # frame_idx = wave * 5 + stage (0..19); er0 = table_addr + (frame_idx << 4)
-    emit(0x0C, 0x09)                                      # mov.b  r0h, r1l
-    emit(0x10, 0x00)                                      # shll.b r0h
-    emit(0x10, 0x00)                                      # shll.b r0h
-    emit(0x08, 0x90)                                      # add.b  r1l, r0h
-    emit(0x08, 0x08)                                      # add.b  r0h, r0l
-    emit(0x17, 0x50)                                      # extu.w r0
-    emit(0x10, 0x10)                                      # shll.w r0
-    emit(0x10, 0x10)                                      # shll.w r0
-    emit(0x10, 0x10)                                      # shll.w r0
-    emit(0x10, 0x10)                                      # shll.w r0
-    emit(0x17, 0x70)                                      # extu.l er0
-    emit(0x7A, 0x10, *table_addr.to_bytes(4, "big"))      # add.l  #table_addr, er0
+    # 3-bank ROM cave lookup: Bank0 (W0..7), Bank1 (W8..13), Bank2 (W14..16) -> er1 = base, r0h = local_wave
+    emit(0xA0, 0x08)                                      # cmp.b  #0x08, r0h
+    bcc8(0x44, "chk_b1")                                  # bcc    chk_b1 (wave >= 8)
+    emit(0x7A, 0x01, *bank0_addr.to_bytes(4, "big"))      # mov.l  #bank0_addr, er1
+    bcc8(0x40, "calc_ptr")                                # bra    calc_ptr
+    mark("chk_b1")
+    emit(0xA0, 0x0E)                                      # cmp.b  #0x0E, r0h
+    bcc8(0x44, "use_b2")                                  # bcc    use_b2 (wave >= 14)
+    emit(0x80, 0xF8)                                      # add.b  #0xF8, r0h (wave - 8)
+    emit(0x7A, 0x01, *bank1_addr.to_bytes(4, "big"))      # mov.l  #bank1_addr, er1
+    bcc8(0x40, "calc_ptr")                                # bra    calc_ptr
+    mark("use_b2")
+    emit(0x80, 0xF2)                                      # add.b  #0xF2, r0h (wave - 14)
+    emit(0x7A, 0x01, *bank2_addr.to_bytes(4, "big"))      # mov.l  #bank2_addr, er1
 
-    # Stream 16 bytes to HD44780 CGRAM slots 0x02 & 0x03 (offset 0x10..0x1F) and restore DDRAM
+    # Save work regs & compute er0 = bank_base + (local_wave * 5 + stage) * 10
+    mark("calc_ptr")
+    emit(0x01, 0x00, 0x6D, 0xF2)                          # push.l er2
+    emit(0x01, 0x00, 0x6D, 0xF3)                          # push.l er3
     emit(0x01, 0x00, 0x6D, 0xF6)                          # push.l er6
+    emit(0x0C, 0x0A)                                      # mov.b  r0h, r2l
+    emit(0xF2, 0x05)                                      # mov.b  #0x05, r2h
+    emit(0x50, 0x22)                                      # mulxu.b r2h, r2    (local_wave * 5)
+    emit(0x08, 0x8A)                                      # add.b  r0l, r2l    (+ stage)
+    emit(0xF2, 0x0A)                                      # mov.b  #0x0A, r2h
+    emit(0x50, 0x22)                                      # mulxu.b r2h, r2    (* 10 bytes/frame)
+    emit(0x17, 0x72)                                      # extu.l er2
+    emit(0x0F, 0x90)                                      # mov.l  er1, er0
+    emit(0x0A, 0xA0)                                      # add.l  er2, er0
+
+    # Unpack 2 x 5-byte (40-bit) glyphs -> 16 rows in HD44780 CGRAM slots 0x02 & 0x03 (offset 0x10..0x1F)
     emit(0xFE, 0x10)                                      # mov.b  #0x10, r6l  (CGRAM slot 0x02)
     emit(0x5E, 0x00, 0x07, 0x4A)                          # jsr    @0x0000074A (lcd_set_cgram_addr)
-    emit(0xF9, 0x10)                                      # mov.b  #0x10, r1l  (16 bytes)
-    mark("cgram_loop")
-    emit(0x6C, 0x0E)                                      # mov.b  @er0+, r6l
+    emit(0xF1, 0x02)                                      # mov.b  #0x02, r1h  (2 chars: 0x02, 0x03)
+    mark("char_loop")
+    # Byte-wise alignment-safe load of 40-bit big-endian glyph into (r3l : er2)
+    emit(0x6C, 0x0B)                                      # mov.b  @er0+, r3l  (bits 39..32)
+    emit(0x6C, 0x02)                                      # mov.b  @er0+, r2h  (bits 31..24)
+    emit(0x6C, 0x0A)                                      # mov.b  @er0+, r2l  (bits 23..16)
+    emit(0x0D, 0x2A)                                      # mov.w  r2, e2      (e2 = bits 31..16)
+    emit(0x6C, 0x02)                                      # mov.b  @er0+, r2h  (bits 15..8)
+    emit(0x6C, 0x0A)                                      # mov.b  @er0+, r2l  (bits 7..0)
+    emit(0xF9, 0x08)                                      # mov.b  #0x08, r1l  (8 rows)
+    mark("row_loop")
+    emit(0x0C, 0xAE)                                      # mov.b  r2l, r6l
+    emit(0xEE, 0x1F)                                      # and.b  #0x1F, r6l
     emit(0x5E, 0x00, 0x07, 0x52)                          # jsr    @0x00000752 (lcd_write_cgram_data)
+    emit(0xF3, 0x05)                                      # mov.b  #0x05, r3h  (shift right 5 bits)
+    mark("sh_loop")
+    emit(0x11, 0x0B)                                      # shlr.b r3l
+    emit(0x13, 0x32)                                      # rotxr.l er2
+    emit(0x1A, 0x03)                                      # dec.b  r3h
+    bcc8(0x46, "sh_loop")                                 # bne    sh_loop
     emit(0x1A, 0x09)                                      # dec.b  r1l
-    bcc8(0x46, "cgram_loop")                              # bne    cgram_loop
+    bcc8(0x46, "row_loop")                                # bne    row_loop
+    emit(0x1A, 0x01)                                      # dec.b  r1h
+    bcc8(0x46, "char_loop")                               # bne    char_loop
     emit(0x5E, 0x00, 0x6E, 0x60)                          # jsr    @0x00006E60 (restore DDRAM Line 2 Col 0)
     emit(0x01, 0x00, 0x6D, 0x76)                          # pop.l  er6
+    emit(0x01, 0x00, 0x6D, 0x73)                          # pop.l  er3
+    emit(0x01, 0x00, 0x6D, 0x72)                          # pop.l  er2
 
     # Append "  \x02\x03\x00" to 0x0001904D[3..7] (immediately after 3-char right-justified number)
     emit(0xF8, 0x20)                                      # mov.b  #0x20, r0l
@@ -574,17 +1286,6 @@ def build_wave_glyph_trampoline(base_addr: int, table_addr: int) -> bytes:
     emit(0xF8, 0x02)                                      # mov.b  #0x02, r0l
     emit(0x6E, 0xE8, 0x00, 0x05)                          # mov.b  r0l, @(0x05, er6)
     emit(0xF8, 0x03)                                      # mov.b  #0x03, r0l
-    emit(0x6E, 0xE8, 0x00, 0x06)                          # mov.b  r0l, @(0x06, er6)
-    emit(0xF8, 0x00)                                      # mov.b  #0x00, r0l
-    emit(0x6E, 0xE8, 0x00, 0x07)                          # mov.b  r0l, @(0x07, er6)
-    bcc8(0x40, "pass1")                                   # bra    pass1
-
-    # Wave > 3: append "    \x00" at [3..7] so cols 5..6 never retain a stale glyph
-    mark("clear_glyph")
-    emit(0xF8, 0x20)                                      # mov.b  #0x20, r0l
-    emit(0x6E, 0xE8, 0x00, 0x03)                          # mov.b  r0l, @(0x03, er6)
-    emit(0x6E, 0xE8, 0x00, 0x04)                          # mov.b  r0l, @(0x04, er6)
-    emit(0x6E, 0xE8, 0x00, 0x05)                          # mov.b  r0l, @(0x05, er6)
     emit(0x6E, 0xE8, 0x00, 0x06)                          # mov.b  r0l, @(0x06, er6)
     emit(0xF8, 0x00)                                      # mov.b  #0x00, r0l
     emit(0x6E, 0xE8, 0x00, 0x07)                          # mov.b  r0l, @(0x07, er6)
@@ -610,45 +1311,66 @@ def build_wave_glyph_trampoline(base_addr: int, table_addr: int) -> bytes:
 
 
 def apply_wave_glyph_lcd_hook(rom: bytearray) -> None:
-    """Apply display-only H8S 10x8 CGRAM wave-shape glyph hook for Osc 1/2/3 Character (PW)."""
+    """Apply display-only H8S 10x8 CGRAM wave-shape glyph hook for ALL 17 Osc Waveforms (0..16)."""
     # Strict stock-ROM assertions before touching a single byte
     assert bytes(rom[WAVE_GLYPH_HOOK_ADDR : WAVE_GLYPH_HOOK_ADDR + 4]) == bytes([0x5C, 0x00, 0x2F, 0xDA]), (
         "Unexpected stock opcode at 0x04B8E (expected bsr 0x00007B6C)"
     )
-    assert bytes(rom[WAVE_GLYPH_CHORUS_CAVE : WAVE_GLYPH_CHORUS_CAVE + 8]) == bytes(
+    assert bytes(rom[WAVE_GLYPH_CAVE1_SKIP : WAVE_GLYPH_CAVE1_SKIP + 8]) == bytes(
         [0x78, 0x60, 0x6A, 0x2B, 0x00, 0x00, 0x00, 0x15]
     ), "Unexpected stock bytes at bypassed Chorus/Phaser cave 0x13D8A"
-    assert bytes(rom[WAVE_GLYPH_DELAY_CAVE : WAVE_GLYPH_DELAY_CAVE + 8]) == bytes(
-        [0x6A, 0x28, 0x00, 0x01, 0x7A, 0xB9, 0x47, 0x30]
-    ), "Unexpected stock bytes at bypassed Delay cave 0x14088"
+    assert bytes(rom[WAVE_GLYPH_CAVE3_SKIP : WAVE_GLYPH_CAVE3_SKIP + 8]) == bytes(
+        [0x1A, 0x91, 0x79, 0x04, 0x04, 0xA6, 0x5C, 0x00]
+    ), "Unexpected stock bytes at bypassed Compressor cave 0x13AE2"
+    assert bytes(rom[WAVE_GLYPH_CAVE5_SKIP : WAVE_GLYPH_CAVE5_SKIP + 8]) == bytes(
+        [0x7A, 0x00, 0x00, 0x00, 0xDD, 0xFA, 0x7A, 0x02]
+    ), "Unexpected stock bytes at bypassed 9-Block WT boot uploader cave 0x11B4C"
+    assert bytes(rom[WAVE_GLYPH_CAVE2_SKIP : WAVE_GLYPH_CAVE2_SKIP + 8]) == bytes(
+        [0x1A, 0x91, 0x6A, 0x21, 0x00, 0x01, 0x7A, 0xB4]
+    ), "Unexpected stock bytes at bypassed ReverbOut+Delay cave 0x1405C"
 
     table = encode_wave_glyph_table()
-    trampoline = build_wave_glyph_trampoline(WAVE_GLYPH_CODE_ADDR, WAVE_GLYPH_TABLE_ADDR)
-
-    assert WAVE_GLYPH_TABLE_ADDR + len(table) <= WAVE_GLYPH_CHORUS_END, (
-        f"Wave glyph table ({len(table)} B) overflows Chorus cave"
-    )
-    assert WAVE_GLYPH_CODE_ADDR + len(trampoline) <= WAVE_GLYPH_DELAY_END, (
-        f"Wave glyph trampoline ({len(trampoline)} B) overflows Delay cave"
+    bank0 = table[0:400]      # Waves 0..7   (40 frames x 10 B)
+    bank1 = table[400:700]    # Waves 8..13  (30 frames x 10 B)
+    bank2 = table[700:850]    # Waves 14..16 (15 frames x 10 B)
+    trampoline = build_wave_glyph_trampoline(
+        WAVE_GLYPH_CODE_ADDR, WAVE_GLYPH_BANK0_ADDR, WAVE_GLYPH_BANK1_ADDR, WAVE_GLYPH_BANK2_ADDR
     )
 
-    # Cave 1 (0x13D8A): bra 0x00013F2C (skip bypassed Chorus sender) + 320-byte CGRAM bitmap table
-    chorus_disp = WAVE_GLYPH_CHORUS_END - (WAVE_GLYPH_CHORUS_CAVE + 4)
-    rom[WAVE_GLYPH_CHORUS_CAVE : WAVE_GLYPH_CHORUS_CAVE + 4] = bytes([0x58, 0x00]) + chorus_disp.to_bytes(2, "big")
-    rom[WAVE_GLYPH_TABLE_ADDR : WAVE_GLYPH_TABLE_ADDR + len(table)] = table
+    assert WAVE_GLYPH_BANK0_ADDR + len(bank0) <= WAVE_GLYPH_CAVE1_END, "Bank 0 overflows Cave 1 (Chorus)"
+    assert WAVE_GLYPH_BANK1_ADDR + len(bank1) <= WAVE_GLYPH_CAVE3_END, "Bank 1 overflows Cave 3 (Compressor)"
+    assert WAVE_GLYPH_BANK2_ADDR + len(bank2) <= WAVE_GLYPH_CAVE5_END, "Bank 2 overflows Cave 5 (WT boot)"
+    assert WAVE_GLYPH_CODE_ADDR + len(trampoline) <= WAVE_GLYPH_CAVE2_END, "Trampoline overflows Cave 2 (RevOut+Delay)"
 
-    # Cave 2 (0x14088): bra 0x000141B0 (skip bypassed Delay sender) + H8S display trampoline
-    delay_disp = WAVE_GLYPH_DELAY_END - (WAVE_GLYPH_DELAY_CAVE + 4)
-    rom[WAVE_GLYPH_DELAY_CAVE : WAVE_GLYPH_DELAY_CAVE + 4] = bytes([0x58, 0x00]) + delay_disp.to_bytes(2, "big")
+    # Cave 1 (0x13D8A): bra 0x00013F2C + Bank 0 (Waves 0..7, 400 B)
+    c1_disp = WAVE_GLYPH_CAVE1_END - (WAVE_GLYPH_CAVE1_SKIP + 4)
+    rom[WAVE_GLYPH_CAVE1_SKIP : WAVE_GLYPH_CAVE1_SKIP + 4] = bytes([0x58, 0x00]) + c1_disp.to_bytes(2, "big")
+    rom[WAVE_GLYPH_BANK0_ADDR : WAVE_GLYPH_BANK0_ADDR + len(bank0)] = bank0
+
+    # Cave 3 (0x13AE2): bra 0x00013C1C + Bank 1 (Waves 8..13, 300 B)
+    c3_disp = WAVE_GLYPH_CAVE3_END - (WAVE_GLYPH_CAVE3_SKIP + 4)
+    rom[WAVE_GLYPH_CAVE3_SKIP : WAVE_GLYPH_CAVE3_SKIP + 4] = bytes([0x58, 0x00]) + c3_disp.to_bytes(2, "big")
+    rom[WAVE_GLYPH_BANK1_ADDR : WAVE_GLYPH_BANK1_ADDR + len(bank1)] = bank1
+
+    # Cave 5 (0x11B4C): bra 0x00011BEE + Bank 2 (Waves 14..16, 150 B)
+    c5_disp = WAVE_GLYPH_CAVE5_END - (WAVE_GLYPH_CAVE5_SKIP + 4)
+    rom[WAVE_GLYPH_CAVE5_SKIP : WAVE_GLYPH_CAVE5_SKIP + 4] = bytes([0x58, 0x00]) + c5_disp.to_bytes(2, "big")
+    rom[WAVE_GLYPH_BANK2_ADDR : WAVE_GLYPH_BANK2_ADDR + len(bank2)] = bank2
+
+    # Cave 2 (0x1405C): bra 0x000141B0 + H8/300H trampoline
+    c2_disp = WAVE_GLYPH_CAVE2_END - (WAVE_GLYPH_CAVE2_SKIP + 4)
+    rom[WAVE_GLYPH_CAVE2_SKIP : WAVE_GLYPH_CAVE2_SKIP + 4] = bytes([0x58, 0x00]) + c2_disp.to_bytes(2, "big")
     rom[WAVE_GLYPH_CODE_ADDR : WAVE_GLYPH_CODE_ADDR + len(trampoline)] = trampoline
 
-    # Hook site (0x04B8E): jsr @0x0001408C (tail-calls 0x00007B6C)
+    # Hook site (0x04B8E): jsr @0x00014060 (tail-calls 0x00007B6C)
     rom[WAVE_GLYPH_HOOK_ADDR : WAVE_GLYPH_HOOK_ADDR + 4] = bytes([0x5E]) + WAVE_GLYPH_CODE_ADDR.to_bytes(3, "big")
 
     print(
-        f"Applied display-only H8S Osc Character 10x8 CGRAM wave-glyph hook "
-        f"(0x{WAVE_GLYPH_HOOK_ADDR:05X} -> code 0x{WAVE_GLYPH_CODE_ADDR:05X} [{len(trampoline)} B], "
-        f"table 0x{WAVE_GLYPH_TABLE_ADDR:05X} [{len(table)} B])"
+        f"Applied display-only H8S 17-wave 10x8 CGRAM wave-glyph hook "
+        f"(0x{WAVE_GLYPH_HOOK_ADDR:05X} -> code 0x{WAVE_GLYPH_CODE_ADDR:05X} [{len(trampoline)}/336 B], "
+        f"packed 5b banks: W0..7@0x{WAVE_GLYPH_BANK0_ADDR:05X} [400/414 B], "
+        f"W8..13@0x{WAVE_GLYPH_BANK1_ADDR:05X} [300/310 B], "
+        f"W14..16@0x{WAVE_GLYPH_BANK2_ADDR:05X} [150/158 B])"
     )
 
 

@@ -21,7 +21,7 @@ This document defines the mandatory engineering invariants and release workflow 
      3. Verified via Ghidra H8S disassembly (`0` invalid/undecoded instructions, exact branch targets, balanced stack push/pop).
    - Current approved display-only H8S hooks:
      - **V12 `-Spread Mode-` LCD hook** (`0x04B6A` → dead KS4/KS5 string pockets `0x10C02`/`0x10C44`/`0x10C79`).
-     - **`v1.4.1` Osc Character 10×8 CGRAM wave-shape glyph hook** (`0x04B8E` → bypassed Chorus/Phaser FX sender cave `0x13D8A..0x13F2B` for 320 B bitmap table + bypassed Delay FX sender cave `0x14088..0x141AF` for H8S display trampoline; Reverb/Dist/EQ/Pan Mod senders untouched).
+     - **`v1.4.3` All-17-Wave Osc Character 10×8 CGRAM wave-shape glyph hook** (`0x04B8E` → lossless 5-bit packed `10 B/frame` across 4 verified bypassed caves: Cave 1 Chorus/Phaser `0x13D8A..0x13F2B` for Waves `0..7` [`400/414 B`], Cave 3 Compressor `0x13AE2..0x13C1B` for Waves `8..13` [`300/310 B`], Cave 5 Stock 9-Block WT Boot Uploader `0x11B4C..0x11BED` for Waves `14..16` [`150/158 B`], and Cave 2 merged ReverbOut+Delay `0x1405C..0x141AF` for the `278/336 B` H8/300H unpacker trampoline; active Reverb/Dist/EQ/Pan Mod senders and `0x00000..0x03FFF` bootloader 100% untouched).
 3. **P-RAM & Silicon Ceilings:**
    - DSP56367 Stage 2 payload MUST stay `<= 3,660` words (`0x0E4C`), respecting the IVT pocket boundaries (`P:$0040..$00FF` and `P:$0100..$0E4B`).
    - Internal X-RAM hard silicon ceiling is `X:$2BFF`; internal Y-RAM ceiling is `Y:$1BFF`.
