@@ -1,13 +1,30 @@
-# Session Handoff — Novation X-Station X-OS v1.4.0 (Dev Build — Pending Hardware Verification)
+# Session Handoff — Novation X-Station X-OS v1.4.1 (Dev Build — Pending Hardware Verification)
 
 **Date:** 2026-12-23  
 **Status:** **`dev` STAGE-VERIFIED — PENDING PHYSICAL HARDWARE VERIFICATION (DO NOT MERGE TO `main` YET)**  
-**Current `dev` Test Build:** `v1.4.0` (`dist/xstation_xos_v1.4.0.syx`, Grand Checksum **`0x0393E8B06`**, SysEx Tag **`00 0c 00 00 00`** → hardware flash screen **`RCVE 1.4.00`**, Global screen **`XStation XOS` / `1.4.0`**)  
-**Last Hardware-Verified Release (`main` / `x-os`):** `v1.3.1` (Grand Checksum `0x0392F0143`, SysEx Tag `00 0b 01 00 00` → `RCVE 1.3.01`)
+**Current `dev` Test Build:** `v1.4.1` (`dist/xstation_xos_v1.4.1.syx`, Grand Checksum **`0x03918FB27`**, SysEx Tag **`00 0c 01 00 00`** → hardware flash screen **`RCVE 1.4.01`**, Global screen **`XStation XOS` / `1.4.1`**)  
+**Last Hardware-Verified Builds:** `v1.4.0` (`dev`, Grand Checksum `0x0393E8B06`); `v1.3.1` (`main` / `x-os`, Grand Checksum `0x0392F0143`, SysEx Tag `00 0b 01 00 00` → `RCVE 1.3.01`)
 
 ---
 
-## 0. v1.4.0 Update (`dev` — Permanent Bootloader Guardrail & Basic Oscillator "Character" Morphs)
+## 0. v1.4.1 Update (`dev` — Surgical Display-Only H8S 10×8 CGRAM Wave-Shape Glyph Hook)
+- **Zero DSP56367 Changes:** `src/` completely untouched — DSP P-RAM remains identical to `v1.4.0` (**`3,658 / 3,660` P-words (`99.9%`, `2`w Main Tail free)**, `0` undecoded DSP Ghidra words, `0` `lra` instructions).
+- **Pre-Patch H8S/2320 ROM Verification Findings (`build/stock_rom.bin`):**
+  1. **Osc 1/2/3 Character (PW) Filter (`0x04AD0..0x04B96`):** Active control struct pointer `@0x0001D28C` has control type `@(0x10, er1) == 0x01` (MIDI CC), raw `0..127` Character value `@(0x19, er1)`, and CC number `@(0x17, er1)` = **`0x2D` (CC 45, Osc 1 PW)**, **`0x35` (CC 53, Osc 2 PW)**, **`0x3D` (CC 61, Osc 3 PW)** (verified from H8S CC→Patch table at `0x1161E`). Filtered via `(CC - 0x2D)` multiple-of-8 & `>> 3 <= 2` → exact `osc_idx ∈ {0, 1, 2}`.
+  2. **Active Waveform Lookup:** Contiguous in Synth Patch RAM (`0x00018576 + 0x80..0x82`): **`0x000185F6`** (Osc 1), **`0x000185F7`** (Osc 2), **`0x000185F8`** (Osc 3), holding `0=Sine, 1=Tri, 2=Saw, 3=Pulse, 4..16=Other`.
+  3. **DDRAM Restore Mandatory:** `0x007B6C` / `0x007BA4` streams `@er0+` directly to `0x00760` *without* issuing an HD44780 Set DDRAM Address command, so after streaming 16 CGRAM bytes via unused bootloader helpers `0x0074A` (`lcd_set_cgram_addr`, `r6l = 0x10`) and `0x00752` (`lcd_write_cgram_data`), the trampoline explicitly calls **`jsr @0x00006E60`** (`0xC0` = Set DDRAM Line 2 Col 0, preserving all registers).
+  4. **Actual String Buffer (`0x0001904D`):** `0x04B88..0x04B8A` (`mov.b #0x3, r5l; bsr 0x00006cd2`) right-justifies the formatted number from `0x0001D2EF` into **`0x0001904D`** (`17`-byte buffer before `0x0001905E`, always 3 chars + `\0` at `@(3, er6)`) and returns `er6 = 0x0001904D`. The hook defensively verifies `er6 == 0x0001904D` (protecting V12 `-Spread Mode-` ROM pointer `0x00010C79` and enum strings), appends `"  \x02\x03\x00"` at `@(3..7, er6)` for Waves `0..3`, and appends `"    \x00"` for Waves `4..16` (clearing any stale glyph in cols `5..6`).
+  5. **Verified ROM Caves (No `0xFF` Cave Exists in `stock_rom.bin`; `0x1728C..0x1767F` Is Live `.bss`):** Longest `0xFF` run outside bootloader is 6 bytes, and the `1,012`-byte `0x00` block at `0x1728C..0x1767F` has 50 live `.bss` RAM references (untouched). Placed hook cleanly inside two permanently-bypassed FX HI08 sender blocks inside `0x13AC2` with **0 external callers** (Reverb `0x13F2C..0x14087`, Dist, EQ, Pan Mod, and `0x00000..0x03FFF` bootloader 100% untouched):
+     - **Hook site (`0x04B8E..0x04B91`):** `bsr 0x00007B6C` → `jsr @0x0001408C` (tail-calling `jmp @0x00007B6C`).
+     - **Cave 1 — Bypassed Chorus/Phaser Sender (`0x13D8A..0x13F2B`, `418` B):** `0x13D8A: bra 0x00013F2C`; **`0x13D8E..0x13ECD` (`320` B)** = 20 × 16-byte 10×8 CGRAM Wave Bitmap Table (`94` B spare).
+     - **Cave 2 — Bypassed Delay Sender (`0x14088..0x141AF`, `296` B):** `0x14088: bra 0x000141B0`; **`0x1408C..0x14175` (`234` B)** = H8/300H Display Trampoline (`58` B spare).
+- **Verification:**
+  - **Bootloader Protection Guardrail:** `PASS` before & after `.syx` round-trip (`0` bytes touched in `0x00000..0x03FFF` outside `0x001B8..0x001B9` & Global LCD).
+  - **Ghidra H8S Disassembly (`H8:BE:32:H8300`):** `0` invalid/undecoded `db` instructions across `0x04B8E`, `0x13D8A`, and `0x14088..0x14175`; all branch targets and stack push/pop depths verified exact.
+  - **Exhaustive H8S Instruction Emulator:** `PASS` across all **6,528** Osc 1/2/3 × Wave `0..16` × PW `0..127` combinations (`1,536` glyph renders + `4,992` wave > 3 clears), all `256` MIDI CCs, non-Synth templates, V12 Spread Mode (`er6 = 0x10C79`), and non-CC control types — 100% exact register & stack preservation.
+  - **Rules Updated:** Documented the controlled surgical display-only H8S hook exception in `docs/RULES.md` Rule #2.
+
+## 0a. v1.4.0 Update (Hardware-Verified on `dev` — Permanent Bootloader Guardrail & Basic Oscillator "Character" Morphs)
 - **Permanent H8S/2320 Bootloader Sector Protection Guardrail (`scripts/build_and_pack.py`, `docs/RULES.md`):**
   - Disassembly-verified flash & RAM layout in `build/stock_rom.bin`:
     - Hardware Flash bootloader sector is **`0x800000..0x803FFF`** (`16 KB`, write-protected by `0x0104A: cmp.l #0x4000, er0`; SysEx `RCVE` flashes `.syx` to `0x804000..0x81B67F` via `0x003E6`).
@@ -144,11 +161,12 @@
 
 ---
 
-## 4. Hardware Verification Gate (`v1.4.0` — Pending Physical Test on `dev`)
-- **Test Artifact to Flash:** **`dist/xstation_xos_v1.4.0.syx`** (Grand Checksum **`0x0393E8B06`**, SysEx tag **`00 0c 00 00 00`** → flash screen **`RCVE 1.4.00`**, Global screen **`XStation XOS` / `1.4.0`**).
+## 4. Hardware Verification Gate (`v1.4.1` — Pending Physical Test on `dev`)
+- **Test Artifact to Flash:** **`dist/xstation_xos_v1.4.1.syx`** (Grand Checksum **`0x03918FB27`**, SysEx tag **`00 0c 01 00 00`** → flash screen **`RCVE 1.4.01`**, Global screen **`XStation XOS` / `1.4.1`**).
 - **Hardware Checklist before merging to `main`:**
-  1. Flash `dist/xstation_xos_v1.4.0.syx` and verify `RCVE 1.4.00` + `XStation XOS` / `1.4.0`.
-  2. Wave 0 (`SINE`): verify `PW = 0` is clean pure sine; sweeping `PW` toward `-63` or `+63` smoothly folds crests/troughs inward with zero clicks/clipping.
-  3. Wave 1 (`TRIANGLE`): verify `PW = 0` is pure triangle and `PW = ±63` tilts cleanly toward sawtooth.
-  4. Wave 2 (`SAWTOOTH`): verify `PW = 0` is pure sawtooth and `PW = ±63` smoothly bows/warms the ramp into a sharkfin/parabolic morph (distinct timbral asymmetry through Filter Overdrive / Tube Distortion).
+  1. Flash `dist/xstation_xos_v1.4.1.syx` and verify `RCVE 1.4.01` + `XStation XOS` / `1.4.1`.
+  2. Select Osc 1, 2, or 3 with **Wave 0 (Sine), Wave 1 (Tri), Wave 2 (Saw), or Wave 3 (Pulse)** and sweep the **PW / Character** knob from `-64` through `+0` to `+63`: confirm the 10×8 wave-shape glyph appears cleanly 2 spaces right of the numeric value (`+32  ██`), morphs smoothly through all 5 stages, and causes zero Line 2 corruption/flicker.
+  3. Switch Osc Wave to **Noise / SSAW7 / Virus / WT** (Wave `>= 4`) and turn PW: confirm no glyph appears (and no stale glyph remains).
+  4. Turn other bipolar knobs (e.g., Osc Detune, Semi, Balance) and **PAN Mod Rate = 0 (`  0-Spread Mode-`)**: confirm zero glyph interference and normal display.
+  5. Confirm Distortion (`Dist Mix`, `Dst Type`, `Dst Level`), EQ, and Pan Mod audio/controls remain 100% unaffected by the bypassed Chorus/Delay cave reuse.
 - **Last Hardware-Verified Release (`main`):** `v1.3.1` (`dist/xstation_xos_v1.3.1.syx`, Grand Checksum `0x0392F0143`).

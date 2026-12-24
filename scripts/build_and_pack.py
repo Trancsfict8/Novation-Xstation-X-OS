@@ -217,6 +217,441 @@ def apply_spread_lcd_hook(rom: bytearray) -> None:
     print("Applied V12 display-only H8S '-Spread Mode-' LCD hook (0x04B6A -> 0x10C02/10C44/10C79)")
 
 
+# Display-only H8S/2320 UI hook (v1.4.1): Dynamic 10x8 CGRAM wave-shape glyph next to Osc 1/2/3 Character (PW)
+# Uses permanently bypassed Chorus/Phaser (0x13D8A..0x13F2B) and Delay (0x14088..0x141AF) HI08 sender caves
+# (zero external callers; Reverb 0x13F2C..0x14087, Dist, EQ, Pan Mod, and 0x00000..0x03FFF bootloader untouched).
+WAVE_GLYPH_HOOK_ADDR = 0x04B8E
+WAVE_GLYPH_CHORUS_CAVE = 0x13D8A
+WAVE_GLYPH_CHORUS_END = 0x13F2C
+WAVE_GLYPH_TABLE_ADDR = 0x13D8E   # 20 frames x 16 bytes = 320 bytes (0x13D8E..0x13ECD)
+WAVE_GLYPH_DELAY_CAVE = 0x14088
+WAVE_GLYPH_DELAY_END = 0x141B0
+WAVE_GLYPH_CODE_ADDR = 0x1408C    # H8S trampoline (max 292 bytes: 0x1408C..0x141AF)
+
+# 20 frames (4 waves x 5 stages) x 8 rows x 10 cols:
+# Left 5 cols -> HD44780 CGRAM slot 0x02 (bytes 0..7); Right 5 cols -> CGRAM slot 0x03 (bytes 8..15).
+WAVE_GLYPH_FRAMES: list[tuple[str, str, list[str]]] = [
+    # Wave 0: Sine (symmetric wavefold on |PW|)
+    ("W0 Sine", "S0 Deep Fold (-64..-49)", [
+        ".#.#......",
+        "#...#.....",
+        "#.#.#.....",
+        "....#.....",
+        ".....#....",
+        ".....#.#.#",
+        ".....#...#",
+        "......#.#.",
+    ]),
+    ("W0 Sine", "S1 Mild Fold (-48..-17)", [
+        ".#.#......",
+        "#.#.#.....",
+        "#...#.....",
+        "#...#.....",
+        ".....#...#",
+        ".....#...#",
+        ".....#.#.#",
+        "......#.#.",
+    ]),
+    ("W0 Sine", "S2 Pure Sine (-16..+15)", [
+        "..#.......",
+        ".#.#......",
+        "#...#.....",
+        "#...#.....",
+        ".....#...#",
+        ".....#...#",
+        "......#.#.",
+        ".......#..",
+    ]),
+    ("W0 Sine", "S3 Mild Fold (+16..+47)", [
+        ".#.#......",
+        "#.#.#.....",
+        "#...#.....",
+        "#...#.....",
+        ".....#...#",
+        ".....#...#",
+        ".....#.#.#",
+        "......#.#.",
+    ]),
+    ("W0 Sine", "S4 Deep Fold (+48..+63)", [
+        ".#.#......",
+        "#...#.....",
+        "#.#.#.....",
+        "....#.....",
+        ".....#....",
+        ".....#.#.#",
+        ".....#...#",
+        "......#.#.",
+    ]),
+    # Wave 1: Triangle (left-skewed saw -> symmetric tri -> right-skewed saw)
+    ("W1 Tri", "S0 Left Saw (-64..-49)", [
+        ".#........",
+        ".##.......",
+        "#..#......",
+        "#...#.....",
+        "#....#....",
+        "#.....#...",
+        "#......#..",
+        "#.......##",
+    ]),
+    ("W1 Tri", "S1 Left Tilt (-48..-17)", [
+        "..#.......",
+        "..##......",
+        ".#..#.....",
+        ".#...#....",
+        "#.....#...",
+        "#......#..",
+        "#.......#.",
+        "#........#",
+    ]),
+    ("W1 Tri", "S2 Pure Tri (-16..+15)", [
+        "....##....",
+        "...#..#...",
+        "...#..#...",
+        "..#....#..",
+        "..#....#..",
+        ".#......#.",
+        ".#......#.",
+        "#........#",
+    ]),
+    ("W1 Tri", "S3 Right Tilt (+16..+47)", [
+        ".......#..",
+        "......##..",
+        ".....#..#.",
+        "....#...#.",
+        "...#.....#",
+        "..#......#",
+        ".#.......#",
+        "#........#",
+    ]),
+    ("W1 Tri", "S4 Right Saw (+48..+63)", [
+        "........#.",
+        ".......##.",
+        "......#..#",
+        ".....#...#",
+        "....#....#",
+        "...#.....#",
+        "..#......#",
+        "##.......#",
+    ]),
+    # Wave 2: Saw (concave bow -> straight saw -> convex sharkfin)
+    ("W2 Saw", "S0 Full Concave (-64..-49)", [
+        "........##",
+        "........##",
+        ".......#.#",
+        ".......#.#",
+        "......#..#",
+        ".....#...#",
+        "...##....#",
+        "###......#",
+    ]),
+    ("W2 Saw", "S1 Mild Concave (-48..-17)", [
+        "........##",
+        ".......#.#",
+        "......#..#",
+        "......#..#",
+        ".....#...#",
+        "...##....#",
+        ".##......#",
+        "#........#",
+    ]),
+    ("W2 Saw", "S2 Straight Saw (-16..+15)", [
+        "........##",
+        ".......#.#",
+        "......#..#",
+        ".....#...#",
+        "....#....#",
+        "...#.....#",
+        "..#......#",
+        "##.......#",
+    ]),
+    ("W2 Saw", "S3 Mild Convex (+16..+47)", [
+        "......####",
+        "....##...#",
+        "...#.....#",
+        "..#......#",
+        ".#.......#",
+        ".#.......#",
+        "#........#",
+        "#........#",
+    ]),
+    ("W2 Saw", "S4 Full Sharkfin (+48..+63)", [
+        "...#######",
+        "..#......#",
+        ".#.......#",
+        ".#.......#",
+        "#........#",
+        "#........#",
+        "#........#",
+        "#........#",
+    ]),
+    # Wave 3: Pulse (15% narrow -> 30% -> 50% square -> 70% -> 85% wide)
+    ("W3 Pulse", "S0 Narrow 15% (-64..-49)", [
+        "##........",
+        "##........",
+        "##........",
+        "##........",
+        "##........",
+        "##........",
+        "##........",
+        "#.########",
+    ]),
+    ("W3 Pulse", "S1 30% Pulse (-48..-17)", [
+        "###.......",
+        "#.#.......",
+        "#.#.......",
+        "#.#.......",
+        "#.#.......",
+        "#.#.......",
+        "#.#.......",
+        "#..#######",
+    ]),
+    ("W3 Pulse", "S2 50% Square (-16..+15)", [
+        "#####.....",
+        "#...#.....",
+        "#...#.....",
+        "#...#.....",
+        "#...#.....",
+        "#...#.....",
+        "#...#.....",
+        "#....#####",
+    ]),
+    ("W3 Pulse", "S3 70% Pulse (+16..+47)", [
+        "#######...",
+        "#.....#...",
+        "#.....#...",
+        "#.....#...",
+        "#.....#...",
+        "#.....#...",
+        "#.....#...",
+        "#......###",
+    ]),
+    ("W3 Pulse", "S4 Wide 85% (+48..+63)", [
+        "#########.",
+        "#.......#.",
+        "#.......#.",
+        "#.......#.",
+        "#.......#.",
+        "#.......#.",
+        "#.......#.",
+        "#........#",
+    ]),
+]
+
+
+def encode_wave_glyph_table() -> bytes:
+    """Encode all 20 10x8 wave-shape frames into 320 bytes (20 x 16 bytes for CGRAM 0x02 & 0x03)."""
+    assert len(WAVE_GLYPH_FRAMES) == 20
+    out = bytearray()
+    for wave_name, stage_name, rows in WAVE_GLYPH_FRAMES:
+        assert len(rows) == 8, f"{wave_name} {stage_name}: expected 8 rows"
+        left = bytearray()
+        right = bytearray()
+        for row in rows:
+            assert len(row) == 10 and set(row) <= {"#", "."}, f"{wave_name} {stage_name}: invalid row {row!r}"
+            lb = 0
+            rb = 0
+            for c in range(5):
+                lb = (lb << 1) | (1 if row[c] == "#" else 0)
+                rb = (rb << 1) | (1 if row[c + 5] == "#" else 0)
+            left.append(lb)
+            right.append(rb)
+        out.extend(left)
+        out.extend(right)
+    assert len(out) == 320
+    return bytes(out)
+
+
+def format_wave_glyph_preview() -> str:
+    """Render an ASCII preview grid of all 20 10x8 CGRAM wave glyphs."""
+    lines: list[str] = []
+    for w_idx in range(4):
+        chunk = WAVE_GLYPH_FRAMES[w_idx * 5 : (w_idx + 1) * 5]
+        lines.append(f"=== {chunk[0][0]} ===")
+        lines.append("  ".join(f"{stage[:13]:<13}" for _, stage, _ in chunk))
+        for r in range(8):
+            lines.append("  ".join(f"{rows[r][:5]}|{rows[r][5:]}  " for _, _, rows in chunk))
+        lines.append("")
+    return "\n".join(lines)
+
+
+def build_wave_glyph_trampoline(base_addr: int, table_addr: int) -> bytes:
+    """Assemble the H8/300H wave-glyph LCD display trampoline at base_addr (pure H8/300H opcodes)."""
+    buf = bytearray()
+    labels: dict[str, int] = {}
+    fixups: list[tuple[int, str, int]] = []  # (offset, label, width: 1=d:8, 2=d:16)
+
+    def emit(*bs: int) -> None:
+        buf.extend(bs)
+
+    def mark(name: str) -> None:
+        labels[name] = len(buf)
+
+    def bcc16(cond_hi: int, target: str) -> None:
+        emit(0x58, cond_hi)
+        fixups.append((len(buf), target, 2))
+        emit(0x00, 0x00)
+
+    def bcc8(op: int, target: str) -> None:
+        emit(op)
+        fixups.append((len(buf), target, 1))
+        emit(0x00)
+
+    # Fast pass-through guard: Synth Mode (@0x0001D288 == 0x29)
+    emit(0x01, 0x00, 0x6D, 0xF0)                          # push.l er0
+    emit(0x6A, 0x28, 0x00, 0x01, 0xD2, 0x88)              # mov.b  @0x0001D288, r0l
+    emit(0xA8, 0x29)                                      # cmp.b  #0x29, r0l
+    bcc16(0x60, "pass0")                                  # bne    pass0
+
+    # Defensive RAM buffer guard (er6 == 0x0001904D from 0x06CD2) & MIDI CC control check
+    emit(0x01, 0x00, 0x6D, 0xF1)                          # push.l er1
+    emit(0x7A, 0x26, 0x00, 0x01, 0x90, 0x4D)              # cmp.l  #0x0001904D, er6
+    bcc16(0x60, "pass1")                                  # bne    pass1
+    emit(0x01, 0x00, 0x6B, 0x21, 0x00, 0x01, 0xD2, 0x8C)  # mov.l  @0x0001D28C, er1
+    emit(0x6E, 0x18, 0x00, 0x10)                          # mov.b  @(0x10, er1), r0l
+    emit(0xA8, 0x01)                                      # cmp.b  #0x01, r0l (MIDI CC)
+    bcc16(0x60, "pass1")                                  # bne    pass1
+
+    # Exact Osc 1/2/3 Character (PW) filter: CC in {45=0x2D, 53=0x35, 61=0x3D} -> osc_idx in {0,1,2}
+    emit(0x6E, 0x18, 0x00, 0x17)                          # mov.b  @(0x17, er1), r0l
+    emit(0x88, 0xD3)                                      # add.b  #0xD3, r0l  (CC - 0x2D)
+    emit(0x0C, 0x80)                                      # mov.b  r0l, r0h
+    emit(0xE0, 0x07)                                      # and.b  #0x07, r0h
+    bcc16(0x60, "pass1")                                  # bne    pass1
+    emit(0x11, 0x08)                                      # shlr.b r0l
+    emit(0x11, 0x08)                                      # shlr.b r0l
+    emit(0x11, 0x08)                                      # shlr.b r0l
+    emit(0xA8, 0x02)                                      # cmp.b  #0x02, r0l
+    bcc16(0x20, "pass1")                                  # bhi    pass1
+
+    # Load active oscillator waveform from Synth Patch RAM 0x000185F6[osc_idx] (0=Sine..3=Pulse)
+    emit(0x17, 0x50)                                      # extu.w r0
+    emit(0x17, 0x70)                                      # extu.l er0
+    emit(0x78, 0x00, 0x6A, 0x20, 0x00, 0x01, 0x85, 0xF6)  # mov.b  @(0x000185F6, er0), r0h
+    emit(0xA0, 0x03)                                      # cmp.b  #0x03, r0h
+    bcc16(0x20, "clear_glyph")                            # bhi    clear_glyph (wave > 3)
+
+    # Map raw Character value @(0x19, er1) (0..127) -> 5 stages: (val + 16) >> 5 in 0..4
+    emit(0x6E, 0x18, 0x00, 0x19)                          # mov.b  @(0x19, er1), r0l
+    emit(0xE8, 0x7F)                                      # and.b  #0x7F, r0l
+    emit(0x88, 0x10)                                      # add.b  #0x10, r0l
+    emit(0x11, 0x08)                                      # shlr.b r0l
+    emit(0x11, 0x08)                                      # shlr.b r0l
+    emit(0x11, 0x08)                                      # shlr.b r0l
+    emit(0x11, 0x08)                                      # shlr.b r0l
+    emit(0x11, 0x08)                                      # shlr.b r0l
+
+    # frame_idx = wave * 5 + stage (0..19); er0 = table_addr + (frame_idx << 4)
+    emit(0x0C, 0x09)                                      # mov.b  r0h, r1l
+    emit(0x10, 0x00)                                      # shll.b r0h
+    emit(0x10, 0x00)                                      # shll.b r0h
+    emit(0x08, 0x90)                                      # add.b  r1l, r0h
+    emit(0x08, 0x08)                                      # add.b  r0h, r0l
+    emit(0x17, 0x50)                                      # extu.w r0
+    emit(0x10, 0x10)                                      # shll.w r0
+    emit(0x10, 0x10)                                      # shll.w r0
+    emit(0x10, 0x10)                                      # shll.w r0
+    emit(0x10, 0x10)                                      # shll.w r0
+    emit(0x17, 0x70)                                      # extu.l er0
+    emit(0x7A, 0x10, *table_addr.to_bytes(4, "big"))      # add.l  #table_addr, er0
+
+    # Stream 16 bytes to HD44780 CGRAM slots 0x02 & 0x03 (offset 0x10..0x1F) and restore DDRAM
+    emit(0x01, 0x00, 0x6D, 0xF6)                          # push.l er6
+    emit(0xFE, 0x10)                                      # mov.b  #0x10, r6l  (CGRAM slot 0x02)
+    emit(0x5E, 0x00, 0x07, 0x4A)                          # jsr    @0x0000074A (lcd_set_cgram_addr)
+    emit(0xF9, 0x10)                                      # mov.b  #0x10, r1l  (16 bytes)
+    mark("cgram_loop")
+    emit(0x6C, 0x0E)                                      # mov.b  @er0+, r6l
+    emit(0x5E, 0x00, 0x07, 0x52)                          # jsr    @0x00000752 (lcd_write_cgram_data)
+    emit(0x1A, 0x09)                                      # dec.b  r1l
+    bcc8(0x46, "cgram_loop")                              # bne    cgram_loop
+    emit(0x5E, 0x00, 0x6E, 0x60)                          # jsr    @0x00006E60 (restore DDRAM Line 2 Col 0)
+    emit(0x01, 0x00, 0x6D, 0x76)                          # pop.l  er6
+
+    # Append "  \x02\x03\x00" to 0x0001904D[3..7] (immediately after 3-char right-justified number)
+    emit(0xF8, 0x20)                                      # mov.b  #0x20, r0l
+    emit(0x6E, 0xE8, 0x00, 0x03)                          # mov.b  r0l, @(0x03, er6)
+    emit(0x6E, 0xE8, 0x00, 0x04)                          # mov.b  r0l, @(0x04, er6)
+    emit(0xF8, 0x02)                                      # mov.b  #0x02, r0l
+    emit(0x6E, 0xE8, 0x00, 0x05)                          # mov.b  r0l, @(0x05, er6)
+    emit(0xF8, 0x03)                                      # mov.b  #0x03, r0l
+    emit(0x6E, 0xE8, 0x00, 0x06)                          # mov.b  r0l, @(0x06, er6)
+    emit(0xF8, 0x00)                                      # mov.b  #0x00, r0l
+    emit(0x6E, 0xE8, 0x00, 0x07)                          # mov.b  r0l, @(0x07, er6)
+    bcc8(0x40, "pass1")                                   # bra    pass1
+
+    # Wave > 3: append "    \x00" at [3..7] so cols 5..6 never retain a stale glyph
+    mark("clear_glyph")
+    emit(0xF8, 0x20)                                      # mov.b  #0x20, r0l
+    emit(0x6E, 0xE8, 0x00, 0x03)                          # mov.b  r0l, @(0x03, er6)
+    emit(0x6E, 0xE8, 0x00, 0x04)                          # mov.b  r0l, @(0x04, er6)
+    emit(0x6E, 0xE8, 0x00, 0x05)                          # mov.b  r0l, @(0x05, er6)
+    emit(0x6E, 0xE8, 0x00, 0x06)                          # mov.b  r0l, @(0x06, er6)
+    emit(0xF8, 0x00)                                      # mov.b  #0x00, r0l
+    emit(0x6E, 0xE8, 0x00, 0x07)                          # mov.b  r0l, @(0x07, er6)
+
+    mark("pass1")
+    emit(0x01, 0x00, 0x6D, 0x71)                          # pop.l  er1
+    mark("pass0")
+    emit(0x01, 0x00, 0x6D, 0x70)                          # pop.l  er0
+    emit(0x5A, 0x00, 0x7B, 0x6C)                          # jmp    @0x00007B6C
+
+    # Resolve branch displacements
+    for off, name, width in fixups:
+        disp = labels[name] - (off + width)
+        if width == 1:
+            assert -128 <= disp <= 127 and (disp & 1) == 0, f"d:8 overflow for {name}: {disp}"
+            buf[off] = disp & 0xFF
+        else:
+            assert -32768 <= disp <= 32767 and (disp & 1) == 0, f"d:16 overflow for {name}: {disp}"
+            buf[off : off + 2] = disp.to_bytes(2, "big", signed=True)
+
+    assert base_addr >= BOOTLOADER_SECTOR_END
+    return bytes(buf)
+
+
+def apply_wave_glyph_lcd_hook(rom: bytearray) -> None:
+    """Apply display-only H8S 10x8 CGRAM wave-shape glyph hook for Osc 1/2/3 Character (PW)."""
+    # Strict stock-ROM assertions before touching a single byte
+    assert bytes(rom[WAVE_GLYPH_HOOK_ADDR : WAVE_GLYPH_HOOK_ADDR + 4]) == bytes([0x5C, 0x00, 0x2F, 0xDA]), (
+        "Unexpected stock opcode at 0x04B8E (expected bsr 0x00007B6C)"
+    )
+    assert bytes(rom[WAVE_GLYPH_CHORUS_CAVE : WAVE_GLYPH_CHORUS_CAVE + 8]) == bytes(
+        [0x78, 0x60, 0x6A, 0x2B, 0x00, 0x00, 0x00, 0x15]
+    ), "Unexpected stock bytes at bypassed Chorus/Phaser cave 0x13D8A"
+    assert bytes(rom[WAVE_GLYPH_DELAY_CAVE : WAVE_GLYPH_DELAY_CAVE + 8]) == bytes(
+        [0x6A, 0x28, 0x00, 0x01, 0x7A, 0xB9, 0x47, 0x30]
+    ), "Unexpected stock bytes at bypassed Delay cave 0x14088"
+
+    table = encode_wave_glyph_table()
+    trampoline = build_wave_glyph_trampoline(WAVE_GLYPH_CODE_ADDR, WAVE_GLYPH_TABLE_ADDR)
+
+    assert WAVE_GLYPH_TABLE_ADDR + len(table) <= WAVE_GLYPH_CHORUS_END, (
+        f"Wave glyph table ({len(table)} B) overflows Chorus cave"
+    )
+    assert WAVE_GLYPH_CODE_ADDR + len(trampoline) <= WAVE_GLYPH_DELAY_END, (
+        f"Wave glyph trampoline ({len(trampoline)} B) overflows Delay cave"
+    )
+
+    # Cave 1 (0x13D8A): bra 0x00013F2C (skip bypassed Chorus sender) + 320-byte CGRAM bitmap table
+    chorus_disp = WAVE_GLYPH_CHORUS_END - (WAVE_GLYPH_CHORUS_CAVE + 4)
+    rom[WAVE_GLYPH_CHORUS_CAVE : WAVE_GLYPH_CHORUS_CAVE + 4] = bytes([0x58, 0x00]) + chorus_disp.to_bytes(2, "big")
+    rom[WAVE_GLYPH_TABLE_ADDR : WAVE_GLYPH_TABLE_ADDR + len(table)] = table
+
+    # Cave 2 (0x14088): bra 0x000141B0 (skip bypassed Delay sender) + H8S display trampoline
+    delay_disp = WAVE_GLYPH_DELAY_END - (WAVE_GLYPH_DELAY_CAVE + 4)
+    rom[WAVE_GLYPH_DELAY_CAVE : WAVE_GLYPH_DELAY_CAVE + 4] = bytes([0x58, 0x00]) + delay_disp.to_bytes(2, "big")
+    rom[WAVE_GLYPH_CODE_ADDR : WAVE_GLYPH_CODE_ADDR + len(trampoline)] = trampoline
+
+    # Hook site (0x04B8E): jsr @0x0001408C (tail-calls 0x00007B6C)
+    rom[WAVE_GLYPH_HOOK_ADDR : WAVE_GLYPH_HOOK_ADDR + 4] = bytes([0x5E]) + WAVE_GLYPH_CODE_ADDR.to_bytes(3, "big")
+
+    print(
+        f"Applied display-only H8S Osc Character 10x8 CGRAM wave-glyph hook "
+        f"(0x{WAVE_GLYPH_HOOK_ADDR:05X} -> code 0x{WAVE_GLYPH_CODE_ADDR:05X} [{len(trampoline)} B], "
+        f"table 0x{WAVE_GLYPH_TABLE_ADDR:05X} [{len(table)} B])"
+    )
+
+
 def verify_with_ghidra(le24_bin: Path, out_asm: Path, ghidra_bat: Path) -> None:
     if not ghidra_bat.exists():
         raise FileNotFoundError(f"Ghidra analyzeHeadless not found at {ghidra_bat}")
@@ -254,6 +689,7 @@ def main() -> None:
     parser.add_argument("--version-file", type=Path, default=Path("VERSION"))
     parser.add_argument("-o", "--output", type=Path, default=Path("dist/xstation_helloworld.syx"))
     parser.add_argument("--verify-ghidra", action="store_true", help="Run Ghidra Headless round-trip disassembly check")
+    parser.add_argument("--preview-glyphs", action="store_true", help="Print ASCII preview of all 20 10x8 CGRAM wave glyphs")
     args = parser.parse_args()
 
     build_dir = Path("build")
@@ -310,6 +746,9 @@ def main() -> None:
     if n_overrides:
         print(f"Applied {n_overrides} safe in-place LCD string override(s) from {args.lcd_overrides}")
     apply_spread_lcd_hook(rom)
+    apply_wave_glyph_lcd_hook(rom)
+    if args.preview_glyphs:
+        print(format_wave_glyph_preview())
 
     # Hard bootloader protection guardrail before writing or repacking .syx
     verify_bootloader_protection(rom, stock_rom, version_tag[1:3])

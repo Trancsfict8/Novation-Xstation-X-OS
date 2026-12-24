@@ -12,9 +12,16 @@ This document defines the mandatory engineering invariants and release workflow 
      - Inside `stock_rom.bin` (copied to External SRAM `0xA00000` and remapped to `0x000000` on normal boot), the embedded bootloader, exception vectors (`vec[0]` Reset = `0x00000292`), remap entry (`0x00180: jmp @0x00000310`), 40-byte boot magic (`0x00190..0x001B7`, verified byte-for-byte at `0x00324..0x00340` against Flash `0x804190`), `RCVE` SysEx/USB flasher, `0x0102C` flash page programmer, and core ISRs occupy **`0x00000..0x01BF9`** (ending immediately before Main OS entry `0x00001BFA`), and the bootloader also calls `0x0313C` inside the `16 KB` sector mirror (`0x00000..0x03FFF`).
    - **Invariant:** Every byte in **`0x00000..0x001B7`**, **`0x001BA..0x01BF9`**, **`0x01BFA..0x03501`**, `0x0350E`, and **`0x0351A..0x03FFF`** MUST remain **100% byte-for-byte identical** to `build/stock_rom.bin`. The ONLY authorized edits below `0x04000` are the 2-byte `VERSION` slot **`0x001B8..0x001B9`** (outside the 40-byte boot magic) and the Global OS Screen ASCII strings at `0x03502..0x0350D` and `0x0350F..0x03519`.
    - Enforced permanently by `verify_bootloader_protection()` in [`scripts/build_and_pack.py`](../scripts/build_and_pack.py), which aborts the build immediately on any single-byte mismatch before and after `.syx` repacking.
-2. **Zero-H8S-Executable-Code-Patch Invariant:**
-   - Never shift H8S ROM offsets or modify stock H8S synthesis/MIDI/UI code paths (the only display-only H8S exception is the verified V12 `-Spread Mode-` LCD hook in dead KS4/KS5 string pockets).
-   - All LCD text edits MUST be in-place, pure-ASCII, length-matched overrides in [`config/lcd_overrides.json`](../config/lcd_overrides.json), validated against stock text and `0x00` null terminators by [`scripts/build_and_pack.py`](../scripts/build_and_pack.py).
+2. **Controlled Surgical Display-Only H8S Hook Policy (No Stock Logic Shifts):**
+   - Never shift H8S ROM offsets or modify stock H8S synthesis/MIDI/flash/bootloader code paths.
+   - All static LCD text edits MUST be in-place, pure-ASCII, length-matched overrides in [`config/lcd_overrides.json`](../config/lcd_overrides.json), validated against stock text and `0x00` null terminators by [`scripts/build_and_pack.py`](../scripts/build_and_pack.py).
+   - **Approved Controlled Exception:** Surgical, **display-only** H8S/2320 UI hooks placed inside verified unused/permanently-bypassed ROM caves (outside `0x00000..0x03FFF`) are permitted **ONLY** when:
+     1. Protected on every build by the `verify_bootloader_protection()` byte-for-byte assertion (`0` bytes touched in the bootloader sector),
+     2. Verified to have zero external callers into reclaimed cave bytes and strict stock-byte assertions before patching, and
+     3. Verified via Ghidra H8S disassembly (`0` invalid/undecoded instructions, exact branch targets, balanced stack push/pop).
+   - Current approved display-only H8S hooks:
+     - **V12 `-Spread Mode-` LCD hook** (`0x04B6A` → dead KS4/KS5 string pockets `0x10C02`/`0x10C44`/`0x10C79`).
+     - **`v1.4.1` Osc Character 10×8 CGRAM wave-shape glyph hook** (`0x04B8E` → bypassed Chorus/Phaser FX sender cave `0x13D8A..0x13F2B` for 320 B bitmap table + bypassed Delay FX sender cave `0x14088..0x141AF` for H8S display trampoline; Reverb/Dist/EQ/Pan Mod senders untouched).
 3. **P-RAM & Silicon Ceilings:**
    - DSP56367 Stage 2 payload MUST stay `<= 3,660` words (`0x0E4C`), respecting the IVT pocket boundaries (`P:$0040..$00FF` and `P:$0100..$0E4B`).
    - Internal X-RAM hard silicon ceiling is `X:$2BFF`; internal Y-RAM ceiling is `Y:$1BFF`.
