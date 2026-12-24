@@ -50,11 +50,13 @@ fx_dist_block:
 fxd_type_ok:
         move    b1,y:<Y_TMP1
 
-        ; 1. Distortion Drive = X_DIST_LVL + X_DIST_MW * Y_SM_MOD_WHEEL -> clamp [0, 1]
+        ; 1. Distortion Drive = X_DIST_LVL + X_DIST_MW * Y_SM_MOD_WHEEL + Y_L3_DIST -> clamp [0, 1]
         move    x:>X_DIST_LVL,a
         move    x:>X_DIST_MW,x0
         move    y:>Y_SM_MOD_WHEEL,y0
         mac     x0,y0,a
+        move    y:<Y_L3_DIST,x0         ; Stage 6 Dest 3 (Dist Drv)
+        add     x0,a
         clr     a       ifmi
         move    a,x0                    ; x0 = d_tgt
 

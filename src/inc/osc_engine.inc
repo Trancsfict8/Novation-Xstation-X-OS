@@ -798,6 +798,7 @@ boot_init_osc_tables:
         move    x0,y:<Y_LFSR_STATE
         move    #>$7fffff,x0
         move    x0,y:>Y_LIM_GAIN
+        move    x0,y:<Y_LFO3_DLY        ; Stage 6 Global LFO 3 instant full-scale (1.0)
 
         ; 2. Copy 7 asymmetric JP-8000 Supersaw detune ratios (P -> Y_SS_RATIOS)
         ;    and 5 TPT EQ constants (P -> X_EQ_CONSTS)

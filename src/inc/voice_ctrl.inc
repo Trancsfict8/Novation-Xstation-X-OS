@@ -69,6 +69,45 @@ cub_pots_end:
 cub_pan_st:
         move    a,y:>Y_PAN_VAL
 
+        ; --- 2b. Stage 6 Global LFO 3 & Pre-Decoded 7-Slot Router (Y:$0034..$003A) ---
+        ; Reuses vc_lfo_step unmodified (all 32 factory shapes; x1=0 guards Cross-LFO FM).
+        move    #>X_LFO3_WAVE,r1
+        move    #<Y_LFO3_PH,r2
+        move    #<Y_LFO3_GATE,r3
+        move    #>X_LFO3_SH,r6
+        move    #<0,x1
+        jsr     <vc_lfo_step            ; a = ±0.5 * X_LFO3_DEPTH
+        move    #<Y_L3_CUT,r2
+        move    #<0,x0
+        rep     #$07
+        move    x0,y:(r2)+              ; Zero all 7 pre-decoded slots (0..6)
+        move    #<Y_L3_CUT,r2
+        move    x:>X_LFO3_DEST,b
+        cmp     #$06,b
+        jgt     <cub_lfo3_dn            ; Safety clamp: ignore dest > 6
+        move    b1,n2
+        cmp     #$05,b
+        jne     <cub_l3_chk_ent
+        ; Dest 5 (Amp Trem): symmetric unclipped a = lfo3 - (depth >> 1) in [-depth, 0]
+        move    x:>X_LFO3_DEPTH,b
+        asr     b
+        sub     b,a
+        jmp     <cub_l3_st
+cub_l3_chk_ent:
+        cmp     #$04,b
+        jne     <cub_l3_st
+        ; Dest 4 (Entropy): analog instability fan-out -> Cut, -Res, Amp sag, opposing Osc1/2 drift
+        asr     #$03,a,a                ; +a >> 3 (±1 oct cutoff drift @ max)
+        move    a,y:<Y_L3_CUT
+        neg     a
+        move    a,y:<Y_L3_RES           ; -a >> 3 (inverted subtle resonance drift)
+        asr     a                       ; -a >> 4 (±3.1% subtle analog level sag)
+        move    a,y:<Y_L3_AMP
+        asr     #$03,a,a                ; a >> 7 (±75c/osc = ±150c opposing pitch drift @ max)
+cub_l3_st:
+        move    a,y:(r2+n2)
+cub_lfo3_dn:
+
         ; --- 3. Two-Tier Dynamic CPU Guard (Tier 1 >83%, Tier 2 >91%) ---
 cub_cpu_guard_chk:
         clr     a
@@ -230,10 +269,17 @@ vc_no_trig:
         jsr     <vc_env_step
         move    a,y:(r4+VY_ENV1_LVL)    ; H8S reads Y:$0087 + v*$15 for voice stealing!
 
-        ; Compute Mono Voice Output Amp Target (Env1 * VoiceLvl)
+        ; Compute Mono Voice Output Amp Target (Env1 * VoiceLvl * Amp Tremolo)
         move    a,x0
         move    x:(r0+VX_VOICE_LVL),y0
         mpy     y0,x0,a
+        move    a,x0
+        move    #>$7fffff,a
+        move    y:<Y_L3_AMP,y0          ; 0 when inactive (exact unity), [-1..0] for Amp Trem / Entropy
+        add     y0,a
+        clr     a ifmi
+        move    a,y0
+        mpy     x0,y0,a
         move    a,x:(r5+VS_AMP_TGT)
 
         ; Compute Stereo Pan Position: Balance + Stock Pan LFO ± Independent Pan Spread
@@ -276,7 +322,8 @@ vc_pan_gains:
         move    a,x:(r5+VS_AMP_R_STEP)
 
         ; Snap completely silent voices to exact 0 so audio block skips them cleanly
-        move    x:(r5+VS_AMP_TGT),a
+        ; Test VY_ENV1_LVL (not VS_AMP_TGT) so 100% Amp Tremolo troughs never wipe Env2/Filter mid-note!
+        move    y:(r4+VY_ENV1_LVL),a
         tst     a
         jne     <vc_env2
         move    x:(r5+VS_AMP_CUR),a
@@ -600,6 +647,16 @@ vc_lfo_step:
         move    x:(r1)+,x0              ; +$03: VX_LFOx_SYNC
         move    x:>X_TEMPO_RATE,y1
         mac     x0,y1,a
+        ; Stage 6 Dest 6 (Cross-LFO FM): LFO 3 -> LFO 1/2 rate (x1==0 skips LFO 3 self-FM!)
+        move    x1,b
+        tst     b
+        jeq     <vls_no_fm
+        move    y:<Y_L3_FM,y0
+        move    a,x0
+        mac     x0,y0,a
+        mac     x0,y0,a                 ; rate *= clamp(1 + 2*Y_L3_FM, 0, 2)
+        clr     a ifmi
+vls_no_fm:
         ; Gate Delay hold: if VY_LFOx_DLY (r2+$02) < 0, freeze phase advance!
         move    y:(r2+$02),b
         tst     b
@@ -892,8 +949,12 @@ vc_calc_filter:
 vcf_qn_ok:
         move    a,x:(r5+VS_FILT_GAIN)
 
-        move    x:(r1)+,x0              ; +$33: VX_FILT_RES (inverted damping)
-        move    x0,y:<Y_TMP6            ; Save raw inverted damping for 12 dB SVF!
+        move    x:(r1)+,a               ; +$33: VX_FILT_RES (inverted damping)
+        move    y:<Y_L3_RES,x0          ; Stage 6 Dest 1 (Flt Res) / Entropy (-a>>3)
+        sub     x0,a
+        clr     a ifmi
+        move    a,x0
+        move    x0,y:<Y_TMP6            ; Save modulated inverted damping for Wide-Open Bypass check!
         move    #>$7fffff,a
         sub     x0,a
         clr     a ifmi
@@ -921,7 +982,10 @@ vcf_bsm_slew:
 vcf_bsm_st:
         move    a,y:(r2+n2)             ; Store smoothed base cutoff
         add     #>$1c0000,a             ; +3.5 octave stock cutoff alignment
-        move    x:(r1)+,x0              ; +$35: VX_FILT_ENV2 (w/ Filter Velocity)
+        move    x:(r1)+,b               ; +$35: VX_FILT_ENV2 (w/ Filter Velocity)
+        move    y:<Y_L3_FENV,x0         ; Stage 6 Dest 2 (Flt Env depth)
+        add     x0,b
+        move    b,x0
         move    y:(r4+VY_ENV2_LVL),y0
         mac     x0,y0,a
         move    x:(r1)+,x0              ; +$36: VX_FILT_LFO2
@@ -939,6 +1003,8 @@ vcf_bsm_st:
         move    x:(r1)+,x0              ; +$3A: VX_FILT_KEYTRK
         move    y:(r4+VY_PORTA_DELTA),y0
         mac     x0,y0,a
+        move    y:<Y_L3_CUT,x0          ; Stage 6 Dest 0 (Flt Cut) / Entropy (+a>>3)
+        add     x0,a
         ; Save (eff_cutoff >> 1) before clamp for exact Wide-Open LP Bypass check (fc == 127)
         tfr     a,b
         asr     b
@@ -1237,6 +1303,15 @@ vco_idx_ok:
         move    x:(r1+$09),x0
         move    y:>Y_SM_BREATH,y0
         mac     x0,y0,a
+        ; Stage 6 Dest 4 (Entropy): opposing Osc 1 (+Y_L3_DETUNE) vs Osc 2 (-Y_L3_DETUNE) drift
+        move    y:<Y_L3_DETUNE,x0
+        move    r6,b
+        move    r5,y0
+        sub     y0,b
+        add     x0,a ifeq
+        cmp     #$08,b
+        sub     x0,a ifeq
+        tst     a
         clr     a ifmi
 
         ; Convert 16-octave pitch -> exact 24-bit phase increment (< 0.1 cent)

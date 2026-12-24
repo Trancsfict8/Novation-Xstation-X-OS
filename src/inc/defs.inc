@@ -209,6 +209,17 @@ X_EQ_BASS       equ     $04f2       ; Synth EQ Bass Level ($C00000..$7E0000, 0=0
 X_EQ_TREBLE     equ     $04f3       ; Synth EQ Treble Level ($C00000..$7E0000, 0=0 dB, 5.6 kHz)
 X_EQ_MID        equ     $04f4       ; Synth EQ Mid Range ($C00000..$7E0000, 0=0 dB, 2.0 kHz)
 X_DIST_MIX      equ     $04fe       ; Repurposed Part 1 Rev Level ($04C2+$3C) -> Parallel Dist Dry/Wet Mix (0..$7F0000)
+; Stage 6 Global LFO 3 Parameter Block in Bypassed Part 1 Reverb X-RAM (X:$0500..$0508)
+; Matches exact 8-word vc_lfo_step layout (+$00..+$07) + Dest (+$08); Stage 6b PHOFF/MODE ready!
+X_LFO3_WAVE     equ     $0500       ; $0499 + (patch[0xAE] & 31) * 4 (H8S Part 1 offset $04C4+$3C)
+X_LFO3_PHOFF    equ     $0501       ; Phase offset (0; reserved for Stage 6b Init Phase)
+X_LFO3_RATE     equ     $0502       ; Free rate (patch[0xAD] via H8S exp LUT, offset $04C6+$3C)
+X_LFO3_SYNC     equ     $0503       ; Tempo sync rate (0)
+X_LFO3_MODE     equ     $0504       ; 0=Bipolar, $400000=Unipolar (reserved for Stage 6b Mode)
+X_LFO3_DELAY    equ     $0505       ; Delay rate (0; Y_LFO3_DLY boot-init $7FFFFF = instant 1.0)
+X_LFO3_DSYNC    equ     $0506       ; Delay sync rate (0)
+X_LFO3_DEPTH    equ     $0507       ; Scale / Depth 0..$7FFE00 (patch[0xAF], offset $04CB+$3C)
+X_LFO3_DEST     equ     $0508       ; Destination 0..6 (patch[0xB4], offset $04CC+$3C)
 X_DIST_TYPE     equ     $050c       ; Repurposed Part 1 Rev Type (ws[7], $0002A0..$000E4E) -> 4-Mode Dist Selector!
 X_PAN_SPREAD    equ     $0519       ; Repurposed Part 1 Delay Width ($04DD+$3C; H8S FX+0x20/patch[0xD8], Init=0) -> Pan Spread (0..$7FFE00)
 X_PAN_RATE      equ     $051a       ; Synth Pan Mod Rate (free; 0 when Rate==0 or Sync!=Off)
@@ -401,11 +412,12 @@ VS_LFO2_SH      equ     $3f         ; Per-voice LFO 2 latched S&H value
 
 ; X:$2200..$2204: Boot-initialized 3-Band TPT EQ constants (0-wait X-RAM for parallel moves!)
 X_EQ_CONSTS     equ     $2200       ; [G_lo, G_hi, a1, a2, a3] (X:$2200..$2204)
+X_LFO3_SH       equ     $2205       ; Global LFO 3 latched S&H value (0-wait X-RAM)
 ; Dedicated 7-Saw Supersaw phase + HPF state: X:$2210 + v*$10 (8 voices x 16 = 128w: $2210..$228F)
 ;   +$00..+$06 = Osc 1 PH0..6, +$07 = Osc 1 HPF; +$08..+$0E = Osc 2 PH0..6, +$0F = Osc 2 HPF
 X_SS_PH_BASE    equ     $2210
 X_SS_PH_STRIDE  equ     $0010
-; X:$2290..$2BFF (2,416 words) free internal X-RAM (+ 11w at $2205..$220F)
+; X:$2290..$2BFF (2,416 words) free internal X-RAM (+ 10w at $2206..$220F)
 
 ; External 256K SRAM (X:$040000..$07FFFF):
 X_WT_BASE       equ     $040000     ; 5 Morphing Spectral Wavetables x 4 frames x 256 ($040000..$0413FF)
@@ -448,6 +460,20 @@ Y_ISR_SAVE_R0   equ     $0027
 Y_ISR_SAVE_M0   equ     $0028
 Y_DAX_PTR       equ     $0029       ; Running Y-RAM ptr into active TX1 half for DAX S/PDIF
 Y_BLK_PEAK      equ     $002a       ; Peak |sample| in current 16-sample block (for LEDs)
+
+; Stage 6 Global LFO 3 State & Pre-Decoded 7-Slot Dest Router in Zero-Page Y-RAM (Y:$0030..$003A)
+; Verified 0 H8S hits in Y:$0030..$003F! Enables 1-word/1-cycle `y:<...` across all 7 targets.
+Y_LFO3_PH       equ     $0030       ; Global LFO 3 24-bit phase accumulator
+Y_LFO3_PREV     equ     $0031       ; Global LFO 3 Smooth Random prev_rand
+Y_LFO3_DLY      equ     $0032       ; Global LFO 3 delay/fade (boot-init $7FFFFF = instant 1.0)
+Y_LFO3_GATE     equ     $0033       ; Always 0 (dummy VY_GATE_FLAGS ptr for vc_lfo_step)
+Y_L3_CUT        equ     $0034       ; Dest 0: Flt Cut (+ Entropy +a>>3)
+Y_L3_RES        equ     $0035       ; Dest 1: Flt Res (+ Entropy -a>>3)
+Y_L3_FENV       equ     $0036       ; Dest 2: Flt Env 2 -> Cutoff Depth
+Y_L3_DIST       equ     $0037       ; Dest 3: Distortion Drive
+Y_L3_DETUNE     equ     $0038       ; Dest 4: Entropy opposing Osc 1 (+val) / Osc 2 (-val) drift
+Y_L3_AMP        equ     $0039       ; Dest 5: Amp Tremolo (+ Entropy a>>4)
+Y_L3_FM         equ     $003a       ; Dest 6: Cross-LFO FM (LFO 3 -> LFO 1 & 2 Rate)
 
 ; Clean-room private Y-RAM tables & smoothed master volume ramps (Y:$0530 .. Y:$055F)
 Y_SS_RATIOS     equ     $0530       ; 7 asymmetric JP-8000 Supersaw detune ratios (Y:$0530..$0536)
