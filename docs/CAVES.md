@@ -33,7 +33,7 @@ Single source of truth for all custom H8S/2320 ROM caves, hook sites, HD44780 CG
 | `0x0BA9A..0x0BA9D` | `5C 00 FD D0` (`bsr 0x0B86E`) | `5E 00 AA 18` (`jsr @0x0AA18`) | `S5_CompMega` | Stage 5 (`v1.4.7`) | Synth Mode FX Select Up/Down toggles `4 ↔ 5` (Distortion ↔ EQ); non-Synth calls stock `0x0B86E` |
 | `0x0D85F` | `0E` (`14` pages) | `10` (`16` pages) | — | Stage 6b (`v1.4.9`) | Append virtual Pages 14 & 15 (`LFO 3 Unipolar` / `LFO 3 Init Phase`) to `MenuBtn 3` LFO Edit |
 | `0x0D954..0x0D957` | `5E 00 49 64` (`jsr @0x04964`) | `5A 01 29 04` (`jmp @0x12904`) | `S6b_Osc3Cave_Menu3` | Stage 6b (`v1.4.9`) | `MenuBtn` `on_enter` intercept: Pages 14/15 render cleanly without stock flicker (`!=3` or `<14` → stock) |
-| `0x0DA1A..0x0DA21` | `F8 01 6A A8 00 01 D3 03` | `5A 01 2F 68 00 00 00 00` (`jmp @0x12F68; 2×nop`) | `S6_Env2Cave_RateEnc` | Stage 6b (`v1.4.9`) | `MenuBtn` encoder edit intercept: Page 14 `patch[0xB5]` bit 0 / Page 15 `patch[0xB6]` `0..127` + HI08 stream |
+| `0x0DA1A..0x0DA21` | `F8 01 6A A8 00 01 D3 03` | `5A 01 2F 68 00 00 00 00` (`jmp @0x12F68; 2×nop`) | `S6_Env2Cave_RateEnc` | Stage 6b (`v1.4.9`) | `MenuBtn` encoder edit intercept: Page 14 `patch[0xB5]` bit 0 / Page 15 `patch[0xBC]` `0..127` + HI08 stream |
 | `0x0DA60..0x0DA65` | `4B 14 0C 6E 1A 0E` (clamp) | `5A 01 28 C6 00 00` (`jmp @0x128C6; nop`) | `S6b_Osc3Cave_Menu3` | Stage 6b (`v1.4.9`) | `MenuBtn 3` page wrap-around (`15 → 0` & `0 → 15`); all other menus (`@0x1F294 != 3`) stay stock clamp |
 | `0x0DA72..0x0DA75` | `5E 00 49 B2` (`jsr @0x049B2`) | `5E 01 29 26` (`jsr @0x12926`) | `S6b_Osc3Cave_Menu3` | Stage 6b (`v1.4.9`) | `MenuBtn` Page Up/Down redraw intercept: Pages 14/15 render LFO 3 Unipolar/Init Phase (`<14`/`!=3` → stock) |
 | `0x11B4C..0x11B4F` | Stock WT uploader entry | `58 00 00 9E` (`bra 0x11BEE`) | — | Stage 1/2 (`v1.4.3`) | Skip bypassed 9-block Flash WT boot uploader (`C5`) |
@@ -161,3 +161,21 @@ Single source of truth for all custom H8S/2320 ROM caves, hook sites, HD44780 CG
 ### Verified Free H8S SRAM Reserve
 - **Internal RAM (`0x00FFF40C..0x00FFF5FF`, `~500 B` safe):** Zero-initialized at boot (`0x01BFA..0x01C0C`), supports 4-byte 16-bit short absolute addressing (`@0xFFF4xx:16`), sits above highest static internal-RAM variable (`0xFFF406..0xFFF407`) and `> 1.5 KB` below stack base `er7 = 0x00FFFC00`.
 - **External SRAM (`0x00017C06..0x00017C8D`, `136 B`):** Permanently freed when dead Delay table builder `C8` (`0x14EFA`) was disabled at `0x14EB8` (not boot-zeroed; 24-bit addressing).
+
+---
+
+## 6. Custom Native Patch Bytes (`0x00..0xDC`, Flash-Saved @ `0x18576`) & Blacklist
+
+| Patch Offset | H8S SRAM | Status / Owner | Assignment / Stock Role |
+|---|---|---|---|
+| `patch[0xAD]` | `0x18623` | **Used — Stage 6** | LFO 3 Rate (`0..127`) → `X_LFO3_RATE` (`X:$0502`) |
+| `patch[0xAE]` | `0x18624` | **Used — Stage 6** | LFO 3 Wave (`0..31`) → `X_LFO3_WAVE` (`X:$0500`) |
+| `patch[0xAF]` | `0x18625` | **Used — Stage 6** | LFO 3 Depth (`0..127`) → `X_LFO3_DEPTH` (`X:$0507`) |
+| `patch[0xB4]` | `0x1862A` | **Used — Stage 6** | LFO 3 Dest (`0..6`) → `X_LFO3_DEST` (`X:$0508`; copied to unused `0x17AAA`, old reader `0x14310` dead/`C12`) |
+| `patch[0xB5]` | `0x1862B` | **Used — Stage 6b** | LFO 3 Unipolar (bit 0: `0`=Bipolar, `1`=Unipolar) → `X_LFO3_MODE` (`X:$0504`; `0x17AAB` overwritten by MIDI RX `0x1565A`) |
+| `patch[0xBC]` | `0x18632` | **Used — Stage 6b** | LFO 3 Init Phase (`0..127`) → `X_LFO3_PHOFF` (`X:$0501 = phase << 17`; `0` stock/CC/FX/table/part refs!) |
+| **`patch[0xB3]`** | `0x18629` | **BLACKLISTED** | Copied by `0x16C4A` → `part_state[+0x09]` (`0x17AA9`, Part Volume, Init=`0x7F`) |
+| **`patch[0xB6]`** | `0x1862C` | **BLACKLISTED** | Copied by `0x16C4A` → `part_state[+0x0C]` (`0x17AAC`, **Part 0 Keyzone Low** — Note-On `0x15710` & Note-Off `0x156A2` drop all notes `< patch[0xB6]`!) |
+| **`patch[0xB7]`** | `0x1862D` | **BLACKLISTED** | Copied by `0x16C4A` → `part_state[+0x0D]` (`0x17AAD`, **Part 0 Keyzone High**, Init=`0x7F`) |
+| **`patch[0xB9]`** | `0x1862F` | **BLACKLISTED** | Copied by `0x16C4A` → `part_state[+0x0F]` (`0x17AAF`, Part Fine Tune, read at `0x122FB`/`0x12579`/`0x127F7`) |
+| **`patch[0xBA]`** | `0x18630` | **BLACKLISTED** | Copied by `0x16C4A` → `part_state[+0x10]` (`0x17AB0`, Velocity Curve, read at `0x147BE`) |

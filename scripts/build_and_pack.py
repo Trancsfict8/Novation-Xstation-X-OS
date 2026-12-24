@@ -2564,7 +2564,7 @@ def apply_stage4_and_stage5(rom: bytearray, stage2_syms: dict[str, int], ver_str
 #   - Stage 6b: LFO 3 Edit Submenu (MenuBtn 3 @ 0x0D852..0x0DA76, 0 DSP P-words):
 #       * Bump 0x0D85F: 0x0E -> 0x10 (14 -> 16 pages) + MenuBtn 3 wrap-around (15->0 & 0->15; !=3 stays stock clamp)
 #       * Page 14 ("LFO 3 Unipolar"): OFF (Bipolar) / ON  (Unipolar) in patch[0xB5] bit 0 -> X:$0504 (0 or $400000)
-#       * Page 15 ("LFO 3 Init Phase"): 0..127 in patch[0xB6] (verified 0x00 in Init & 100/100 Presets) -> X:$0501 (phase<<17)
+#       * Page 15 ("LFO 3 Init Phase"): 0..127 in patch[0xBC] (verified 0x00 in Init & 100/100 Presets; 0xB6 is Keyzone Low!) -> X:$0501 (phase<<17)
 #   - Reclaimed Caves (all >= 0x10000, 0 bootloader bytes, 0 <0x10000 bytes touched):
 #       * S6b_Osc2Cave(0x1265C..0x12707, 172 B net): Osc 1/2/3 HI08 pmod dedup -> expanded s6_lfo3_send + STR_L3_PHASE
 #       * S6b_Osc3Cave(0x128C6..0x12985, 192 B net): Osc 1/2/3 HI08 pmod dedup -> MenuBtn 3 wrap/disp/draw
@@ -2580,7 +2580,7 @@ def apply_stage4_and_stage5(rom: bytearray, stage2_syms: dict[str, int], ver_str
 #       * patch[0xAF] (0x18625): LFO 3 Depth (0..127)     -> X_LFO3_DEPTH (X:$0507, 0..$7FFE00; 0=silent)
 #       * patch[0xB4] (0x1862A): LFO 3 Dest (0..6)        -> X_LFO3_DEST  (X:$0508: Flt Cut/Res/Env, Dist Drv, Entropy, Amp Trem, LFO1+2FM)
 #       * patch[0xB5] (0x1862B): LFO 3 Mode (bit 0: 0/1)  -> X_LFO3_MODE  (X:$0504: 0=Bipolar, $400000=Unipolar)
-#       * patch[0xB6] (0x1862C): LFO 3 Init Phase (0..127)-> X_LFO3_PHOFF (X:$0501: phase << 17)
+#       * patch[0xBC] (0x18632): LFO 3 Init Phase (0..127)-> X_LFO3_PHOFF (X:$0501: phase << 17) [0xB6 blacklisted: Keyzone Low!]
 STAGE6B_OSC1_BR_ADDR  = 0x123B6   # 12 B in Osc 1: bra osc1_pmod_tramp (4 B) + 4x nop (8 B free tail)
 STAGE6B_OSC1_SUB_ADDR = 0x123C2   # Unmoved 200 B osc_pmod_sub (0x123C2..0x12489; 0x12486 bsr->bra 0x14B92!)
 STAGE6B_OSC1_TAIL_JMP = 0x12486   # Stock: 5C 00 27 08 (bsr 0x14B92) -> 58 00 27 08 (bra 0x14B92 tail-call!)
@@ -2710,8 +2710,8 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
     s6b_send.emit(0x7A, 0x11, 0x00, 0x04, 0x99, 0x00)     # er1 += 0x049900
     s6b_send.emit(0x79, 0x04, 0x05, 0x00)                 # r4 = 0x0500
     s6b_send.bsr16("HI08_WR_X")
-    # Init Phase -> X:$0501 (patch[0xB6] @ 0x1862C; r4 already == 0x0501, auto-inc -> 0x0502!)
-    s6b_send.emit(0x6A, 0x21, 0x00, 0x01, 0x86, 0x2C, 0xE1, 0x7F)  # r1h = patch[0xB6] & 0x7F (0..127)
+    # Init Phase -> X:$0501 (patch[0xBC] @ 0x18632; r4 already == 0x0501, auto-inc -> 0x0502!)
+    s6b_send.emit(0x6A, 0x21, 0x00, 0x01, 0x86, 0x32, 0xE1, 0x7F)  # r1h = patch[0xBC] & 0x7F (0..127)
     s6b_send.emit(0x10, 0x01, 0x18, 0x99, 0x0D, 0x19, 0x18, 0x11)  # r1h<<=1; r1l=0; e1=r1; r1h=0 -> phase << 17!
     s6b_send.bsr16("HI08_WR_X")
     # Rate -> X:$0502 (patch[0xAD] @ 0x18623; r4 already == 0x0502, preserved across lfo_calc_rate!)
@@ -2807,7 +2807,7 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
     s6b_ui.jsr24("LCD_PRINT_L1")
     s6b_ui.jsr24("LCD_CLR_L2")                                     # clear all 16 cols of Line 2
     s6b_ui.jsr24("LCD_LINE2_POS")                                  # cursor Line 2 Col 0
-    s6b_ui.emit(0x6A, 0x2E, 0x00, 0x01, 0x86, 0x2C, 0xEE, 0x7F)    # r6l = patch[0xB6] & 0x7F (0..127)
+    s6b_ui.emit(0x6A, 0x2E, 0x00, 0x01, 0x86, 0x32, 0xEE, 0x7F)    # r6l = patch[0xBC] & 0x7F (0..127)
     s6b_ui.jmp24("LCD_PRINT_U8")                                   # tail-call!
 
     # 1. Env3 skip + Env 1 PADR caller @ 0x12D6A (16 / 16 B)
@@ -2881,7 +2881,7 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
     s6_e2c.emit(0x52, 0x21, 0x52, 0x20, 0x0D, 0x80)       # mulxu r2,er1; mulxu r2,er0; r0=e0
     s6_e2c.emit(0x19, 0x88, 0x0A, 0x81, 0x10, 0x31, 0x54, 0x70)  # e0=0; er1+=er0; shll.l er1; rts
 
-    # 5b. Stage 6b MenuBtn 3 Encoder Edit Hook (0x0DA1A): Page 14 Unipolar (patch[0xB5] b0) / Page 15 Phase (patch[0xB6] 0..127)
+    # 5b. Stage 6b MenuBtn 3 Encoder Edit Hook (0x0DA1A): Page 14 Unipolar (patch[0xB5] b0) / Page 15 Phase (patch[0xBC] 0..127)
     s6_e2c.mark("s6b_enc")
     s6_e2c.bsr16("s6b_chk_l3")                            # r0l = 14/15 (Z=0) if MenuBtn 3 P14/15, else 0 (Z=1); preserves r6l!
     s6_e2c.bcc8(0x46, "enc_l3")
@@ -2903,19 +2903,19 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
     s6_e2c.mark("enc_sb5")
     s6_e2c.emit(0x6A, 0xA9, 0x00, 0x01, 0x86, 0x2B)       # store patch[0xB5]
     s6_e2c.bcc8(0x40, "enc_tx")
-    # Page 15: patch[0xB6] 0..127 clamped
+    # Page 15: patch[0xBC] 0..127 clamped
     s6_e2c.mark("enc_p15")
-    s6_e2c.emit(0x6A, 0x29, 0x00, 0x01, 0x86, 0x2C, 0xE9, 0x7F)  # r1l = patch[0xB6] & 0x7F
+    s6_e2c.emit(0x6A, 0x29, 0x00, 0x01, 0x86, 0x32, 0xE9, 0x7F)  # r1l = patch[0xBC] & 0x7F
     s6_e2c.emit(0x08, 0xE9)                               # add.b r6l, r1l
-    s6_e2c.bcc8(0x4A, "enc_sb6")                          # bpl -> valid 0..127!
+    s6_e2c.bcc8(0x4A, "enc_sbc")                          # bpl -> valid 0..127!
     s6_e2c.emit(0x0C, 0xEE)                               # test sign of delta r6l
     s6_e2c.bcc8(0x4A, "enc_c7f")                          # bpl -> clamp 127
     s6_e2c.emit(0xF9, 0x00)                               # clamp 0
-    s6_e2c.bcc8(0x40, "enc_sb6")
+    s6_e2c.bcc8(0x40, "enc_sbc")
     s6_e2c.mark("enc_c7f")
     s6_e2c.emit(0xF9, 0x7F)                               # clamp 127
-    s6_e2c.mark("enc_sb6")
-    s6_e2c.emit(0x6A, 0xA9, 0x00, 0x01, 0x86, 0x2C)       # store patch[0xB6]
+    s6_e2c.mark("enc_sbc")
+    s6_e2c.emit(0x6A, 0xA9, 0x00, 0x01, 0x86, 0x32)       # store patch[0xBC]
     s6_e2c.mark("enc_tx")
     s6_e2c.bsr16("s6_lfo3_send")                          # stream X:$0500/$0501/$0502/$0504/$0507/$0508!
     s6_e2c.mark("enc_dn")
