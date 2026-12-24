@@ -16,6 +16,13 @@
       "replacement": "{VERSION_CENTERED_16}"
     },
     {
+      "category": "idle_screen",
+      "rom_offset": "0x11897",
+      "max_length": 13,
+      "expected_stock": "SYNTH PROG   ",
+      "replacement": "X-OS         "
+    },
+    {
       "category": "osc_waves",
       "rom_offset": "0x095E9",
       "max_length": 5,

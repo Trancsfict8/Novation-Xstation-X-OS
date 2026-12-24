@@ -34,6 +34,9 @@ This document defines the mandatory engineering invariants and release workflow 
        - Dedicated `"Dst Type:\0"` + `"Dist Mix    :\0"` strings in orphaned dead Comp4 cave (`0x0AA70..0x0AA87`, `24 B`, `0` external XREFs), allowing Reverb (`0x0A67A`/`0x0A6AE`/`0x0A6B8`) to be cleanly relabeled `"no control"` / `"no ctrl"`.
        - Distortion Page 1 Quick-Edit (`0x0AAFE..0x0AB23`, Menu LED OFF) updated in-place to `Dst Type:` (`+0x0B`) / `Dist Mix    :` (`+0x0A`) with `next_page` (`0x0AB02`) linked to `0x0AB3C`.
        - Distortion Page 2 Menu (`0x0AB3C..0x0AB6F`, `52/62 B` in 0-XREF dead `NotAvail` cave, Menu LED ON via stock `@0x0000B28E`) hosting `Compensation:` (`+0x2B`) / `Output Level:` (`+0x2C`) with standard 14 B `on_enter` trampoline (`bsr 0x0000A3D8; mov.l #0x0000AB50, er6; bra 0x0000A5F2`).
+     - **`v1.4.6` Stage 4 Live Idle-Screen Telemetry (CGRAM `0x06..0x08`) + Synth-Mode FX Channel Lock (Part 1)** (full cave, hook, CGRAM, and SRAM map tracked in [`docs/CAVES.md`](CAVES.md); `0x00000..0x03FFF` bootloader, `src/` DSP56367, and Stages 1–3 100% untouched):
+       - **Task A (Live Telemetry @ `12.5 Hz`):** Hooks `16 ms` main-loop heartbeat (`0x17134` → `C8`) and 8-voice allocator steal funnel (`0x14748` → `NotAvail` tail) using boot-zeroed internal RAM `0xFFF408..0xFFF40A`, polling DSP `Y_CPU_LOAD_LAST` (`Y:$053C`) via `0x14BD2` strictly on the Synth idle/patch screen (`@0x1F293!=0`, `@0x190D8==0x4EC8`, `@0x19110==0`, `@0x1D2D5==0`), rendering a procedural 8-level Virus Battery (`0x06..0x07`) + pop-up 400 ms Lightning Bolt (`0x08`) at Line 1 Cols `9..11` (`"X-OS     [BB][!] 000"`).
+       - **Task B (Synth-Mode FX Lock):** Defaults `@0x1B2B0 = 1` (Synth Part 1 + physical LED ON) in-place inside dead `0x0A414..0x0A427` and guards FX `1/2` (`0x0B406`) & `1+2` (`0x0B40C`) buttons to `rts` when `@0x1D288 == 0x29`, preserving full Input 1/2/1+2 functionality in Audio Interface / Controller templates (`!= 0x29`).
 3. **P-RAM & Silicon Ceilings:**
    - DSP56367 Stage 2 payload MUST stay `<= 3,660` words (`0x0E4C`), respecting the IVT pocket boundaries (`P:$0040..$00FF` and `P:$0100..$0E4B`).
    - Internal X-RAM hard silicon ceiling is `X:$2BFF`; internal Y-RAM ceiling is `Y:$1BFF`.
@@ -41,6 +44,9 @@ This document defines the mandatory engineering invariants and release workflow 
    - **ONLY** override labels for active X-OS features (e.g., Waves 8..16, firmware identity/version) or **explicitly and permanently bypassed** blocks (Delay, Reverb, Chorus/Phaser, Compressor).
    - **DO NOT** override unhooked synth engine controls that simply have not been implemented yet.
    - **NEVER** touch Global menu strings other than the firmware identity/version strings (`0x03502`, `0x0350F`).
+5. **Session Handoff & Cave Registry Hygiene:**
+   - [`docs/session_handoff.md`](session_handoff.md) is a **rolling current-state snapshot** (target `<= 80` lines), **NOT** a changelog. Overwrite/replace stale sections on every update — never prepend new `0.` / `0a.` release blocks on top of old ones. Keep only: (a) current branch/build/checksum & last hardware-verified `dev`/`main` baselines, (b) current DSP P-RAM, CGRAM, and H8S cave summary (pointing to [`docs/CAVES.md`](CAVES.md)), (c) full summary of the **latest** stage + 1-line bullets for earlier unmerged `dev` stages, and (d) active hardware verification checklist + next step. Prune anything already merged to `main`.
+   - Whenever any H8S cave, hook site, CGRAM slot, or custom SRAM address is added or modified, update [`docs/CAVES.md`](CAVES.md) in the **same commit**.
 
 ---
 

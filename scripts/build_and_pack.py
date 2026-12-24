@@ -1939,6 +1939,301 @@ def apply_distortion_menu_page2(rom: bytearray) -> None:
     )
 
 
+# Stage 4 (v1.4.6): Live Idle-Screen Telemetry (CGRAM 0x06..0x08) + Synth-Mode FX Channel Lock (Part 1)
+#   Task A — Live Idle-Screen Telemetry (12.5 Hz / 80 ms from 16 ms heartbeat @ 0x17134):
+#     - Reads DSP Y_CPU_LOAD_LAST (Y:$053C) over HI08 via stock 0x00014BD2 (0 DSP changes).
+#     - Procedural 8-level Virus-style 10x8 Battery CPU bar in CGRAM 0x06..0x07 (addr 0x30..0x3F).
+#     - Pop-up Lightning Bolt (Option S1) Voice-Steal / Guard sprite in CGRAM 0x08 (slot 0 alias, addr 0x00)
+#       with 5-tick (400 ms) sticky hold on H8S voice steal (0x14748) OR DSP vc_cpu_guard (> $005900).
+#     - Drawn strictly on Synth Idle/Patch screen Line 1 Cols 9..11 (DDRAM 0x89..0x8B -> "X-OS     [BB][!] 000")
+#       guarded by 4-way check (@0x1F293!=0, @0x190D8==0x4EC8, @0x19110==0, @0x1D2D5==0), invalidating cache
+#       (@0xFFF40A = 0x00) whenever off-idle for instant repaint on return.
+#     - Internal RAM (boot-zeroed 0xFFEC00..0xFFFBFF, 16-bit short abs): 0xFFF408 (div), 0xFFF409 (hold), 0xFFF40A (cache).
+#   Task B — Boot-Default & Lock FX Channel to Synth (Part 1) in Synth Mode (@0x0001D288 == 0x29):
+#     - In-place inside dead 0x0A414..0x0A427: forces @0x0001B2B0 = 1 in Synth Mode (lights Synth FX LED via 0x0A45E->0x0B368).
+#     - Guards button table entries 0x0B406 (1/2 -> 0x0B9BC) & 0x0B40C (1+2 -> 0x0B9EE) to rts in Synth Mode while
+#       preserving 100% normal Input 1/2/1+2 functionality in Audio Interface / Controller templates (!= 0x29).
+STAGE4_BOOT_FX_ADDR = 0x0A414    # 20 B in-place dead init inside 0x0A3FE
+STAGE4_DELAY_P2_ADDR = 0x0A61C   # 94 B (0x0A61C..0x0A679, bypassed Delay Menu P2, unlinked via 0x0A5CA & 0x0A43A)
+STAGE4_CHOR_P2_ADDR = 0x0A812    # 52 B (0x0A812..0x0A845, bypassed Chorus Menu P2, unlinked via 0x0A798)
+STAGE4_CHOR_P3_ADDR = 0x0A852    # 52 B (0x0A852..0x0A885, bypassed Chorus Menu P3, unlinked via 0x0A798)
+STAGE4_COMP_P2_ADDR = 0x0A9A0    # 52 B (0x0A9A0..0x0A9D3, bypassed Comp Menu P2, unlinked via 0x0A952)
+STAGE4_COMP_P2B_ADDR = 0x0A9E0   # 52 B (0x0A9E0..0x0AA13, bypassed Comp Menu P2b, unlinked via 0x0A952)
+STAGE4_COMP3_ADDR = 0x0AA2C      # 52 B (0x0AA2C..0x0AA5F, orphaned 0-XREF Comp3)
+STAGE4_COMP4_ADDR = 0x0AA88      # 36 B (0x0AA88..0x0AAAB, orphaned 0-XREF Comp4 tail)
+STAGE4_NOTAVAIL_ADDR = 0x0AB70   # 10 B (0x0AB70..0x0AB79, orphaned 0-XREF NotAvail tail)
+STAGE4_C5_TAIL_ADDR = 0x11BE6    #  8 B (0x11BE6..0x11BED, Stage 2 C5 spare tail -> 8 B Bolt sprite)
+STAGE4_C8_ADDR = 0x14EFA         # 50 B (0x14EFA..0x14F2B, freed via 0x14EB8 -> nop; dead Delay table 0x17C06)
+STAGE4_STEAL_HOOK_ADDR = 0x14748 # Stock: bsr 0x00011C62 (5C 00 D5 16)
+STAGE4_TICK_HOOK_ADDR = 0x17134  # Stock: bsr 0x00014266 (5C 00 D1 2E, 16 ms = 62.5 Hz heartbeat)
+STAGE4_BOLT_SPRITE = bytes([0x06, 0x0C, 0x1E, 0x06, 0x0C, 0x18, 0x10, 0x00])  # Option S1: Lightning Bolt
+
+
+def build_stage4_caves() -> dict[str, tuple[int, int, bytes]]:
+    """Assemble and cross-link all Stage 4 (v1.4.6) H8/300H telemetry & FX-lock caves."""
+    ext = {
+        "ORIG_14266":     0x00014266,
+        "ORIG_11C62":     0x00011C62,
+        "ORIG_B9BC":      0x0000B9BC,
+        "ORIG_B9EE":      0x0000B9EE,
+        "FX_CH_APPLY":    0x0000A428,
+        "HI08_READ_Y":    0x00014BD2,
+        "LCD_CGRAM_ADDR": 0x0000074A,
+        "LCD_CGRAM_DATA": 0x00000752,
+        "LCD_WRITE":      0x00000760,
+        "SPRITE_BOLT":    STAGE4_C5_TAIL_ADDR,
+    }
+
+    # 1. Task B Boot/Template-Switch Synth FX Default (0x0A414..0x0A427, 20 B in-place)
+    boot_fx = H8Asm(STAGE4_BOOT_FX_ADDR, 20, "S4_BootFX")
+    boot_fx.emit(0x6A, 0x28, 0x00, 0x01, 0xD2, 0x88)      # mov.b @0x0001D288, r0l
+    boot_fx.emit(0xA8, 0x29)                              # cmp.b #0x29, r0l (Synth Mode?)
+    boot_fx.bcc8(0x46, "FX_CH_APPLY")                     # bne   0x0A428
+    boot_fx.emit(0xF8, 0x01, 0x68, 0x98)                  # mov.b #0x1, r0l; mov.b r0l, @er1 (@0x1B2B0 = 1)
+    while len(boot_fx.buf) < 20:
+        boot_fx.emit(0x00, 0x00)                          # nop pad to 0x0A428
+
+    # 2. NotAvail tail (0x0AB70..0x0AB79, 10 / 10 B): Voice-Steal Latch Stub (hooked at 0x14748)
+    steal = H8Asm(STAGE4_NOTAVAIL_ADDR, 10, "S4_StealLatch")
+    steal.mark("steal_latch")
+    steal.emit(0xF8, 0x05)                                # mov.b #0x5, r0l (5 x 80ms = 400 ms sticky hold)
+    steal.emit(0x6A, 0x88, 0xF4, 0x09)                    # mov.b r0l, @0xFFF409:16
+    steal.jmp24("ORIG_11C62")                             # jmp   @0x00011C62 (clobbers r0 immediately)
+
+    # 3. Comp4 tail (0x0AA88..0x0AAAB, 36 / 36 B): Task B FX Button Guards (26 B) + Shared Exit Tail (10 B)
+    comp4 = H8Asm(STAGE4_COMP4_ADDR, 36, "S4_BtnGuard_Exit")
+    comp4.mark("fx_btn12_guard")                          # @ 0x0AA88 (dispatched from 0x0B406)
+    comp4.bcc8(0x55, "fx_chk_synth")                      # bsr   fx_chk_synth
+    comp4.bcc8(0x47, "fx_btn_rts")                        # beq   fx_btn_rts (Synth Mode -> no-op)
+    comp4.jmp24("ORIG_B9BC")                              # jmp   @0x0000B9BC (non-Synth -> normal 1/2)
+    comp4.mark("fx_btn_both_guard")                       # @ 0x0AA90 (dispatched from 0x0B40C)
+    comp4.bcc8(0x55, "fx_chk_synth")                      # bsr   fx_chk_synth
+    comp4.bcc8(0x47, "fx_btn_rts")                        # beq   fx_btn_rts (Synth Mode -> no-op)
+    comp4.jmp24("ORIG_B9EE")                              # jmp   @0x0000B9EE (non-Synth -> normal 1+2)
+    comp4.mark("fx_chk_synth")
+    comp4.emit(0x6A, 0x28, 0x00, 0x01, 0xD2, 0x88)        # mov.b @0x0001D288, r0l
+    comp4.emit(0xA8, 0x29)                                # cmp.b #0x29, r0l
+    comp4.mark("fx_btn_rts")
+    comp4.emit(0x54, 0x70)                                # rts (preserves CCR Z flag)
+    comp4.mark("pop_tail")                                # @ 0x0AAA2 (10 B: pop er1; pop er0; rts)
+    comp4.emit(0x01, 0x00, 0x6D, 0x71)                    # pop.l er1
+    comp4.mark("c3_exit")                                 # @ 0x0AAA6
+    comp4.emit(0x01, 0x00, 0x6D, 0x70, 0x54, 0x70)        # pop.l er0; rts
+
+    # 4. C8 (0x14EFA..0x14F2B, 48 / 50 B): Telemetry Tick Entry (hooked at 0x17134) + Idle Guard Checks 1..3
+    c8 = H8Asm(STAGE4_C8_ADDR, 50, "S4_C8_Guard")
+    c8.mark("telem_entry")
+    c8.jsr24("ORIG_14266")                                # jsr   @0x00014266
+    c8.emit(0x01, 0x00, 0x6D, 0xF0)                       # push.l er0
+    c8.emit(0x6A, 0x28, 0x00, 0x01, 0xF2, 0x93)           # (1) @0x0001F293 != 0 (Synth Mode)
+    c8.bcc8(0x47, "c8_not_idle")
+    c8.emit(0x01, 0x00, 0x6B, 0x20, 0x00, 0x01, 0x90, 0xD8)  # (2) @0x000190D8 == 0x00004EC8 (Idle Screen)
+    c8.emit(0x7A, 0x20, 0x00, 0x00, 0x4E, 0xC8)
+    c8.bcc8(0x46, "c8_not_idle")
+    c8.emit(0x6A, 0x28, 0x00, 0x01, 0x91, 0x10)           # (3) @0x00019110 == 0 (no redraw pending)
+    c8.bcc8(0x46, "c8_not_idle")
+    c8.jmp24("telem_guard2")
+    c8.mark("c8_not_idle")
+    c8.jmp24("telem_not_idle")
+
+    # 5. Comp3 (0x0AA2C..0x0AA5F, 52 / 52 B): Guard Check 4 (@0x1D2D5) + 12.5 Hz Dispatch + 8 B Bolt Uploader
+    comp3 = H8Asm(STAGE4_COMP3_ADDR, 52, "S4_Comp3_DivBolt")
+    comp3.mark("telem_guard2")
+    comp3.emit(0x6A, 0x28, 0x00, 0x01, 0xD2, 0xD5)        # (4) @0x0001D2D5 == 0 (no timed popup msg)
+    comp3.bcc16(0x60, "telem_not_idle")
+    comp3.emit(0x6A, 0x08, 0xF4, 0x0A)                    # cache == 0x00 (boot or returned from popup)?
+    comp3.bcc8(0x47, "c3_imm")                            # beq -> immediate repaint!
+    comp3.bsr16("dec_div")                                # 12.5 Hz (80 ms) divider -> Z=1 when elapsed
+    comp3.bcc8(0x46, "c3_exit")                           # bne c3_exit (+0x62 in Comp4!)
+    comp3.mark("c3_imm")
+    comp3.emit(0xF8, 0x05, 0x6A, 0x88, 0xF4, 0x08)        # reload div = 5 (80 ms)
+    comp3.bcc16(0x00, "poll_draw")
+    comp3.mark("bolt_upload")                             # 20 B subroutine: streams 8 B S1 Bolt -> CGRAM 0x00
+    comp3.movl_imm(1, "SPRITE_BOLT")
+    comp3.emit(0xFA, 0x08)
+    comp3.mark("s_lp")
+    comp3.emit(0x6C, 0x1E)                                # mov.b @er1+, r6l
+    comp3.jsr24("LCD_CGRAM_DATA")
+    comp3.emit(0x1A, 0x0A)
+    comp3.bcc8(0x46, "s_lp")
+    comp3.emit(0x54, 0x70)                                # rts
+
+    # 6. Delay_P2 (0x0A61C..0x0A679, 94 / 94 B): HI08 Y:$053C Poll + Guard >$5900 + Level (0..7) + Cache Check
+    dp2 = H8Asm(STAGE4_DELAY_P2_ADDR, 94, "S4_DelayP2_Poll")
+    dp2.mark("poll_draw")
+    dp2.emit(0x01, 0x00, 0x6D, 0xF1, 0x6D, 0xF2)          # push.l er1; push.w r2
+    dp2.emit(0x6D, 0xF4, 0x01, 0x00, 0x6D, 0xF5, 0x6D, 0xF6)  # push.w r4; push.l er5; push.w r6
+    dp2.emit(0x79, 0x04, 0x85, 0x3C)                      # mov.w #0x853C, r4 (Y_CPU_LOAD_LAST)
+    dp2.jsr24("HI08_READ_Y")                              # jsr @0x00014BD2 -> r4h:r4l:r0l (clobbers r0,e0,r4,er5)
+    dp2.emit(0x0C, 0xC0, 0x0C, 0x44)                      # r0h = r4l; tst r4h
+    dp2.bcc8(0x47, "no_hi24")
+    dp2.emit(0x79, 0x00, 0xFF, 0xFF)                      # saturate r0 = 0xFFFF
+    dp2.mark("no_hi24")
+    dp2.emit(0x79, 0x20, 0x59, 0x00)                      # cmp.w #0x5900, r0 (BLK_GUARD_T1)
+    dp2.bcc8(0x43, "no_guard")                            # bls no_guard (<= $5900)
+    dp2.emit(0xF9, 0x05, 0x6A, 0x89, 0xF4, 0x09)          # steal_hold = 5 (400 ms)
+    dp2.mark("no_guard")
+    dp2.emit(0x0C, 0x08, 0x17, 0x50)                      # r0 = r0h (0..255)
+    dp2.emit(0xF9, 0x0E, 0x51, 0x90)                      # divxu.b #14, r0 -> r0l = level
+    dp2.emit(0xA8, 0x07)                                  # clamp level <= 7
+    dp2.bcc8(0x43, "lvl_ok")
+    dp2.emit(0xF8, 0x07)
+    dp2.mark("lvl_ok")
+    dp2.emit(0x0A, 0x08)                                  # cache_key = level + 1 (1..8; 0 = dirty!)
+    dp2.emit(0x6A, 0x09, 0xF4, 0x0A, 0x1C, 0x89)          # r1l = old_cache; cmp r0l, r1l
+    dp2.bcc16(0x70, "ddram_only")                         # beq -> CGRAM already up to date!
+    dp2.emit(0x6A, 0x88, 0xF4, 0x0A)                      # store cache_key (1..8)
+    dp2.emit(0x1A, 0x08)                                  # restore r0l = level (0..7)
+    dp2.emit(0x0C, 0x99)                                  # was old_cache == 0 (boot / return)?
+    dp2.bcc8(0x46, "go_bat")                              # bne -> Bolt already in CGRAM 0x00!
+    dp2.emit(0xFE, 0x00)                                  # CGRAM slot 0 (DDRAM alias 0x08)
+    dp2.jsr24("LCD_CGRAM_ADDR")
+    dp2.bsr16("bolt_upload")
+    dp2.mark("go_bat")
+    dp2.bcc16(0x00, "bat_cgram")
+
+    # 7. Chor_P2 (0x0A812..0x0A845, 44 / 52 B): Procedural Virus Battery Masks + Shared cg1/cg_rep Helper
+    cp2 = H8Asm(STAGE4_CHOR_P2_ADDR, 52, "S4_ChorP2_Bat")
+    cp2.mark("bat_cgram")
+    cp2.emit(0xFA, 0x80, 0x0C, 0x88)                      # r2l = 0x80; tst level
+    cp2.bcc8(0x47, "sh_dn")
+    cp2.mark("sh_lp")
+    cp2.emit(0x11, 0x8A, 0x1A, 0x08)                      # shar.b r2l; dec.b r0l
+    cp2.bcc8(0x46, "sh_lp")
+    cp2.mark("sh_dn")
+    cp2.emit(0x0C, 0xA2, 0x11, 0x02, 0x11, 0x02, 0x11, 0x02)  # r2h = L_mid = r2l >> 3
+    cp2.emit(0xEA, 0x07, 0x10, 0x0A, 0x10, 0x0A, 0xCA, 0x02)  # r2l = R_base = ((r2l & 7) << 2) | 2
+    cp2.emit(0xFE, 0x30)                                      # CGRAM slot 6 (0x30..0x3F)
+    cp2.bcc8(0x40, "bat_stream")
+    cp2.mark("cg1")
+    cp2.emit(0xF9, 0x01)                                      # r1l = 1
+    cp2.mark("cg_rep")
+    cp2.jsr24("LCD_CGRAM_DATA")
+    cp2.emit(0x1A, 0x09)
+    cp2.bcc8(0x46, "cg_rep")
+    cp2.emit(0x54, 0x70)
+
+    # 8. Chor_P3 (0x0A852..0x0A885, 46 / 52 B): Stream 16 B Battery CGRAM (0x06..0x07) via 2-byte bsr8 cg1/cg_rep
+    cp3 = H8Asm(STAGE4_CHOR_P3_ADDR, 52, "S4_ChorP3_Stream")
+    cp3.mark("bat_stream")
+    cp3.jsr24("LCD_CGRAM_ADDR")
+    cp3.emit(0xFE, 0x0F)                                      # Left Row 0: .####
+    cp3.bcc8(0x55, "cg1")
+    cp3.emit(0xF9, 0x06, 0x0C, 0x2E)                          # Left Rows 1..6: r2h x6
+    cp3.bcc8(0x55, "cg_rep")
+    cp3.emit(0xFE, 0x0F)                                      # Left Row 7: .####
+    cp3.bcc8(0x55, "cg1")
+    cp3.emit(0xFE, 0x1E)                                      # Right Row 0: ####.
+    cp3.bcc8(0x55, "cg1")
+    cp3.emit(0x0C, 0xAE)                                      # Right Row 1: r2l
+    cp3.bcc8(0x55, "cg1")
+    cp3.emit(0xF9, 0x04, 0x0C, 0xAE, 0xCE, 0x01)              # Right Rows 2..5 (nub): (r2l | 1) x4
+    cp3.bcc8(0x55, "cg_rep")
+    cp3.emit(0x0C, 0xAE)                                      # Right Row 6: r2l
+    cp3.bcc8(0x55, "cg1")
+    cp3.emit(0xFE, 0x1E)                                      # Right Row 7: ####.
+    cp3.bcc8(0x55, "cg1")
+    cp3.bcc16(0x00, "ddram_only")
+
+    # 9. Comp_P2 (0x0A9A0..0x0A9D3, 50 / 52 B): Shared 12.5 Hz Divider (24 B) + Off-Idle Invalidate & Decay (26 B)
+    cmp2 = H8Asm(STAGE4_COMP_P2_ADDR, 52, "S4_CompP2_Util")
+    cmp2.mark("dec_div")                                      # Returns Z=1 iff 80 ms tick fired (reloads 5)
+    cmp2.emit(0x6A, 0x08, 0xF4, 0x08)
+    cmp2.bcc8(0x47, "dd_fire")
+    cmp2.emit(0x1A, 0x08, 0x6A, 0x88, 0xF4, 0x08)
+    cmp2.bcc8(0x46, "dd_ret")
+    cmp2.mark("dd_fire")
+    cmp2.emit(0xF8, 0x05, 0x6A, 0x88, 0xF4, 0x08)
+    cmp2.emit(0x18, 0x88)                                     # sub.b r0l, r0l -> Z=1
+    cmp2.mark("dd_ret")
+    cmp2.emit(0x54, 0x70)
+    cmp2.mark("telem_not_idle")
+    cmp2.emit(0xF8, 0x00, 0x6A, 0x88, 0xF4, 0x0A)             # invalidate cache = 0x00 (instant repaint on return!)
+    cmp2.bcc8(0x55, "dec_div")                                # bsr dec_div
+    cmp2.bcc8(0x46, "oid_exit")
+    cmp2.emit(0x6A, 0x08, 0xF4, 0x09)                         # dec steal_hold if > 0
+    cmp2.bcc8(0x47, "oid_exit")
+    cmp2.emit(0x1A, 0x08, 0x6A, 0x88, 0xF4, 0x09)
+    cmp2.mark("oid_exit")
+    cmp2.bcc16(0x00, "c3_exit")
+
+    # 10. Comp_P2b (0x0A9E0..0x0AA13, 50 / 52 B): DDRAM 0x89..0x8B + Post-Draw Hold Decay + pop r6/er5/r4/r2 -> pop_tail
+    cmp2b = H8Asm(STAGE4_COMP_P2B_ADDR, 52, "S4_CompP2b_DDRAM")
+    cmp2b.mark("ddram_only")
+    cmp2b.emit(0xFE, 0x89)                                    # Line 1 Col 9 (DDRAM 0x89)
+    cmp2b.jsr24("LCD_WRITE")
+    cmp2b.emit(0xFE, 0x06)                                    # Battery Left
+    cmp2b.jsr24("LCD_WRITE")
+    cmp2b.emit(0xFE, 0x07)                                    # Battery Right
+    cmp2b.jsr24("LCD_WRITE")
+    cmp2b.emit(0xFE, 0x20)                                    # ' ' when idle
+    cmp2b.emit(0x6A, 0x08, 0xF4, 0x09)                        # steal_hold > 0?
+    cmp2b.bcc8(0x47, "wr_st")
+    cmp2b.emit(0x1A, 0x08, 0x6A, 0x88, 0xF4, 0x09)            # post-draw decrement (exact 5 ticks = 400 ms!)
+    cmp2b.emit(0xFE, 0x08)                                    # Option S1 Lightning Bolt
+    cmp2b.mark("wr_st")
+    cmp2b.jsr24("LCD_WRITE")
+    cmp2b.emit(0x6D, 0x76, 0x01, 0x00, 0x6D, 0x75, 0x6D, 0x74, 0x6D, 0x72)  # pop.w r6; pop.l er5; pop.w r4; pop.w r2
+    cmp2b.bcc16(0x00, "pop_tail")                             # bra pop_tail (in Comp4)
+
+    blocks = (boot_fx, steal, comp4, c8, comp3, dp2, cp2, cp3, cmp2, cmp2b)
+    all_syms = dict(ext)
+    for b in blocks:
+        all_syms.update(b.labels)
+    return {b.name: (b.base, b.limit, b.resolve(all_syms)) for b in blocks}
+
+
+def apply_stage4_telemetry_and_fx_lock(rom: bytearray) -> None:
+    """Apply Stage 4 (v1.4.6): Live Idle-Screen Telemetry (CGRAM 0x06..0x08) + Synth-Mode FX Lock (Part 1)."""
+    # Strict stock-ROM assertions before touching a single byte
+    assert bytes(rom[STAGE4_BOOT_FX_ADDR : STAGE4_BOOT_FX_ADDR + 20]) == bytes.fromhex(
+        "F900 0F81 7A11 0000 0038 0100 6BA1 0001 7A54 F900"
+    ), "Unexpected stock bytes at FX boot init 0x0A414..0x0A427"
+    assert bytes(rom[0x0A438:0x0A43E]) == bytes.fromhex("7A00 0000 A61C"), "Unexpected stock Delay_P2 init at 0x0A438"
+    assert bytes(rom[0x0A5CA:0x0A5CC]) == bytes.fromhex("A61C"), "Unexpected stock Delay_P1 next_page at 0x0A5CA"
+    assert bytes(rom[0x0A798:0x0A79A]) == bytes.fromhex("A812"), "Unexpected stock Chor_P1 next_page at 0x0A798"
+    assert bytes(rom[0x0A952:0x0A954]) == bytes.fromhex("A9A0"), "Unexpected stock Comp_P1 next_page at 0x0A952"
+    assert bytes(rom[0x0B406:0x0B40A]) == bytes.fromhex("0000 B9BC"), "Unexpected stock FX 1/2 button entry at 0x0B406"
+    assert bytes(rom[0x0B40C:0x0B410]) == bytes.fromhex("0000 B9EE"), "Unexpected stock FX 1+2 button entry at 0x0B40C"
+    assert bytes(rom[STAGE4_STEAL_HOOK_ADDR : STAGE4_STEAL_HOOK_ADDR + 4]) == bytes.fromhex(
+        "5C00 D516"
+    ), "Unexpected stock opcode at voice-steal site 0x14748"
+    assert bytes(rom[0x14EB8:0x14EBA]) == bytes.fromhex("5540"), "Unexpected stock bsr 0x14EFA at 0x14EB8"
+    assert bytes(rom[STAGE4_TICK_HOOK_ADDR : STAGE4_TICK_HOOK_ADDR + 4]) == bytes.fromhex(
+        "5C00 D12E"
+    ), "Unexpected stock opcode at 16ms tick site 0x17134"
+    assert bytes(rom[STAGE4_C8_ADDR : STAGE4_C8_ADDR + 8]) == bytes.fromhex(
+        "7900 8312 6B21 0001"
+    ), "Unexpected stock bytes at C8 0x14EFA"
+
+    caves = build_stage4_caves()
+
+    # Unlink permanently-bypassed FX Menu sub-pages (Delay_P2, Chor_P2+P3, Comp_P2+P2b) & C8 dead Delay table
+    rom[0x0A43A:0x0A43E] = bytes(4)     # Delay init @0x17C98 = 0x00000000 (no bypassed Delay Menu P2)
+    rom[0x0A5CA:0x0A5CC] = bytes(2)     # Delay_P1.next_page = 0x0000
+    rom[0x0A798:0x0A79A] = bytes(2)     # Chor_P1.next_page  = 0x0000
+    rom[0x0A952:0x0A954] = bytes(2)     # Comp_P1.next_page  = 0x0000
+    rom[0x14EB8:0x14EBA] = bytes(2)     # nop (skip dead Delay table builder C8 @ 0x14EFA)
+
+    # Write Option S1 Lightning Bolt sprite (8 B) in C5 spare tail (0x11BE6..0x11BED)
+    rom[STAGE4_C5_TAIL_ADDR : STAGE4_C5_TAIL_ADDR + 8] = STAGE4_BOLT_SPRITE
+
+    # Write all assembled Stage 4 H8/300H cave payloads
+    for name, (base, limit, payload) in caves.items():
+        rom[base : base + len(payload)] = payload
+
+    # Patch Task B button table entries (0x0B406 -> fx_btn12_guard, 0x0B40C -> fx_btn_both_guard)
+    rom[0x0B406:0x0B40A] = STAGE4_COMP4_ADDR.to_bytes(4, "big")
+    rom[0x0B40C:0x0B410] = (STAGE4_COMP4_ADDR + 8).to_bytes(4, "big")
+
+    # Patch Task A hooks: voice-steal latch (0x14748 -> jsr @0x0000AB70) & 16ms tick (0x17134 -> jmp @0x00014EFA)
+    rom[STAGE4_STEAL_HOOK_ADDR : STAGE4_STEAL_HOOK_ADDR + 4] = bytes([0x5E]) + STAGE4_NOTAVAIL_ADDR.to_bytes(3, "big")
+    rom[STAGE4_TICK_HOOK_ADDR : STAGE4_TICK_HOOK_ADDR + 4] = bytes([0x5A]) + STAGE4_C8_ADDR.to_bytes(3, "big")
+
+    summary = ", ".join(f"{n}@0x{b:05X}[{len(p)}/{l}B]" for n, (b, l, p) in caves.items())
+    print(f"Applied Stage 4 Live Idle Telemetry + Synth FX Lock (Bolt@0x{STAGE4_C5_TAIL_ADDR:05X}[8/8B]): {summary}")
+
+
 def verify_with_ghidra(le24_bin: Path, out_asm: Path, ghidra_bat: Path) -> None:
     if not ghidra_bat.exists():
         raise FileNotFoundError(f"Ghidra analyzeHeadless not found at {ghidra_bat}")
@@ -2035,6 +2330,7 @@ def main() -> None:
     apply_spread_lcd_hook(rom)
     apply_wave_glyph_lcd_hook(rom)
     apply_distortion_menu_page2(rom)
+    apply_stage4_telemetry_and_fx_lock(rom)
     if args.preview_glyphs:
         print(format_wave_glyph_preview())
 
