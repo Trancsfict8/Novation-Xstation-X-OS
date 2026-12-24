@@ -5,9 +5,8 @@
 ; ADSR times, LFO BPM sync, and Portamento speeds!):
 ;   1. Smooth all 7 global hardware pots / MIDI mods (X:$0021..$27 -> Y:$62..$68)
 ;      and compute 16-sample linear ramp steps for Main & Phones Volume.
-;   2. Global Pan Mod LFO / Spread Mode detector (X:$04DE..$04E1):
-;        - Rate==0 && Sync==0 -> Spread Mode (Depth 0=center .. 127=hard L/R)
-;        - Rate>0  || Sync>0  -> Standard Pan Mod LFO
+;   2. Stock Global Pan Mod LFO (X:$051A..$051C -> Y_PAN_VAL) + Independent
+;      Per-Voice Pan Spread (X_PAN_SPREAD at X:$0519) — simultaneous!
 ;   3. Two-Tier Dynamic CPU Guard (`vc_cpu_guard`):
 ;        - Tier 1 (>83%): fast-fade quietest releasing voice (~3-5 ms)
 ;        - Tier 2 (>91%): emergency fast-fade quietest held voice
@@ -46,26 +45,13 @@ cub_pots_end:
         asr     #$04,a,a
         move    a,y:>Y_VOL_PH_STEP
 
-        ; --- 2. Global Pan Mod LFO / Spread Mode (X:$04DE..$04E1) ---
-        move    x:>X_PAN_RATE,a
-        move    x:>X_PAN_SYNC,x0
-        or      x0,a
-        jne     <cub_pan_lfo
-        ; Spread Mode: Rate==0 && Sync==0 -> Y_PAN_MODE=1, Y_PAN_VAL=Depth (0..1)
-        move    #>$000001,x0
-        move    x0,y:>Y_PAN_MODE
-        move    x:>X_PAN_DEPTH,x0
-        move    x0,y:>Y_PAN_VAL
-        jmp     <cub_cpu_guard_chk
-
-cub_pan_lfo:
-        ; Standard Pan Mod LFO: advance phase by (Rate + Sync * TempoRate)
+        ; --- 2. Stock Global Pan Mod LFO (X:$051A..$051C -> Y_PAN_VAL) ---
         clr     a
-        move    a,y:>Y_PAN_MODE
         move    x:>X_PAN_RATE,a1
         move    x:>X_PAN_SYNC,x0
         move    x:>X_TEMPO_RATE,y1
         mac     x0,y1,a
+        jeq     <cub_pan_st             ; Rate==0 && Sync==0 -> a=0 (centered)
         clr     b
         move    y:>Y_PAN_LFO_PH,b1
         add     b,a
@@ -80,6 +66,7 @@ cub_pan_lfo:
         move    a,x0
         move    x:>X_PAN_DEPTH,y0
         mpy     x0,y0,a
+cub_pan_st:
         move    a,y:>Y_PAN_VAL
 
         ; --- 3. Two-Tier Dynamic CPU Guard (Tier 1 >83%, Tier 2 >91%) ---
@@ -249,20 +236,18 @@ vc_no_trig:
         mpy     y0,x0,a
         move    a,x:(r5+VS_AMP_TGT)
 
-        ; Compute Stereo Pan Position (Spread Mode or Standard Pan Mod + Balance)
+        ; Compute Stereo Pan Position: Balance + Stock Pan LFO ± Independent Pan Spread
+        ;   Even voices (0,2,4,6): -X_PAN_SPREAD (Left)
+        ;   Odd  voices (1,3,5,7): +X_PAN_SPREAD (Right)
         move    x:>X_PAN_BAL,a          ; Static balance (-1..+1)
-        move    y:>Y_PAN_VAL,x0         ; Spread depth (0..1) or Pan LFO (-1..+1)
-        move    y:>Y_PAN_MODE,b
-        tst     b
-        jeq     <vc_pan_add             ; Standard Pan Mod: pan = bal + lfo
-        ; Spread Mode: even voices pan Left (-depth), odd voices pan Right (+depth)
-        move    y:<Y_TMP4,b1
-        btst    #$00,b1
-        jcs     <vc_pan_add             ; Odd voice: +depth (Right)
-        sub     x0,a                    ; Even voice: -depth (Left)
+        move    y:>Y_PAN_VAL,x0         ; Stock Pan Mod LFO (-1..+1)
+        add     x0,a
+        move    x:>X_PAN_SPREAD,x0      ; Independent Pan Spread (0..1)
+        jset    #$00,y:<Y_TMP4,vc_pan_add
+        sub     x0,a                    ; Even voice: -spread (Left)
         jmp     <vc_pan_gains
 vc_pan_add:
-        add     x0,a
+        add     x0,a                    ; Odd voice: +spread (Right)
 vc_pan_gains:
         ; Constant-center stereo balance law:
         ;   gain_L = clamp(1.0 - pan, 0, 1.0), gain_R = clamp(1.0 + pan, 0, 1.0)

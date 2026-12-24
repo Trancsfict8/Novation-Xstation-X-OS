@@ -9,7 +9,6 @@
 ;   - X_DIST_COMP   (X:$04ED): Distortion Compensation ($400000..$7F0000)
 ;   - X_DIST_OUTLVL (X:$04F1): Output Level (-12..+12 dB; $1FF600 = 0 dB = 0.25)
 ;   - X_DIST_MIX    (X:$04FE): Repurposed Rev Level -> Parallel Dry/Wet Mix (0=Dry/Bypass .. 127=Wet)
-;   - X_DIST_DECAY  (X:$0500): Repurposed Rev Decay -> Duplicate Dst Level (last-touched!)
 ;   - X_DIST_TYPE   (X:$050C): Repurposed Part 1 Rev Type (ws[7], HI08 er1>>8) 4-Mode Selector:
 ;       * Slot 0 ('Tube')   [X:$050C <  $000340] : Asymmetric Tube Soft-Clip
 ;       * Slot 1 ('H-Clip') [$000340 .. $00049F] : Tight Symmetric Hard Clip
@@ -36,7 +35,6 @@ fx_dist_block:
         ;    Exact hardware values: 44.1k=$0002A0/$0003AE/$000541/$000692/$000933+
         ;                           48.0k=$0002DC/$000401/$0005B8/$000727/$000A03+
         move    x:>X_DIST_TYPE,a
-        move    a,y1                    ; Keep X_DIST_TYPE in y1 (saves 2x long loads!)
         clr     b                       ; Default Mode 0 = Tube (slot 0 & slots 4..5 '--')
         cmp     #>$000340,a
         jlt     <fxd_type_ok
@@ -52,57 +50,8 @@ fx_dist_block:
 fxd_type_ok:
         move    b1,y:<Y_TMP1
 
-        ; 1. Last-touched Distortion Amount: X_DIST_LVL (Dist page) vs X_DIST_DECAY (Rev line 2)
-        ;    r0 -> [Y_FX_DIST_LAST_L, LAST_D, LAST_T, SRC] ($11B6..$11B9, 1-word indexed!)
-        move    #>Y_FX_DIST_LAST_L,r0
-        move    x:>X_DIST_DECAY,x1      ; Keep X_DIST_DECAY in x1 (saves 2x long loads!)
+        ; 1. Distortion Drive = X_DIST_LVL + X_DIST_MW * Y_SM_MOD_WHEEL -> clamp [0, 1]
         move    x:>X_DIST_LVL,a
-        move    y:(r0+$00),x0           ; LAST_L
-        cmp     x0,a
-        jeq     <fxd_chk_dec
-        move    a,y:(r0+$00)            ; Update LAST_L
-        clr     b
-        move    b,y:(r0+$03)            ; Distort Level changed -> SRC = 0
-        jmp     <fxd_upd_c
-fxd_chk_dec:
-        move    y:(r0+$02),x0           ; LAST_T
-        move    y1,a                    ; X_DIST_TYPE
-        cmp     x0,a
-        jne     <fxd_upd_c              ; Dst Type changed -> preserve current SRC!
-        move    y:(r0+$01),a            ; LAST_D
-        tst     a
-        jeq     <fxd_upd_c              ; Ignore initial boot 0 -> patch load!
-        cmp     x1,a                    ; LAST_D == X_DIST_DECAY?
-        jeq     <fxd_upd_c
-        move    #<1,b                   ; Non-zero ($010000) -> SRC = 1!
-        move    b,y:(r0+$03)            ; Rev page line 2 (Dst Level:) turned -> SRC = 1!
-fxd_upd_c:
-        move    x1,y:(r0+$01)           ; Update LAST_D
-        move    y1,y:(r0+$02)           ; Update LAST_T
-
-        ; Select base drive from active source + Mod Wheel depth -> clamp [0, 1]
-        move    y:(r0+$03),a            ; SRC (0=X_DIST_LVL, 1=X_DIST_DECAY)
-        tst     a
-        jne     <fxd_use_dec
-        move    x:>X_DIST_LVL,a
-        jmp     <fxd_add_mw
-fxd_use_dec:
-        move    x1,a                    ; X_DIST_DECAY ($1E0000..$549200 / $200000..$657400)
-        sub     #>$1e0000,a
-        move    y:<Y_TMP1,b
-        tst     b
-        jeq     <fxd_dec_sc
-        sub     #>$020000,a             ; Modes 1..3 offset = $200000
-fxd_dec_sc:
-        tst     a
-        clr     a       ifmi
-        tfr     a,b                     ; 2.5 * norm = (a << 1) + (a >> 1) -> [0.00..1.00]
-        asr     b
-        asl     a
-        add     b,a
-        move    a,x0                    ; Hardware saturate to <= $7FFFFF before MW!
-        tfr     x0,a
-fxd_add_mw:
         move    x:>X_DIST_MW,x0
         move    y:>Y_SM_MOD_WHEEL,y0
         mac     x0,y0,a

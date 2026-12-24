@@ -135,6 +135,20 @@
       "replacement": "--"
     },
     {
+      "category": "eq_page1_curve",
+      "rom_offset": "0x0ABAC",
+      "max_length": 13,
+      "expected_stock": "Treble Level:",
+      "replacement": "Treble:"
+    },
+    {
+      "category": "eq_page1_curve",
+      "rom_offset": "0x0ABBA",
+      "max_length": 13,
+      "expected_stock": "Bass Level  :",
+      "replacement": "Bass  :"
+    },
+    {
       "category": "bypassed_fx_delay",
       "rom_offset": "0x0A512",
       "max_length": 12,
@@ -153,20 +167,6 @@
       "rom_offset": "0x0A5BA",
       "max_length": 11,
       "expected_stock": "Feedback  :",
-      "replacement": "no control"
-    },
-    {
-      "category": "bypassed_fx_delay",
-      "rom_offset": "0x0A602",
-      "max_length": 13,
-      "expected_stock": "Stereo Width:",
-      "replacement": "no control"
-    },
-    {
-      "category": "bypassed_fx_delay",
-      "rom_offset": "0x0A610",
-      "max_length": 10,
-      "expected_stock": "L/R Ratio:",
       "replacement": "no control"
     },
     {
@@ -198,101 +198,10 @@
       "replacement": "no control"
     },
     {
-      "category": "bypassed_fx_chorus",
-      "rom_offset": "0x0A770",
-      "max_length": 10,
-      "expected_stock": "Chor Type:",
-      "replacement": "no control"
-    },
-    {
-      "category": "bypassed_fx_chorus",
-      "rom_offset": "0x0A77B",
-      "max_length": 10,
-      "expected_stock": "Rate     :",
-      "replacement": "no control"
-    },
-    {
-      "category": "bypassed_fx_chorus",
-      "rom_offset": "0x0A7FA",
-      "max_length": 11,
-      "expected_stock": "Mod Depth :",
-      "replacement": "no control"
-    },
-    {
-      "category": "bypassed_fx_chorus",
-      "rom_offset": "0x0A806",
-      "max_length": 11,
-      "expected_stock": "Mod Centre:",
-      "replacement": "no control"
-    },
-    {
-      "category": "bypassed_fx_chorus",
-      "rom_offset": "0x0A846",
-      "max_length": 11,
-      "expected_stock": "Feedback  :",
-      "replacement": "no control"
-    },
-    {
       "category": "bypassed_fx_compressor",
       "rom_offset": "0x0A886",
       "max_length": 15,
       "expected_stock": "Compress Ratio:",
-      "replacement": "no control"
-    },
-    {
-      "category": "bypassed_fx_compressor",
-      "rom_offset": "0x0A934",
-      "max_length": 12,
-      "expected_stock": "Threshold dB",
-      "replacement": "no control"
-    },
-    {
-      "category": "bypassed_fx_compressor",
-      "rom_offset": "0x0A941",
-      "max_length": 12,
-      "expected_stock": "Auto Gain   ",
-      "replacement": "no control"
-    },
-    {
-      "category": "bypassed_fx_compressor",
-      "rom_offset": "0x0A98C",
-      "max_length": 9,
-      "expected_stock": "Attack  :",
-      "replacement": "bypassed"
-    },
-    {
-      "category": "bypassed_fx_compressor",
-      "rom_offset": "0x0A996",
-      "max_length": 9,
-      "expected_stock": "Release :",
-      "replacement": "bypassed"
-    },
-    {
-      "category": "bypassed_fx_compressor",
-      "rom_offset": "0x0A9D4",
-      "max_length": 10,
-      "expected_stock": "Hold time:",
-      "replacement": "no control"
-    },
-    {
-      "category": "bypassed_fx_compressor",
-      "rom_offset": "0x0AA14",
-      "max_length": 11,
-      "expected_stock": "Peak Sens :",
-      "replacement": "no control"
-    },
-    {
-      "category": "bypassed_fx_compressor",
-      "rom_offset": "0x0AA20",
-      "max_length": 11,
-      "expected_stock": "Auto gain :",
-      "replacement": "no control"
-    },
-    {
-      "category": "bypassed_fx_compressor",
-      "rom_offset": "0x0AA60",
-      "max_length": 12,
-      "expected_stock": "Manual Gain:",
       "replacement": "no control"
     }
   ]
