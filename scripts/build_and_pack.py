@@ -2559,26 +2559,49 @@ def apply_stage4_and_stage5(rom: bytearray, stage2_syms: dict[str, int], ver_str
     )
 
 
-# Stage 6 (v1.4.8): Global LFO 3 + 3rd Wired LFO LED + Waveform / Dest Button Split + 7 Locked Destinations
+# Stage 6 (v1.4.8) + Stage 6b (v1.4.9):
+#   - Stage 6: Global LFO 3 + 3rd Wired LFO LED + Waveform / Dest Button Split + 7 Locked Destinations
+#   - Stage 6b: LFO 3 Edit Submenu (MenuBtn 3 @ 0x0D852..0x0DA76, 0 DSP P-words):
+#       * Bump 0x0D85F: 0x0E -> 0x10 (14 -> 16 pages) + MenuBtn 3 wrap-around (15->0 & 0->15; !=3 stays stock clamp)
+#       * Page 14 ("LFO 3 Unipolar"): OFF (Bipolar) / ON  (Unipolar) in patch[0xB5] bit 0 -> X:$0504 (0 or $400000)
+#       * Page 15 ("LFO 3 Init Phase"): 0..127 in patch[0xB6] (verified 0x00 in Init & 100/100 Presets) -> X:$0501 (phase<<17)
 #   - Reclaimed Caves (all >= 0x10000, 0 bootloader bytes, 0 <0x10000 bytes touched):
-#       * S6_Env3     (0x12D76..0x12DFF, 138 B net): Bypassed Env 3 HI08 writer (12 B skip at 0x12D6A -> 0x12E00)
-#       * S6_RatePkt  (0x13054..0x13087,  52 B net): Extracted stock LFO rate math -> shared lfo_calc_rate
-#       * S6_LfoDedup (0x13182..0x132B1, 304 B net): 2-pass LFO 1/2 HI08 dedup (er6+1/er4+3; 46 B driver @ 0x13154)
-#       * S6_Dead1685A(0x1685A..0x16879,  32 B net): Verified 0-XREF dead MIDI wrapper (spare if needed)
+#       * S6b_Osc2Cave(0x1265C..0x12707, 172 B net): Osc 1/2/3 HI08 pmod dedup -> expanded s6_lfo3_send + STR_L3_PHASE
+#       * S6b_Osc3Cave(0x128C6..0x12985, 192 B net): Osc 1/2/3 HI08 pmod dedup -> MenuBtn 3 wrap/disp/draw
+#       * S6_Env3     (0x12D7A..0x12DFF, 134 B net): Bypassed Env 3 HI08 writer -> LFO 3 strings + s6_lfo3_from_fx
+#       * S6_Env1Cave (0x12E9A..0x12EC1,  40 B net): Deduped Env 1 Dec/Rel tail -> s6_show_dest
+#       * S6_Env2Cave (0x12F2A..0x12FD5, 172 B net): Deduped Env 2 Peak..Rel -> lfo_calc_rate + s6b_enc + STR_L3_UNIP
+#       * S6_RatePkt  (0x13054..0x13087,  52 B net): Extracted stock LFO rate math -> s6_lfo_sel
+#       * S6_LfoDedup (0x13182..0x132B1, 304 B net): 2-pass LFO 1/2 HI08 dedup -> s6_lfo_btn + s6_lfo_knob
+#       * S6_Dead1685A(0x1685A..0x16879,  32 B net): Verified 0-XREF dead MIDI wrapper -> s6_ui_prep
 #   - Native Flash-Saved Patch Bytes (0x00..0xDC, verified 0x00 on Init 0x10C8A & 100/100 Presets/1.3.0.syx):
-#       * patch[0xAD] (0x18623): LFO 3 Rate (0..127) -> X_LFO3_RATE  (X:$0502, stock exp LUT 0x148B6)
-#       * patch[0xAE] (0x18624): LFO 3 Wave (0..31)  -> X_LFO3_WAVE  (X:$0500, $0499 + wave*4)
-#       * patch[0xAF] (0x18625): LFO 3 Depth (0..127)-> X_LFO3_DEPTH (X:$0507, 0..$7FFE00; 0=silent)
-#       * patch[0xB4] (0x1862A): LFO 3 Dest (0..6)   -> X_LFO3_DEST  (X:$0508: Flt Cut/Res/Env, Dist Drv, Entropy, Amp Trem, LFO1+2FM)
-#       * patch[0xB5] (0x1862B): Reserved for Stage 6b LFO 3 Mode (untouched)
+#       * patch[0xAD] (0x18623): LFO 3 Rate (0..127)      -> X_LFO3_RATE  (X:$0502, stock exp LUT 0x148B6)
+#       * patch[0xAE] (0x18624): LFO 3 Wave (0..31)       -> X_LFO3_WAVE  (X:$0500, $0499 + wave*4)
+#       * patch[0xAF] (0x18625): LFO 3 Depth (0..127)     -> X_LFO3_DEPTH (X:$0507, 0..$7FFE00; 0=silent)
+#       * patch[0xB4] (0x1862A): LFO 3 Dest (0..6)        -> X_LFO3_DEST  (X:$0508: Flt Cut/Res/Env, Dist Drv, Entropy, Amp Trem, LFO1+2FM)
+#       * patch[0xB5] (0x1862B): LFO 3 Mode (bit 0: 0/1)  -> X_LFO3_MODE  (X:$0504: 0=Bipolar, $400000=Unipolar)
+#       * patch[0xB6] (0x1862C): LFO 3 Init Phase (0..127)-> X_LFO3_PHOFF (X:$0501: phase << 17)
+STAGE6B_OSC1_BR_ADDR  = 0x123B6   # 12 B in Osc 1: bra osc1_pmod_tramp (4 B) + 4x nop (8 B free tail)
+STAGE6B_OSC1_SUB_ADDR = 0x123C2   # Unmoved 200 B osc_pmod_sub (0x123C2..0x12489; 0x12486 bsr->bra 0x14B92!)
+STAGE6B_OSC1_TAIL_JMP = 0x12486   # Stock: 5C 00 27 08 (bsr 0x14B92) -> 58 00 27 08 (bra 0x14B92 tail-call!)
+STAGE6B_OSC2_CALL     = 0x12640   # 28 B: Osc 2 call (8 B) + osc1_pmod_tramp (20 B) -> 0x12640..0x1265B
+STAGE6B_OSC2_CAVE     = 0x1265C   # 172 B contiguous (0x1265C..0x12707) -> expanded s6_lfo3_send + STR_L3_PHASE
+STAGE6B_OSC3_CALL     = 0x128BE   # 8 B: Osc 3 call (bsr osc_pmod_sub; bra 0x12986)
+STAGE6B_OSC3_CAVE     = 0x128C6   # 192 B contiguous (0x128C6..0x12985) -> MenuBtn 3 wrap/chk/enter/disp/draw
+STAGE6B_MB3_CNT_ADDR  = 0x0D85F   # Stock: 0x0E (14 pages) -> 0x10 (16 pages: 0..15)
+STAGE6B_MB3_ENT_HOOK  = 0x0D954   # Stock: 5E 00 49 64 (jsr @0x04964) -> jmp @s6b_enter_disp
+STAGE6B_MB3_ENC_HOOK  = 0x0DA1A   # Stock: F8 01 6A A8 00 01 D3 03 -> jmp @s6b_enc + nop + nop
+STAGE6B_MB3_WRAP_HOOK = 0x0DA60   # Stock: 4B 14 0C 6E 1A 0E -> jmp @s6b_page_wrap + nop
+STAGE6B_MB3_DISP_HOOK = 0x0DA72   # Stock: 5E 00 49 B2 (jsr @0x049B2) -> jsr @s6b_disp
+
 STAGE6_ENV3_SKIP_ADDR = 0x12D6A   # 16 B skip (mov.w #0x71,r4; bsr 0x11C4A; bsr 0x12E00; bra 0x12EC2)
 STAGE6_ENV3_CAVE_ADDR = 0x12D7A   # 134 B contiguous (0x12D7A..0x12DFF)
 STAGE6_ENV1_DR_ADDR   = 0x12E6A   # 48 B deduped Env 1/2 Dec/Rel + env_dr_send (0x12E6A..0x12E99, ends in rts!)
-STAGE6_ENV1_CAVE_ADDR = 0x12E9A   # 40 B contiguous (0x12E9A..0x12EC1) -> s6_lfo_sel (38/40 B!)
+STAGE6_ENV1_CAVE_ADDR = 0x12E9A   # 40 B contiguous (0x12E9A..0x12EC1) -> s6_show_dest (38/40 B!)
 STAGE6_ENV2_CALL_ADDR = 0x12F14   # 22 B Env 2 Peak+Atk+Dec+Rel caller (push er6; add #5,er6; bsr 0x12E00; pop er6; bra 0x12FD6)
-STAGE6_ENV2_CAVE_ADDR = 0x12F2A   # 172 B contiguous (0x12F2A..0x12FD5) -> lfo_calc_rate + s6_lfo3_send
+STAGE6_ENV2_CAVE_ADDR = 0x12F2A   # 172 B contiguous (0x12F2A..0x12FD5) -> lfo_calc_rate + s6b_enc + STR_L3_UNIP
 STAGE6_RATE_CALL_ADDR = 0x1304C   # 8 B call+bra (bsr lfo_calc_rate; bra 0x13088)
-STAGE6_RATE_PKT_ADDR  = 0x13054   # 52 B contiguous (0x13054..0x13087) -> s6_show_dest
+STAGE6_RATE_PKT_ADDR  = 0x13054   # 52 B contiguous (0x13054..0x13087) -> s6_lfo_sel (42/52 B!)
 STAGE6_LFO1_ENTRY     = 0x12FEE   # 4 B bra to lfo12_driver @ 0x13156
 STAGE6_NOTEON_LFO_JMP = 0x12208   # Stock: 58 00 0D EA (bra 0x12FF6) -> bra lfo12_driver (0x13156) so Note-On runs LFO1+LFO2+Porta!
 STAGE6_LFO_DRV_ADDR   = 0x13154   # 2 B rts (for 0x12FF6 sub) + 44 B lfo12_driver (0x13154..0x13181)
@@ -2608,44 +2631,184 @@ STAGE6_STRINGS_BLOB = (
 
 
 def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[str, int]]:
-    """Assemble and cross-link all Stage 6 (v1.4.8) H8/300H LFO 3 caves."""
+    """Assemble and cross-link all Stage 6 (v1.4.8) + Stage 6b (v1.4.9) H8/300H LFO 3 caves."""
     str_base = STAGE6_ENV3_CAVE_ADDR
     ext = {
-        "HI08_VOICE_PTR": 0x00011C4A,
-        "HI08_INIT":      0x00014B18,
-        "HI08_WR_X":      0x00014B3C,
-        "HI08_WR_WORD":   0x00014B92,
-        "EXP_LUT_FN":     0x000148B6,
-        "ENV_PADR_SUB":   0x00012E00,
-        "LFO1_BODY":      0x00012FF6,
-        "PORTA_CONT":     0x000132B2,
-        "ENV1_SUS_CONT":  0x00012EC2,
-        "ENV2_SUS_CONT":  0x00012FD6,
-        "LFO_RATE_CONT":  0x00013088,
-        "ORIG_B6E8":      0x0000B6E8,
-        "ORIG_B704":      0x0000B704,
-        "ORIG_B86C":      0x0000B86C,
-        "ORIG_B988":      0x0000B988,
-        "ORIG_B992":      0x0000B992,
-        "ORIG_BAF6":      0x0000BAF6,
-        "GET_CTRL_PTR":   0x00008288,
-        "POPUP_ARM":      0x00008100,
-        "LCD_PRINT_L1":   0x00007B8A,
-        "LCD_PRINT_L2":   0x00007B94,
-        "LCD_PRINT_STR":  0x00007B6C,
-        "LCD_PUTCH":      0x00007B24,
-        "LCD_CLR_L2":     0x00006E4C,
-        "LCD_LINE2_POS":  0x00006E60,
-        "LCD_PRINT_U8":   0x00008946,
-        "NTH_STR":        0x0000922C,
-        "LFO_WAVE_STR":   0x00009776,
-        "STR_L3_DEST":    str_base + 0,
-        "STR_L3_RATE":    str_base + 11,
-        "STR_L3_DEPTH":   str_base + 22,
-        "STR_LFO_PFX":    str_base + 34,
-        "STR_WAVE_SFX":   str_base + 39,
-        "STR_DEST_TBL":   str_base + 49,
+        "HI08_VOICE_PTR":   0x00011C4A,
+        "HI08_INIT":        0x00014B18,
+        "HI08_WR_X":        0x00014B3C,
+        "HI08_WR_WORD":     0x00014B92,
+        "EXP_LUT_FN":       0x000148B6,
+        "OSC_PMOD_SUB":     STAGE6B_OSC1_SUB_ADDR,
+        "OSC1_LIN_CONT":    0x0001248A,
+        "OSC2_LIN_CONT":    0x00012708,
+        "OSC3_LIN_CONT":    0x00012986,
+        "ENV_PADR_SUB":     0x00012E00,
+        "LFO1_BODY":        0x00012FF6,
+        "PORTA_CONT":       0x000132B2,
+        "ENV1_SUS_CONT":    0x00012EC2,
+        "ENV2_SUS_CONT":    0x00012FD6,
+        "LFO_RATE_CONT":    0x00013088,
+        "ORIG_4964":        0x00004964,
+        "ORIG_49B2":        0x000049B2,
+        "ORIG_B6E8":        0x0000B6E8,
+        "ORIG_B704":        0x0000B704,
+        "ORIG_B86C":        0x0000B86C,
+        "ORIG_B988":        0x0000B988,
+        "ORIG_B992":        0x0000B992,
+        "ORIG_BAF6":        0x0000BAF6,
+        "MENUBTN_ENC_CONT": 0x0000DA22,
+        "MENUBTN_STORE":    0x0000DA66,
+        "MENUBTN_RTS":      0x0000DA76,
+        "GET_CTRL_PTR":     0x00008288,
+        "POPUP_ARM":        0x00008100,
+        "LCD_PRINT_L1":     0x00007B8A,
+        "LCD_PRINT_L2":     0x00007B94,
+        "LCD_PRINT_STR":    0x00007B6C,
+        "LCD_PUTCH":        0x00007B24,
+        "LCD_CLR_L2":       0x00006E4C,
+        "LCD_LINE2_POS":    0x00006E60,
+        "LCD_PRINT_U8":     0x00008946,
+        "NTH_STR":          0x0000922C,
+        "LFO_WAVE_STR":     0x00009776,
+        "STR_STOCK_OFF":    0x0000991E,  # Stock ROM "OFF\0"
+        "STR_STOCK_ON":     0x00009922,  # Stock ROM "ON \0"
+        "STR_L3_DEST":      str_base + 0,
+        "STR_L3_RATE":      str_base + 11,
+        "STR_L3_DEPTH":     str_base + 22,
+        "STR_LFO_PFX":      str_base + 34,
+        "STR_WAVE_SFX":     str_base + 39,
+        "STR_DEST_TBL":     str_base + 49,
     }
+
+    # 0a. Stage 6b Osc 1/2/3 HI08 Pitch-Mod Dedup (reclaims 172 B @ 0x1265C + 192 B @ 0x128C6 = 364 B!)
+    osc1_br = H8Asm(STAGE6B_OSC1_BR_ADDR, 12, "S6b_Osc1Br")
+    osc1_br.bcc16(0x00, "osc1_pmod_tramp")                # 4 B: bra osc1_pmod_tramp (0x12648)
+    osc1_br.emit(0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)  # 8 B clean nop pad (0x123BA..0x123C1)
+
+    osc2_call = H8Asm(STAGE6B_OSC2_CALL, 28, "S6b_Osc2Call")
+    osc2_call.bsr16("OSC_PMOD_SUB")                       # Osc 2 -> shared osc_pmod_sub @ 0x123C2
+    osc2_call.bcc16(0x00, "OSC2_LIN_CONT")                # bra 0x00012708
+    osc2_call.mark("osc1_pmod_tramp")                     # 0x12648 (20 B): exact displaced Osc 1 load + call + resume
+    osc2_call.emit(0x78, 0x60, 0x6A, 0x29, 0x00, 0x00, 0x00, 0x0A)  # mov.b @(0x0A, er6), r1l
+    osc2_call.emit(0x89, 0xC0, 0x17, 0xD1)                # add.b #0xC0, r1l; exts.w r1
+    osc2_call.bsr16("OSC_PMOD_SUB")                       # call shared osc_pmod_sub @ 0x123C2
+    osc2_call.bcc16(0x00, "OSC1_LIN_CONT")                # bra 0x0001248A
+
+    osc3_call = H8Asm(STAGE6B_OSC3_CALL, 8, "S6b_Osc3Call")
+    osc3_call.bsr16("OSC_PMOD_SUB")                       # Osc 3 -> shared osc_pmod_sub @ 0x123C2
+    osc3_call.bcc16(0x00, "OSC3_LIN_CONT")                # bra 0x00012986
+
+    # 0b. S6b_Osc2Cave @ 0x1265C (172 B cap): Expanded s6_lfo3_send (Wave/PHOFF/Rate/Mode/Depth/Dest) + STR_L3_PHASE
+    s6b_send = H8Asm(STAGE6B_OSC2_CAVE, 172, "S6b_Osc2Cave_Send")
+    s6b_send.mark("s6_lfo3_send")
+    s6b_send.emit(0x6D, 0xF2, 0x6D, 0xF4, 0x01, 0x00, 0x6D, 0xF5)  # push.w r2; push.w r4; push.l er5
+    s6b_send.bsr16("HI08_INIT")                           # er5 = 0x600000, invalidate @0x17B7C = 0xFFFF
+    # Wave -> X:$0500 (patch[0xAE] @ 0x18624; r4 auto-inc -> 0x0501)
+    s6b_send.emit(0x6A, 0x21, 0x00, 0x01, 0x86, 0x24, 0xE1, 0x1F)  # r1h = patch[0xAE] & 0x1F
+    s6b_send.emit(0x10, 0x01, 0x10, 0x01, 0x19, 0x99)     # r1h <<= 2; e1 = 0
+    s6b_send.emit(0x7A, 0x11, 0x00, 0x04, 0x99, 0x00)     # er1 += 0x049900
+    s6b_send.emit(0x79, 0x04, 0x05, 0x00)                 # r4 = 0x0500
+    s6b_send.bsr16("HI08_WR_X")
+    # Init Phase -> X:$0501 (patch[0xB6] @ 0x1862C; r4 already == 0x0501, auto-inc -> 0x0502!)
+    s6b_send.emit(0x6A, 0x21, 0x00, 0x01, 0x86, 0x2C, 0xE1, 0x7F)  # r1h = patch[0xB6] & 0x7F (0..127)
+    s6b_send.emit(0x10, 0x01, 0x18, 0x99, 0x0D, 0x19, 0x18, 0x11)  # r1h<<=1; r1l=0; e1=r1; r1h=0 -> phase << 17!
+    s6b_send.bsr16("HI08_WR_X")
+    # Rate -> X:$0502 (patch[0xAD] @ 0x18623; r4 already == 0x0502, preserved across lfo_calc_rate!)
+    s6b_send.emit(0x6A, 0x20, 0x00, 0x01, 0x86, 0x23)     # r0h = patch[0xAD]
+    s6b_send.bsr16("lfo_calc_rate")
+    s6b_send.bsr16("HI08_WR_X")
+    # Mode -> X:$0504 (patch[0xB5] bit 0 @ 0x1862B: 0=Bipolar $000000, 1=Unipolar $400000)
+    s6b_send.emit(0x1A, 0x91)                             # er1 = 0 (Bipolar)
+    s6b_send.emit(0x6A, 0x28, 0x00, 0x01, 0x86, 0x2B, 0x73, 0x08)  # r0l = patch[0xB5]; btst #0, r0l
+    s6b_send.bcc8(0x47, "l3m_bip")
+    s6b_send.emit(0x7A, 0x01, 0x40, 0x00, 0x00, 0x00)     # er1 = 0x40000000 ($400000 Unipolar)
+    s6b_send.mark("l3m_bip")
+    s6b_send.emit(0x79, 0x04, 0x05, 0x04)                 # r4 = 0x0504
+    s6b_send.bsr16("HI08_WR_X")
+    # Depth -> X:$0507 (patch[0xAF] @ 0x18625; r4 auto-inc -> 0x0508!)
+    s6b_send.emit(0x6A, 0x21, 0x00, 0x01, 0x86, 0x25, 0xE1, 0x7F)  # r1h = patch[0xAF] & 0x7F
+    s6b_send.emit(0x0C, 0x19, 0x10, 0x09, 0x0D, 0x19, 0x18, 0x11)  # r1l=v<<1; e1=r1; r1h=0 -> $000000..$7FFE00
+    s6b_send.emit(0x79, 0x04, 0x05, 0x07)                 # r4 = 0x0507
+    s6b_send.bsr16("HI08_WR_X")
+    # Dest -> X:$0508 (patch[0xB4] @ 0x1862A; r4 already == 0x0508!)
+    s6b_send.emit(0x1A, 0x91, 0x6A, 0x21, 0x00, 0x01, 0x86, 0x2A, 0xA1, 0x06)  # er1=0; r1h=patch[0xB4]; cmp #6
+    s6b_send.bcc8(0x43, "l3d_ok")
+    s6b_send.emit(0x18, 0x11)                             # clamp >6 -> 0
+    s6b_send.mark("l3d_ok")
+    s6b_send.bsr16("HI08_WR_X")
+    s6b_send.emit(0x01, 0x00, 0x6D, 0x75, 0x6D, 0x74, 0x6D, 0x72, 0x54, 0x70)  # pop.l er5; pop.w r4; pop.w r2; rts
+    s6b_send.mark("STR_L3_PHASE")
+    s6b_send.emit(*b"LFO 3 Init Phase\x00")               # 17 B
+
+    # 0c. S6b_Osc3Cave @ 0x128C6 (192 B cap): MenuBtn 3 Page Wrap + Check + Enter/Display + Draw Pages 14 & 15
+    s6b_ui = H8Asm(STAGE6B_OSC3_CAVE, 192, "S6b_Osc3Cave_Menu3")
+    # MenuBtn 3 wrap-around (0x0DA60 hook; preserves live er0 = @0x1F2A0 using r1l!)
+    s6b_ui.mark("s6b_page_wrap")
+    s6b_ui.emit(0x6A, 0x29, 0x00, 0x01, 0xF2, 0x94, 0xA9, 0x03)    # r1l = @0x1F294; cmp.b #3, r1l
+    s6b_ui.bcc8(0x46, "pw_stock")                                  # != 3 -> 100% stock clamp!
+    s6b_ui.emit(0x0C, 0xEE)                                        # test sign of r6l (0xFF underflow vs 0x10 overflow)
+    s6b_ui.bcc8(0x4B, "pw_max")                                    # bmi -> 0 -> 15!
+    s6b_ui.emit(0xFE, 0x00)                                        # 15 -> 0!
+    s6b_ui.jmp24("MENUBTN_STORE")
+    s6b_ui.mark("pw_stock")
+    s6b_ui.emit(0x1C, 0x6E)                                        # cmp.b r6h, r6l (exact stock CCR!)
+    s6b_ui.bcc8(0x4A, "pw_max")                                    # bpl -> clamp to page_cnt - 1
+    s6b_ui.jmp24("MENUBTN_RTS")                                    # bmi -> clamp at 0
+    s6b_ui.mark("pw_max")
+    s6b_ui.emit(0x0C, 0x6E, 0x1A, 0x0E)                            # mov.b r6h, r6l; dec.b r6l
+    s6b_ui.jmp24("MENUBTN_STORE")
+
+    # Shared MenuBtn 3 virtual page check: returns r0l = 14/15 (Z=0) if @1F294==3 && @1B196>=14, else 0 (Z=1)
+    # Preserves r6l (encoder delta)!
+    s6b_ui.mark("s6b_chk_l3")
+    s6b_ui.emit(0x6A, 0x28, 0x00, 0x01, 0xF2, 0x94, 0xA8, 0x03)    # @0x1F294 == 3?
+    s6b_ui.bcc8(0x46, "chk_no")
+    s6b_ui.emit(0x6A, 0x28, 0x00, 0x01, 0xB1, 0x96, 0xA8, 0x0E)    # @0x1B196 >= 14?
+    s6b_ui.bcc8(0x44, "chk_yes")
+    s6b_ui.mark("chk_no")
+    s6b_ui.emit(0x18, 0x88)                                        # sub.b r0l, r0l (0)
+    s6b_ui.mark("chk_yes")
+    s6b_ui.emit(0x0C, 0x88, 0x54, 0x70)                            # mov.b r0l, r0l (sets Z); rts
+
+    # MenuBtn on_enter hook (0x0D954): stock jsr 0x4964 + jmp 0x49B2 unless MenuBtn 3 Page 14/15
+    s6b_ui.mark("s6b_enter_disp")
+    s6b_ui.bcc8(0x55, "s6b_chk_l3")
+    s6b_ui.bcc8(0x46, "ent_l3")
+    s6b_ui.jsr24("ORIG_4964")
+    s6b_ui.jmp24("ORIG_49B2")
+    s6b_ui.mark("ent_l3")
+    s6b_ui.emit(0x79, 0x00, 0x00, 0x01)                            # mov.w #0x0001, r0 (r0h=0, r0l=1)
+    s6b_ui.emit(0x6B, 0xA0, 0x00, 0x01, 0xD2, 0x90)                # @0x1D290 = 1
+    s6b_ui.emit(0x6A, 0xA8, 0x00, 0x01, 0xD2, 0xE7)                # @0x1D2E7 = 1
+    s6b_ui.emit(0x6A, 0xA0, 0x00, 0x01, 0xD2, 0xD4)                # @0x1D2D4 = 0
+    # Falls directly into s6b_disp (reloads @0x1B196 & renders Page 14/15!)
+
+    # MenuBtn Page Up/Down & Encoder redraw hook (0x0DA72): stock 0x49B2 unless MenuBtn 3 Page 14/15
+    s6b_ui.mark("s6b_disp")
+    s6b_ui.bcc8(0x55, "s6b_chk_l3")
+    s6b_ui.bcc8(0x46, "s6b_draw_page")
+    s6b_ui.jmp24("ORIG_49B2")
+
+    # Render Page 14 ("LFO 3 Unipolar" / "OFF"|"ON ") or Page 15 ("LFO 3 Init Phase" / "0..127")
+    s6b_ui.mark("s6b_draw_page")
+    s6b_ui.emit(0xA8, 0x0E)                                        # Page 14?
+    s6b_ui.bcc8(0x46, "dr_p15")
+    s6b_ui.movl_imm(6, "STR_L3_UNIP")
+    s6b_ui.jsr24("LCD_PRINT_L1")
+    s6b_ui.movl_imm(6, "STR_STOCK_OFF")                            # "OFF\0" @ 0x0000991E
+    s6b_ui.emit(0x6A, 0x28, 0x00, 0x01, 0x86, 0x2B, 0x73, 0x08)    # patch[0xB5] bit 0
+    s6b_ui.bcc8(0x47, "dr_p14_l2")
+    s6b_ui.movl_imm(6, "STR_STOCK_ON")                             # "ON \0" @ 0x00009922
+    s6b_ui.mark("dr_p14_l2")
+    s6b_ui.jmp24("LCD_PRINT_L2")                                   # clears Line 2 & prints OFF/ON!
+    s6b_ui.mark("dr_p15")
+    s6b_ui.movl_imm(6, "STR_L3_PHASE")
+    s6b_ui.jsr24("LCD_PRINT_L1")
+    s6b_ui.jsr24("LCD_CLR_L2")                                     # clear all 16 cols of Line 2
+    s6b_ui.jsr24("LCD_LINE2_POS")                                  # cursor Line 2 Col 0
+    s6b_ui.emit(0x6A, 0x2E, 0x00, 0x01, 0x86, 0x2C, 0xEE, 0x7F)    # r6l = patch[0xB6] & 0x7F (0..127)
+    s6b_ui.jmp24("LCD_PRINT_U8")                                   # tail-call!
 
     # 1. Env3 skip + Env 1 PADR caller @ 0x12D6A (16 / 16 B)
     env3_skip = H8Asm(STAGE6_ENV3_SKIP_ADDR, 16, "S6_Env3Skip")
@@ -2693,7 +2856,7 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
     s6_rpkt.jsr24("LCD_PRINT_L2")
     s6_rpkt.jmp24("POPUP_ARM")
 
-    # 5. Env 2 PADR caller @ 0x12F14 (22 / 22 B) + S6_Env2_Cave @ 0x12F2A (172 B cap): lfo_calc_rate + s6_lfo3_send!
+    # 5. Env 2 PADR caller @ 0x12F14 (22 / 22 B) + S6_Env2_Cave @ 0x12F2A (172 B cap): lfo_calc_rate + s6b_enc + STR_L3_UNIP!
     env2_call = H8Asm(STAGE6_ENV2_CALL_ADDR, 22, "S6_Env2Call")
     env2_call.emit(0x01, 0x00, 0x6D, 0xF6)                # push.l er6
     env2_call.emit(0x7A, 0x16, 0x00, 0x00, 0x00, 0x05)    # add.l #5, er6 (patch[0x42/43/44/46]!)
@@ -2701,7 +2864,7 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
     env2_call.emit(0x01, 0x00, 0x6D, 0x76)                # pop.l er6
     env2_call.bcc16(0x00, "ENV2_SUS_CONT")                # bra 0x00012FD6 (stock Env 2 Sustain + rts!)
 
-    s6_e2c = H8Asm(STAGE6_ENV2_CAVE_ADDR, 172, "S6_Env2Cave_HI08")
+    s6_e2c = H8Asm(STAGE6_ENV2_CAVE_ADDR, 172, "S6_Env2Cave_RateEnc")
     # 5a. Shared stock LFO free-rate converter (r0h = 0..127 -> er1 = Q23<<8 phase inc, 60 B)
     s6_e2c.mark("lfo_calc_rate")
     s6_e2c.emit(0xF8, 0x00, 0x6D, 0xF0, 0x11, 0x10)       # r0l=0; push.w r0; shlr.w r0
@@ -2718,33 +2881,47 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
     s6_e2c.emit(0x52, 0x21, 0x52, 0x20, 0x0D, 0x80)       # mulxu r2,er1; mulxu r2,er0; r0=e0
     s6_e2c.emit(0x19, 0x88, 0x0A, 0x81, 0x10, 0x31, 0x54, 0x70)  # e0=0; er1+=er0; shll.l er1; rts
 
-    # 5b. s6_lfo3_send (streams Wave/Rate/Depth/Dest -> X:$0500/$0502/$0507/$0508; preserves r2, r4, er5, er6; 102 B)
-    s6_e2c.mark("s6_lfo3_send")
-    s6_e2c.emit(0x6D, 0xF2, 0x6D, 0xF4, 0x01, 0x00, 0x6D, 0xF5)  # push.w r2; push.w r4; push.l er5
-    s6_e2c.bsr16("HI08_INIT")                             # er5 = 0x600000, invalidate @0x17B7C = 0xFFFF
-    # Wave -> X:$0500 (patch[0xAE] @ 0x18624)
-    s6_e2c.emit(0x6A, 0x21, 0x00, 0x01, 0x86, 0x24, 0xE1, 0x1F)  # r1h = patch[0xAE] & 0x1F
-    s6_e2c.emit(0x10, 0x01, 0x10, 0x01, 0x19, 0x99)       # r1h <<= 2; e1 = 0
-    s6_e2c.emit(0x7A, 0x11, 0x00, 0x04, 0x99, 0x00)       # er1 += 0x049900
-    s6_e2c.emit(0x79, 0x04, 0x05, 0x00)                   # r4 = 0x0500
-    s6_e2c.bsr16("HI08_WR_X")
-    # Rate -> X:$0502 (patch[0xAD] @ 0x18623)
-    s6_e2c.emit(0x6A, 0x20, 0x00, 0x01, 0x86, 0x23)       # r0h = patch[0xAD]
-    s6_e2c.bcc8(0x55, "lfo_calc_rate")
-    s6_e2c.emit(0x79, 0x04, 0x05, 0x02)                   # r4 = 0x0502
-    s6_e2c.bsr16("HI08_WR_X")
-    # Depth -> X:$0507 (patch[0xAF] @ 0x18625)
-    s6_e2c.emit(0x6A, 0x21, 0x00, 0x01, 0x86, 0x25, 0xE1, 0x7F)  # r1h = patch[0xAF] & 0x7F
-    s6_e2c.emit(0x0C, 0x19, 0x10, 0x09, 0x0D, 0x19, 0x18, 0x11)  # r1l=v<<1; e1=r1; r1h=0 -> $000000..$7FFE00
-    s6_e2c.emit(0x79, 0x04, 0x05, 0x07)                   # r4 = 0x0507 (auto-inc -> 0x0508!)
-    s6_e2c.bsr16("HI08_WR_X")
-    # Dest -> X:$0508 (patch[0xB4] @ 0x1862A; r4 already == 0x0508!)
-    s6_e2c.emit(0x1A, 0x91, 0x6A, 0x21, 0x00, 0x01, 0x86, 0x2A, 0xA1, 0x06)  # er1=0; r1h=patch[0xB4]; cmp #6
-    s6_e2c.bcc8(0x43, "l3d_ok")
-    s6_e2c.emit(0x18, 0x11)                               # clamp >6 -> 0
-    s6_e2c.mark("l3d_ok")
-    s6_e2c.bsr16("HI08_WR_X")
-    s6_e2c.emit(0x01, 0x00, 0x6D, 0x75, 0x6D, 0x74, 0x6D, 0x72, 0x54, 0x70)  # pop.l er5; pop.w r4; pop.w r2; rts
+    # 5b. Stage 6b MenuBtn 3 Encoder Edit Hook (0x0DA1A): Page 14 Unipolar (patch[0xB5] b0) / Page 15 Phase (patch[0xB6] 0..127)
+    s6_e2c.mark("s6b_enc")
+    s6_e2c.bsr16("s6b_chk_l3")                            # r0l = 14/15 (Z=0) if MenuBtn 3 P14/15, else 0 (Z=1); preserves r6l!
+    s6_e2c.bcc8(0x46, "enc_l3")
+    s6_e2c.emit(0xF8, 0x01, 0x6A, 0xA8, 0x00, 0x01, 0xD3, 0x03)  # exact displaced 0x0DA1A..0x0DA21
+    s6_e2c.jmp24("MENUBTN_ENC_CONT")                      # jmp @0x0000DA22 (100% stock!)
+    s6_e2c.mark("enc_l3")
+    s6_e2c.emit(0xF9, 0x01, 0x6A, 0xA9, 0x00, 0x01, 0xD3, 0x03)  # @0x1D303 = 1
+    s6_e2c.emit(0x0C, 0xEE)                               # delta r6l == 0?
+    s6_e2c.bcc8(0x47, "enc_dn")
+    s6_e2c.emit(0xA8, 0x0E)                               # Page 14 (Unipolar) or 15 (Phase)?
+    s6_e2c.bcc8(0x46, "enc_p15")
+    # Page 14: patch[0xB5] bit 0 (delta > 0 -> 1 ON, delta < 0 -> 0 OFF)
+    s6_e2c.emit(0x6A, 0x29, 0x00, 0x01, 0x86, 0x2B, 0x0C, 0xEE)  # r1l = patch[0xB5]; test sign of r6l
+    s6_e2c.bcc8(0x4B, "enc_off")
+    s6_e2c.emit(0x70, 0x09)                               # bset #0, r1l (ON / Unipolar)
+    s6_e2c.bcc8(0x40, "enc_sb5")
+    s6_e2c.mark("enc_off")
+    s6_e2c.emit(0x72, 0x09)                               # bclr #0, r1l (OFF / Bipolar)
+    s6_e2c.mark("enc_sb5")
+    s6_e2c.emit(0x6A, 0xA9, 0x00, 0x01, 0x86, 0x2B)       # store patch[0xB5]
+    s6_e2c.bcc8(0x40, "enc_tx")
+    # Page 15: patch[0xB6] 0..127 clamped
+    s6_e2c.mark("enc_p15")
+    s6_e2c.emit(0x6A, 0x29, 0x00, 0x01, 0x86, 0x2C, 0xE9, 0x7F)  # r1l = patch[0xB6] & 0x7F
+    s6_e2c.emit(0x08, 0xE9)                               # add.b r6l, r1l
+    s6_e2c.bcc8(0x4A, "enc_sb6")                          # bpl -> valid 0..127!
+    s6_e2c.emit(0x0C, 0xEE)                               # test sign of delta r6l
+    s6_e2c.bcc8(0x4A, "enc_c7f")                          # bpl -> clamp 127
+    s6_e2c.emit(0xF9, 0x00)                               # clamp 0
+    s6_e2c.bcc8(0x40, "enc_sb6")
+    s6_e2c.mark("enc_c7f")
+    s6_e2c.emit(0xF9, 0x7F)                               # clamp 127
+    s6_e2c.mark("enc_sb6")
+    s6_e2c.emit(0x6A, 0xA9, 0x00, 0x01, 0x86, 0x2C)       # store patch[0xB6]
+    s6_e2c.mark("enc_tx")
+    s6_e2c.bsr16("s6_lfo3_send")                          # stream X:$0500/$0501/$0502/$0504/$0507/$0508!
+    s6_e2c.mark("enc_dn")
+    s6_e2c.bcc16(0x00, "s6b_disp")                        # redraw Page 14 or 15 cleanly!
+    s6_e2c.mark("STR_L3_UNIP")
+    s6_e2c.emit(*b"LFO 3 Unipolar\x00")                   # 15 B
 
     # 6. Stock LFO 1/2 rate hook @ 0x1304C (8 B) + S6_RatePkt @ 0x13054 (52 B): s6_lfo_sel (42 / 52 B, +10 B spare!)
     rate_call = H8Asm(STAGE6_RATE_CALL_ADDR, 8, "S6_RateCall")
@@ -2876,7 +3053,24 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
     s6_e1c.emit(0xF8, 0x01, 0x6A, 0xA8, 0x00, 0x01, 0xD2, 0x89)  # @0x1D289 = 0x01 (Synth popup mode)
     s6_e1c.emit(0x54, 0x70)                               # rts
 
-    blocks = (env3_skip, s6_env3, env1_dr, s6_sel, env2_call, s6_e2c, rate_call, s6_rpkt, lfo_drv, s6_main, s6_e1c)
+    blocks = (
+        osc1_br,
+        osc2_call,
+        osc3_call,
+        s6b_send,
+        s6b_ui,
+        env3_skip,
+        s6_env3,
+        env1_dr,
+        s6_sel,
+        env2_call,
+        s6_e2c,
+        rate_call,
+        s6_rpkt,
+        lfo_drv,
+        s6_main,
+        s6_e1c,
+    )
     all_syms = dict(ext)
     for b in blocks:
         all_syms.update(b.labels)
@@ -2884,8 +3078,33 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
 
 
 def apply_stage6_lfo3(rom: bytearray) -> dict[str, int]:
-    """Apply Stage 6 (v1.4.8) Global LFO 3 + 3rd LED + Waveform/Dest Split + HI08 streaming."""
+    """Apply Stage 6 (v1.4.8) + Stage 6b (v1.4.9) Global LFO 3 + 3rd LED + MenuBtn 3 Pages 14 & 15."""
     # Strict stock-ROM assertions before touching a single byte
+    assert bytes(rom[STAGE6B_OSC1_BR_ADDR : STAGE6B_OSC1_BR_ADDR + 12]) == bytes.fromhex(
+        "7860 6A29 0000 000A 89C0 17D1"
+    ), "Unexpected stock bytes at Osc 1 pmod entry 0x123B6"
+    assert bytes(rom[STAGE6B_OSC1_TAIL_JMP : STAGE6B_OSC1_TAIL_JMP + 4]) == bytes.fromhex("5C00 2708"), (
+        "Unexpected stock bytes at Osc 1 pmod tail 0x12486"
+    )
+    assert bytes(rom[STAGE6B_OSC2_CALL : STAGE6B_OSC2_CALL + 8]) == bytes.fromhex("7860 6A28 0000 0022"), (
+        "Unexpected stock bytes at Osc 2 pmod entry 0x12640"
+    )
+    assert bytes(rom[STAGE6B_OSC3_CALL : STAGE6B_OSC3_CALL + 8]) == bytes.fromhex("7860 6A28 0000 0022"), (
+        "Unexpected stock bytes at Osc 3 pmod entry 0x128BE"
+    )
+    assert rom[STAGE6B_MB3_CNT_ADDR] == 0x0E, "Unexpected stock MenuBtn 3 page count at 0x0D85F"
+    assert bytes(rom[STAGE6B_MB3_ENT_HOOK : STAGE6B_MB3_ENT_HOOK + 8]) == bytes.fromhex("5E00 4964 5A00 49B2"), (
+        "Unexpected stock bytes at MenuBtn on_enter 0x0D954"
+    )
+    assert bytes(rom[STAGE6B_MB3_ENC_HOOK : STAGE6B_MB3_ENC_HOOK + 8]) == bytes.fromhex("F801 6AA8 0001 D303"), (
+        "Unexpected stock bytes at MenuBtn on_encoder 0x0DA1A"
+    )
+    assert bytes(rom[STAGE6B_MB3_WRAP_HOOK : STAGE6B_MB3_WRAP_HOOK + 6]) == bytes.fromhex("4B14 0C6E 1A0E"), (
+        "Unexpected stock bytes at MenuBtn page clamp 0x0DA60"
+    )
+    assert bytes(rom[STAGE6B_MB3_DISP_HOOK : STAGE6B_MB3_DISP_HOOK + 6]) == bytes.fromhex("5E00 49B2 5470"), (
+        "Unexpected stock bytes at MenuBtn page draw 0x0DA72"
+    )
     assert bytes(rom[STAGE6_ENV3_SKIP_ADDR : STAGE6_ENV3_SKIP_ADDR + 8]) == bytes.fromhex("5C00 1B1E 7830 6A29"), (
         "Unexpected stock bytes at Env 3 HI08 writer 0x12D6A"
     )
@@ -2926,30 +3145,45 @@ def apply_stage6_lfo3(rom: bytearray) -> dict[str, int]:
     rom[0x13045] = 0x40
     rom[0x130E9] = 0x40
 
-    # 2. Patch 0x12FEE & Note-On tail 0x12208 -> bra lfo12_driver (0x13156)
+    # 2. Stage 6b Osc 1 pmod tail bsr -> bra (turns 0x123C2..0x12489 into self-returning osc_pmod_sub!)
+    rom[STAGE6B_OSC1_TAIL_JMP] = 0x58
+
+    # 3. Patch 0x12FEE & Note-On tail 0x12208 -> bra lfo12_driver (0x13156)
     drv_disp = s6_syms["lfo12_driver"] - (STAGE6_LFO1_ENTRY + 4)
     rom[STAGE6_LFO1_ENTRY : STAGE6_LFO1_ENTRY + 4] = bytes([0x58, 0x00]) + drv_disp.to_bytes(2, "big", signed=True)
     noteon_disp = s6_syms["lfo12_driver"] - (STAGE6_NOTEON_LFO_JMP + 4)
     rom[STAGE6_NOTEON_LFO_JMP : STAGE6_NOTEON_LFO_JMP + 4] = bytes([0x58, 0x00]) + noteon_disp.to_bytes(2, "big", signed=True)
 
-    # 3. Write all assembled Stage 6 H8/300H cave payloads
+    # 4. Write all assembled Stage 6 + Stage 6b H8/300H cave payloads
     for name, (base, limit, payload) in caves.items():
         rom[base : base + len(payload)] = payload
 
-    # 4. Patch 0x14248 (tail of Pan Mod LFO 0x141B0) -> jmp @s6_lfo3_from_fx
+    # 5. Patch 0x14248 (tail of Pan Mod LFO 0x141B0) -> jmp @s6_lfo3_from_fx
     rom[STAGE6_FX_TAIL_HOOK : STAGE6_FX_TAIL_HOOK + 4] = bytes([0x5A]) + s6_syms["s6_lfo3_from_fx"].to_bytes(3, "big")
 
-    # 5. Patch 5 32-bit front-panel LFO dispatch pointers (all pass through stock outside Synth Mode != 0x29!)
+    # 6. Patch 5 32-bit front-panel LFO dispatch pointers (all pass through stock outside Synth Mode != 0x29!)
     rom[STAGE6_BTN_A_PTR : STAGE6_BTN_A_PTR + 4] = s6_syms["s6_lfo_btn"].to_bytes(4, "big")
     rom[STAGE6_BTN_B_PTR : STAGE6_BTN_B_PTR + 4] = s6_syms["s6_lfo_btn"].to_bytes(4, "big")
     rom[STAGE6_LFO_SEL_PTR : STAGE6_LFO_SEL_PTR + 4] = s6_syms["s6_lfo_sel"].to_bytes(4, "big")
     rom[STAGE6_SPEED_KNOB_PTR : STAGE6_SPEED_KNOB_PTR + 4] = s6_syms["s6_lfo_knob"].to_bytes(4, "big")
     rom[STAGE6_DELAY_KNOB_PTR : STAGE6_DELAY_KNOB_PTR + 4] = s6_syms["s6_lfo_knob"].to_bytes(4, "big")
 
+    # 7. Stage 6b MenuBtn 3 hooks (LFO Edit submenu: 14 -> 16 pages, wrap 15<->0, virtual Pages 14 & 15)
+    rom[STAGE6B_MB3_CNT_ADDR] = 0x10
+    rom[STAGE6B_MB3_ENT_HOOK : STAGE6B_MB3_ENT_HOOK + 4] = bytes([0x5A]) + s6_syms["s6b_enter_disp"].to_bytes(3, "big")
+    rom[STAGE6B_MB3_ENC_HOOK : STAGE6B_MB3_ENC_HOOK + 8] = (
+        bytes([0x5A]) + s6_syms["s6b_enc"].to_bytes(3, "big") + bytes([0x00, 0x00, 0x00, 0x00])
+    )
+    rom[STAGE6B_MB3_WRAP_HOOK : STAGE6B_MB3_WRAP_HOOK + 6] = (
+        bytes([0x5A]) + s6_syms["s6b_page_wrap"].to_bytes(3, "big") + bytes([0x00, 0x00])
+    )
+    rom[STAGE6B_MB3_DISP_HOOK : STAGE6B_MB3_DISP_HOOK + 4] = bytes([0x5E]) + s6_syms["s6b_disp"].to_bytes(3, "big")
+
     summary = ", ".join(f"{n}@0x{b:05X}[{len(p)}/{l}B]" for n, (b, l, p) in caves.items())
     print(
-        f"Applied Stage 6 LFO 3 (Sel@0x{s6_syms['s6_lfo_sel']:05X}, Btn@0x{s6_syms['s6_lfo_btn']:05X}, "
-        f"Knob@0x{s6_syms['s6_lfo_knob']:05X}, HI08@0x{s6_syms['s6_lfo3_send']:05X}): {summary}"
+        f"Applied Stage 6+6b LFO 3 (Sel@0x{s6_syms['s6_lfo_sel']:05X}, Btn@0x{s6_syms['s6_lfo_btn']:05X}, "
+        f"Knob@0x{s6_syms['s6_lfo_knob']:05X}, HI08@0x{s6_syms['s6_lfo3_send']:05X}, "
+        f"MB3@0x{s6_syms['s6b_enter_disp']:05X}/0x{s6_syms['s6b_enc']:05X}): {summary}"
     )
     return s6_syms
 

@@ -31,8 +31,16 @@ Single source of truth for all custom H8S/2320 ROM caves, hook sites, HD44780 CG
 | `0x0B574..0x0B577` | `00 00 B7 04` (LFO Speed) | `00 01 32 32` (`s6_lfo_knob`) | `S6_LfoDedup_UI` | Stage 6 (`v1.4.8`) | Bank 2 `LFO Speed` → LFO 3 Rate `patch[0xAD]` (`X:$0502`); LFO 1/2 & non-Synth → `0x0B704` |
 | `0x0B59E..0x0B5A1` | `00 00 B7 04` (LFO Delay) | `00 01 32 32` (`s6_lfo_knob`) | `S6_LfoDedup_UI` | Stage 6 (`v1.4.8`) | Bank 2 `LFO Delay` → LFO 3 Depth `patch[0xAF]` (`X:$0507`); LFO 1/2 & non-Synth → `0x0B704` |
 | `0x0BA9A..0x0BA9D` | `5C 00 FD D0` (`bsr 0x0B86E`) | `5E 00 AA 18` (`jsr @0x0AA18`) | `S5_CompMega` | Stage 5 (`v1.4.7`) | Synth Mode FX Select Up/Down toggles `4 ↔ 5` (Distortion ↔ EQ); non-Synth calls stock `0x0B86E` |
+| `0x0D85F` | `0E` (`14` pages) | `10` (`16` pages) | — | Stage 6b (`v1.4.9`) | Append virtual Pages 14 & 15 (`LFO 3 Unipolar` / `LFO 3 Init Phase`) to `MenuBtn 3` LFO Edit |
+| `0x0D954..0x0D957` | `5E 00 49 64` (`jsr @0x04964`) | `5A 01 29 04` (`jmp @0x12904`) | `S6b_Osc3Cave_Menu3` | Stage 6b (`v1.4.9`) | `MenuBtn` `on_enter` intercept: Pages 14/15 render cleanly without stock flicker (`!=3` or `<14` → stock) |
+| `0x0DA1A..0x0DA21` | `F8 01 6A A8 00 01 D3 03` | `5A 01 2F 68 00 00 00 00` (`jmp @0x12F68; 2×nop`) | `S6_Env2Cave_RateEnc` | Stage 6b (`v1.4.9`) | `MenuBtn` encoder edit intercept: Page 14 `patch[0xB5]` bit 0 / Page 15 `patch[0xB6]` `0..127` + HI08 stream |
+| `0x0DA60..0x0DA65` | `4B 14 0C 6E 1A 0E` (clamp) | `5A 01 28 C6 00 00` (`jmp @0x128C6; nop`) | `S6b_Osc3Cave_Menu3` | Stage 6b (`v1.4.9`) | `MenuBtn 3` page wrap-around (`15 → 0` & `0 → 15`); all other menus (`@0x1F294 != 3`) stay stock clamp |
+| `0x0DA72..0x0DA75` | `5E 00 49 B2` (`jsr @0x049B2`) | `5E 01 29 26` (`jsr @0x12926`) | `S6b_Osc3Cave_Menu3` | Stage 6b (`v1.4.9`) | `MenuBtn` Page Up/Down redraw intercept: Pages 14/15 render LFO 3 Unipolar/Init Phase (`<14`/`!=3` → stock) |
 | `0x11B4C..0x11B4F` | Stock WT uploader entry | `58 00 00 9E` (`bra 0x11BEE`) | — | Stage 1/2 (`v1.4.3`) | Skip bypassed 9-block Flash WT boot uploader (`C5`) |
 | `0x12208..0x1220B` | `58 00 0D EA` (`bra 0x12FF6`) | `58 00 0F 4A` (`bra 0x13156`) | `S6_Lfo12Drv` | Stage 6 (`v1.4.8`) | Note-On tail branch → `lfo12_driver` so Note-On uploads LFO 1 + LFO 2 + Portamento (`VX_PORTA_TGT` pitch) |
+| `0x123B6..0x123C1` | Stock Osc 1 `0x0A` load (`12 B`) | `58 00 02 8E` (`bra 0x12648`) + `4×nop` | `S6b_Osc2Call` | Stage 6b (`v1.4.9`) | Trampoline to shared `osc_pmod_sub` (`0x123C2..0x12489`, tail `0x12486` `bsr`→`bra 0x14B92`); `8 B` pad free |
+| `0x12640..0x1265B` | Stock Osc 2 pmod (`200 B`) | `bsr 0x123C2; bra 0x12708` + `osc1_pmod_tramp` (`28 B`) | `S6b_Osc2Call` | Stage 6b (`v1.4.9`) | Reuse `osc_pmod_sub` for Osc 2 + Osc 1 trampoline (frees `0x1265C..0x12707`, `172 B`) |
+| `0x128BE..0x128C5` | Stock Osc 3 pmod (`200 B`) | `bsr 0x123C2; bra 0x12986` (`8 B`) | `S6b_Osc3Call` | Stage 6b (`v1.4.9`) | Reuse `osc_pmod_sub` for Osc 3 (frees `0x128C6..0x12985`, `192 B`) |
 | `0x12D6A..0x12D79` | Stock Env 3 HI08 writer | `79 04 00 71 ... 58 00 01 48` (`16 B`) | `S6_Env3Skip` | Stage 6 (`v1.4.8`) | Skip bypassed Env 3 HI08 writer; call shared Env 1/2 `0x12E00` + branch to `0x12EC2` |
 | `0x12E6A..0x12E99` | Stock Env 1 Dec/Rel (`88 B`) | Compact `env_dr_send` (`48 B`, ends `rts`) | `S6_Env1DR_Sub` | Stage 6 (`v1.4.8`) | Deduped Env 1/2 Decay & Release HI08 subroutine (frees `0x12E9A..0x12EC1`, `40 B`) |
 | `0x12F14..0x12F29` | Stock Env 2 Peak..Rel (`194 B`) | `er6 += 5; bsr 0x12E00; bra 0x12FD6` (`22 B`) | `S6_Env2Call` | Stage 6 (`v1.4.8`) | Reuse Env 1 Peak/Atk/Dec/Rel HI08 writer for Env 2 (frees `0x12F2A..0x12FD5`, `172 B`) |
@@ -73,9 +81,11 @@ Single source of truth for all custom H8S/2320 ROM caves, hook sites, HD44780 CG
 | `S5_BootLogo_Show` | `0x10C7A..0x10C89` | `14 / 16 B` | `3 B`* | Stage 5 (`v1.4.7`) | Reclaimed `V12-Str` (`0x10C79` odd `1 B` + `2 B` tail); `0x07A2` splash display + delay trampoline |
 | `C5` | `0x11B50..0x11BED` | `158 / 158 B` | `0 B` | Stage 2 + Stage 4 | Bypassed WT boot uploader (`0x11B4C` skip); `Waves 14..16` (`150 B`) + Stage 4 S1 Bolt (`8 B` @ `0x11BE6`) |
 | `C6` | `0x11C1C..0x11C49` | `45 / 46 B` | `1 B` | Stage 2 (`v1.4.4`) | Dead WT helper; 4 Dist transfer curves (`40 B`) + `" BYP\0"` (`5 B`) |
+| `S6b_Osc2Cave_Send` | `0x1265C..0x12707` | `169 / 172 B` | `3 B` | Stage 6b (`v1.4.9`) | Osc 1/2/3 HI08 pmod dedup; expanded `s6_lfo3_send` (`X:$0500/$0501/$0502/$0504/$0507/$0508`) + `"LFO 3 Init Phase\0"` (`17 B`) |
+| `S6b_Osc3Cave_Menu3` | `0x128C6..0x12985` | `174 / 192 B` | `18 B` | Stage 6b (`v1.4.9`) | Osc 1/2/3 HI08 pmod dedup; `s6b_page_wrap`, `s6b_chk_l3`, `s6b_enter_disp`, `s6b_disp`, `s6b_draw_page` (Pages 14 & 15) |
 | `S6_Env3_Str_Fx` | `0x12D7A..0x12DFF` | `122 / 134 B` | `12 B` | Stage 6 (`v1.4.8`) | Bypassed Env 3 HI08 writer; LFO 3 LCD & 7-Dest strings (`108 B`) + `s6_lfo3_from_fx` (`14 B` @ `0x12DE6`) |
 | `S6_Env1Cave_ShowDest` | `0x12E9A..0x12EC1` | `38 / 40 B` | `2 B` | Stage 6 (`v1.4.8`) | Deduped Env 1 Dec/Rel tail; `s6_show_dest` (`"LFO 3 Dest"` + dest name LCD readout) |
-| `S6_Env2Cave_HI08` | `0x12F2A..0x12FD5` | `170 / 172 B` | `2 B` | Stage 6 (`v1.4.8`) | Deduped Env 2 Peak..Rel; shared `lfo_calc_rate` (`60 B`) + `s6_lfo3_send` (`110 B` @ `0x12F68` → `X:$0500/$0502/$0507/$0508`) |
+| `S6_Env2Cave_RateEnc` | `0x12F2A..0x12FD5` | `171 / 172 B` | `1 B` | Stage 6/6b (`v1.4.9`) | Deduped Env 2 Peak..Rel; shared `lfo_calc_rate` (`60 B`) + `s6b_enc` (`96 B` @ `0x12F68`) + `"LFO 3 Unipolar\0"` (`15 B`) |
 | `S6_RatePkt_Sel` | `0x13054..0x13087` | `42 / 52 B` | `10 B` | Stage 6 (`v1.4.8`) | Extracted LFO rate math; `s6_lfo_sel` (3-way LFO Select `0→1→2→0` + 3rd LED `0x17A4D` bit 2) |
 | `S6_LfoDedup_UI` | `0x13182..0x132B1` | `292 / 304 B` | `12 B` | Stage 6 (`v1.4.8`) | 2-pass LFO 1/2 HI08 dedup (`46 B` driver @ `0x13154`); `s6_lfo_btn` (`0x13182`, Wave ▲ / Dest ▼) + `s6_lfo_knob` (`0x13232`, Rate/Depth + `0x06E4C` L2 clear) |
 | `C13` | `0x1389C..0x13947` | `168 / 172 B` | `4 B` | Stage 2 (`v1.4.4`) | Dead 0-XREF fn; procedural `do_filter` (`10×8`) + `OPEN` |
@@ -91,16 +101,18 @@ Single source of truth for all custom H8S/2320 ROM caves, hook sites, HD44780 CG
 
 ---
 
-## 3. Remaining Verified Free ROM Caves (`164 B` Total: `70 B` `< 0x10000` + `94 B` `>= 0x10000`)
+## 3. Remaining Verified Free ROM Caves (`192 B` Total: `70 B` `< 0x10000` + `122 B` `>= 0x10000`)
 
 | Region | Address Range | Free Bytes | Address Class | Notes |
 |---|---|---:|---|---|
 | `Dead09EC2` | `0x09EC2..0x09EF7` | `54 B` | `< 0x10000` | Verified 0-XREF dead function (untouched reserve for future 16-bit desc/submenu!) |
+| `S6b_Osc3Cave_Menu3` tail | `0x12974..0x12985` | `18 B` | `>= 0x10000` | After `s6b_draw_page` (Osc 3 pmod dedup reserve) |
 | `S6_LfoDedup_UI` tail | `0x132A6..0x132B1` | `12 B` | `>= 0x10000` | After `s6_lfo_knob` |
 | `S6_Env3_Str_Fx` tail | `0x12DF4..0x12DFF` | `12 B` | `>= 0x10000` | After `s6_lfo3_from_fx` |
 | `C11b` tail | `0x1425B..0x14265` | `11 B` (`10 B` even) | `>= 0x10000` | After `"Osc  Character "` |
 | `S6_RatePkt_Sel` tail | `0x1307E..0x13087` | `10 B` | `>= 0x10000` | After `s6_lfo_sel` |
 | `V12-P1` tail | `0x10C2A..0x10C32` | `9 B` (`8 B` even) | `>= 0x10000` | After 40 B Boot Logo tiles, before `0x10C33` (`SOUND RECEIVED`) |
+| `S6b_Osc1Pad` | `0x123BA..0x123C1` | `8 B` | `>= 0x10000` | Clean `4×nop` pad after `0x123B6` branch to `osc1_pmod_tramp` |
 | `C2+` tail | `0x141AA..0x141AF` | `6 B` | `>= 0x10000` | After `eq_finish` |
 | `S5_CompMega` tail | `0x0AA6A..0x0AA6F` | `6 B` | `< 0x10000` | Before `0x0AA70` (`Comp4-Str`) |
 | `C7` tail | `0x0DE3C..0x0DE41` | `6 B` | `< 0x10000` | Before live `0x0DE42` LUT |
@@ -109,12 +121,13 @@ Single source of truth for all custom H8S/2320 ROM caves, hook sites, HD44780 CG
 | `C4` tail | `0x13D0A..0x13D0D` | `4 B` | `>= 0x10000` | After `plot_vline` |
 | `C13` tail | `0x13944..0x13947` | `4 B` | `>= 0x10000` | After `do_filter` |
 | `S5_BootLogo_Delay` tail | `0x0DF9E..0x0DFA1` | `4 B` | `< 0x10000` | Before live `0x0DFA2` LUT |
+| `S6b_Osc2Cave_Send` tail | `0x12705..0x12707` | `3 B` (`2 B` even) | `>= 0x10000` | After `"LFO 3 Init Phase\0"` |
 | `V12-P2` tail | `0x10C67..0x10C69` | `3 B` (`2 B` even) | `>= 0x10000` | After Boot Logo splash string, before `0x10C6A` |
 | `S5_BootLogo_Show` pad/tail | `0x10C79`, `0x10C88..0x10C89` | `3 B` (`2 B` even) | `>= 0x10000` | 1 odd pad byte + 2 B tail before `0x10C8A` |
 | `S6_Env1Cave_ShowDest` tail | `0x12EC0..0x12EC1` | `2 B` | `>= 0x10000` | After `s6_show_dest` |
-| `S6_Env2Cave_HI08` tail | `0x12FD4..0x12FD5` | `2 B` | `>= 0x10000` | After `s6_lfo3_send` |
 | `C8` tail | `0x14F2A..0x14F2B` | `2 B` | `>= 0x10000` | Before `0x14F2C` |
 | `S6_Dead1685A_Prep` tail | `0x16878..0x16879` | `2 B` | `>= 0x10000` | After `s6_ui_prep` |
+| `S6_Env2Cave_RateEnc` tail | `0x12FD5` | `1 B` | `>= 0x10000` | Odd byte after `"LFO 3 Unipolar\0"` |
 | `C6` tail | `0x11C49` | `1 B` | `>= 0x10000` | Odd byte after `" BYP\0"` |
 
 *(Warning: `0x1728C..0x1767F` at the end of `stock_rom.bin` is **live BSS SRAM** — keypad/MIDI/ADC buffers — never a ROM cave!)*
