@@ -2580,6 +2580,7 @@ STAGE6_ENV2_CAVE_ADDR = 0x12F2A   # 172 B contiguous (0x12F2A..0x12FD5) -> lfo_c
 STAGE6_RATE_CALL_ADDR = 0x1304C   # 8 B call+bra (bsr lfo_calc_rate; bra 0x13088)
 STAGE6_RATE_PKT_ADDR  = 0x13054   # 52 B contiguous (0x13054..0x13087) -> s6_show_dest
 STAGE6_LFO1_ENTRY     = 0x12FEE   # 4 B bra to lfo12_driver @ 0x13156
+STAGE6_NOTEON_LFO_JMP = 0x12208   # Stock: 58 00 0D EA (bra 0x12FF6) -> bra lfo12_driver (0x13156) so Note-On runs LFO1+LFO2+Porta!
 STAGE6_LFO_DRV_ADDR   = 0x13154   # 2 B rts (for 0x12FF6 sub) + 44 B lfo12_driver (0x13154..0x13181)
 STAGE6_LFO_CAVE_ADDR  = 0x13182   # 304 B contiguous (0x13182..0x132B1) -> s6_lfo_btn + s6_lfo_knob
 STAGE6_DEAD1685A_ADDR = 0x1685A   # 32 B verified 0-XREF cave (0x1685A..0x16879) -> s6_ui_prep (30/32 B!)
@@ -2633,6 +2634,7 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
         "LCD_PRINT_L2":   0x00007B94,
         "LCD_PRINT_STR":  0x00007B6C,
         "LCD_PUTCH":      0x00007B24,
+        "LCD_CLR_L2":     0x00006E4C,
         "LCD_LINE2_POS":  0x00006E60,
         "LCD_PRINT_U8":   0x00008946,
         "NTH_STR":        0x0000922C,
@@ -2857,6 +2859,7 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
     s6_main.bsr16("s6_ui_prep")
     s6_main.emit(0x01, 0x00, 0x6D, 0x76)                  # pop.l er6
     s6_main.jsr24("LCD_PRINT_L1")
+    s6_main.jsr24("LCD_CLR_L2")                           # Clear all 16 cols of Line 2 before printing U8!
     s6_main.jsr24("LCD_LINE2_POS")
     s6_main.emit(0x6D, 0x76)                              # pop.w r6 (r6l = saved knob val!)
     s6_main.jsr24("LCD_PRINT_U8")
@@ -2895,6 +2898,9 @@ def apply_stage6_lfo3(rom: bytearray) -> dict[str, int]:
     assert bytes(rom[STAGE6_LFO1_ENTRY : STAGE6_LFO1_ENTRY + 8]) == bytes.fromhex("7904 007E 5C00 EC54"), (
         "Unexpected stock bytes at LFO 1 HI08 entry 0x12FEE"
     )
+    assert bytes(rom[STAGE6_NOTEON_LFO_JMP : STAGE6_NOTEON_LFO_JMP + 4]) == bytes.fromhex("5800 0DEA"), (
+        "Unexpected stock bytes at Note-On LFO tail branch 0x12208"
+    )
     assert rom[0x1301E:0x13026] == bytes.fromhex("7860 6A2A 0000 0049"), "Unexpected stock LFO1 Sync at 0x1301E"
     assert rom[0x13044:0x1304C] == bytes.fromhex("7860 6A20 0000 0048"), "Unexpected stock LFO1 Rate at 0x13044"
     assert rom[0x130E8:0x130F0] == bytes.fromhex("7860 6A28 0000 004A"), "Unexpected stock LFO1 Delay at 0x130E8"
@@ -2920,9 +2926,11 @@ def apply_stage6_lfo3(rom: bytearray) -> dict[str, int]:
     rom[0x13045] = 0x40
     rom[0x130E9] = 0x40
 
-    # 2. Patch 0x12FEE entry -> bra lfo12_driver (0x13156)
+    # 2. Patch 0x12FEE & Note-On tail 0x12208 -> bra lfo12_driver (0x13156)
     drv_disp = s6_syms["lfo12_driver"] - (STAGE6_LFO1_ENTRY + 4)
     rom[STAGE6_LFO1_ENTRY : STAGE6_LFO1_ENTRY + 4] = bytes([0x58, 0x00]) + drv_disp.to_bytes(2, "big", signed=True)
+    noteon_disp = s6_syms["lfo12_driver"] - (STAGE6_NOTEON_LFO_JMP + 4)
+    rom[STAGE6_NOTEON_LFO_JMP : STAGE6_NOTEON_LFO_JMP + 4] = bytes([0x58, 0x00]) + noteon_disp.to_bytes(2, "big", signed=True)
 
     # 3. Write all assembled Stage 6 H8/300H cave payloads
     for name, (base, limit, payload) in caves.items():

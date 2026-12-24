@@ -1401,6 +1401,56 @@ def run_checks(wav_dir: Path | None = None) -> None:
             f"PASS: 8-Voice Stereo Pan & Audio Regression Gate verified across v=0..7 "
             f"(spread=0 balanced L=R={res0[0][0]:.3f}; spread=max symmetric L/R; live DSP56300Emu)"
         )
+
+        # Multi-Note Keyboard Tracking Regression Gate (MIDI 36 C2, 48 C3, 60 C4 across Osc 1/2/3)
+        # Guards against vc_calc_osc pitch clobber / VX_PORTA_TGT tracking regressions.
+        track_incs: dict[int, tuple[int, int, int]] = {}
+        for midi_note in (36, 48, 60):
+            emu_k = _Emu(p_words)
+            for i in range(512):
+                emu_k.Y[0x0600 + i] = exp_lut[i]
+                emu_k.Y[0x0800 + i] = inv_lut[i]
+            for i in range(1024):
+                emu_k.X[0x1000 + i] = int(round(0.5 * math.sin(2.0 * math.pi * i / 1024.0) * Q23_ONE)) & 0xFFFFFF
+            emu_k.Y[S["Y_LFO3_DLY"]] = 0x7FFFFF
+            emu_k.X[S["X_LFO3_WAVE"]] = 0x000499
+            emu_k.X[S["X_LFO3_DEPTH"]] = 0
+            xb0 = S["X_VOICE_BASE"]
+            vs0 = S["X_VSTATE_BASE"]
+            emu_k.X[xb0 + S["VX_FLAGS"]] = 0x000099
+            emu_k.X[xb0 + S["VX_SYNC_MODE"]] = 0x000006
+            emu_k.X[xb0 + S["VX_O1_WAVE"]] = 0x000400
+            emu_k.X[xb0 + S["VX_O2_WAVE"]] = 0x000400
+            emu_k.X[xb0 + S["VX_O3_WAVE"]] = 0x000400
+            emu_k.X[xb0 + S["VX_O1_PITCH"]] = 0x380000  # Base C4 tuning
+            emu_k.X[xb0 + S["VX_O2_PITCH"]] = 0x380000
+            emu_k.X[xb0 + S["VX_O3_PITCH"]] = 0x380000
+            emu_k.X[xb0 + S["VX_MIX_O1"]] = 0x180000
+            emu_k.X[xb0 + S["VX_MIX_O2"]] = 0x180000
+            emu_k.X[xb0 + S["VX_MIX_O3"]] = 0x180000
+            emu_k.X[xb0 + S["VX_ENV1_PEAK"]] = 0x600000
+            emu_k.X[xb0 + S["VX_ENV1_SUS"]] = 0x7FFFFF
+            emu_k.X[xb0 + S["VX_VOICE_LVL"]] = 0x7FFFFF
+            emu_k.X[xb0 + S["VX_PORTA_TGT"]] = ((midi_note - 60) << 16) & 0xFFFFFF
+            emu_k.X[xb0 + S["VX_PORTA_LIN"]] = 0x7FFFFF
+            emu_k.run_until(S["CTRL_UPDATE_BLOCK"], set(), max_steps=120000)
+            i1 = emu_k.X[vs0 + S["VS_INC1"]]
+            i2 = emu_k.X[vs0 + S["VS_INC2"]]
+            i3 = emu_k.X[vs0 + S["VS_INC3"]]
+            assert i1 > 0 and abs(i1 - i2) <= 1 and abs(i1 - i3) <= 1, (
+                f"MIDI {midi_note} Osc1/2/3 mismatch: 0x{i1:06X}/0x{i2:06X}/0x{i3:06X}"
+            )
+            track_incs[midi_note] = (i1, i2, i3)
+        r36_48 = track_incs[48][0] / track_incs[36][0]
+        r48_60 = track_incs[60][0] / track_incs[48][0]
+        assert abs(r36_48 - 2.0) < 0.02 and abs(r48_60 - 2.0) < 0.02, (
+            f"Octave tracking broken: C2->C3={r36_48:.4f}x, C3->C4={r48_60:.4f}x ({track_incs})"
+        )
+        print(
+            f"PASS: Multi-Note Keyboard Tracking Gate verified across Osc 1/2/3 "
+            f"(C2=0x{track_incs[36][0]:05X}, C3=0x{track_incs[48][0]:05X} [{r36_48:.3f}x], "
+            f"C4=0x{track_incs[60][0]:05X} [{r48_60:.3f}x]; live DSP56300Emu)"
+        )
     else:
         print("PASS: 8-Voice Stereo Pan Regression Gate verified across v=0..7 (Q23 model)")
 

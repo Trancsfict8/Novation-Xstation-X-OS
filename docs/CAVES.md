@@ -32,6 +32,7 @@ Single source of truth for all custom H8S/2320 ROM caves, hook sites, HD44780 CG
 | `0x0B59E..0x0B5A1` | `00 00 B7 04` (LFO Delay) | `00 01 32 32` (`s6_lfo_knob`) | `S6_LfoDedup_UI` | Stage 6 (`v1.4.8`) | Bank 2 `LFO Delay` → LFO 3 Depth `patch[0xAF]` (`X:$0507`); LFO 1/2 & non-Synth → `0x0B704` |
 | `0x0BA9A..0x0BA9D` | `5C 00 FD D0` (`bsr 0x0B86E`) | `5E 00 AA 18` (`jsr @0x0AA18`) | `S5_CompMega` | Stage 5 (`v1.4.7`) | Synth Mode FX Select Up/Down toggles `4 ↔ 5` (Distortion ↔ EQ); non-Synth calls stock `0x0B86E` |
 | `0x11B4C..0x11B4F` | Stock WT uploader entry | `58 00 00 9E` (`bra 0x11BEE`) | — | Stage 1/2 (`v1.4.3`) | Skip bypassed 9-block Flash WT boot uploader (`C5`) |
+| `0x12208..0x1220B` | `58 00 0D EA` (`bra 0x12FF6`) | `58 00 0F 4A` (`bra 0x13156`) | `S6_Lfo12Drv` | Stage 6 (`v1.4.8`) | Note-On tail branch → `lfo12_driver` so Note-On uploads LFO 1 + LFO 2 + Portamento (`VX_PORTA_TGT` pitch) |
 | `0x12D6A..0x12D79` | Stock Env 3 HI08 writer | `79 04 00 71 ... 58 00 01 48` (`16 B`) | `S6_Env3Skip` | Stage 6 (`v1.4.8`) | Skip bypassed Env 3 HI08 writer; call shared Env 1/2 `0x12E00` + branch to `0x12EC2` |
 | `0x12E6A..0x12E99` | Stock Env 1 Dec/Rel (`88 B`) | Compact `env_dr_send` (`48 B`, ends `rts`) | `S6_Env1DR_Sub` | Stage 6 (`v1.4.8`) | Deduped Env 1/2 Decay & Release HI08 subroutine (frees `0x12E9A..0x12EC1`, `40 B`) |
 | `0x12F14..0x12F29` | Stock Env 2 Peak..Rel (`194 B`) | `er6 += 5; bsr 0x12E00; bra 0x12FD6` (`22 B`) | `S6_Env2Call` | Stage 6 (`v1.4.8`) | Reuse Env 1 Peak/Atk/Dec/Rel HI08 writer for Env 2 (frees `0x12F2A..0x12FD5`, `172 B`) |
@@ -76,7 +77,7 @@ Single source of truth for all custom H8S/2320 ROM caves, hook sites, HD44780 CG
 | `S6_Env1Cave_ShowDest` | `0x12E9A..0x12EC1` | `38 / 40 B` | `2 B` | Stage 6 (`v1.4.8`) | Deduped Env 1 Dec/Rel tail; `s6_show_dest` (`"LFO 3 Dest"` + dest name LCD readout) |
 | `S6_Env2Cave_HI08` | `0x12F2A..0x12FD5` | `170 / 172 B` | `2 B` | Stage 6 (`v1.4.8`) | Deduped Env 2 Peak..Rel; shared `lfo_calc_rate` (`60 B`) + `s6_lfo3_send` (`110 B` @ `0x12F68` → `X:$0500/$0502/$0507/$0508`) |
 | `S6_RatePkt_Sel` | `0x13054..0x13087` | `42 / 52 B` | `10 B` | Stage 6 (`v1.4.8`) | Extracted LFO rate math; `s6_lfo_sel` (3-way LFO Select `0→1→2→0` + 3rd LED `0x17A4D` bit 2) |
-| `S6_LfoDedup_UI` | `0x13182..0x132B1` | `288 / 304 B` | `16 B` | Stage 6 (`v1.4.8`) | 2-pass LFO 1/2 HI08 dedup (`46 B` driver @ `0x13154`); `s6_lfo_btn` (`0x13182`, Wave ▲ / Dest ▼) + `s6_lfo_knob` (`0x13232`, Rate/Depth) |
+| `S6_LfoDedup_UI` | `0x13182..0x132B1` | `292 / 304 B` | `12 B` | Stage 6 (`v1.4.8`) | 2-pass LFO 1/2 HI08 dedup (`46 B` driver @ `0x13154`); `s6_lfo_btn` (`0x13182`, Wave ▲ / Dest ▼) + `s6_lfo_knob` (`0x13232`, Rate/Depth + `0x06E4C` L2 clear) |
 | `C13` | `0x1389C..0x13947` | `168 / 172 B` | `4 B` | Stage 2 (`v1.4.4`) | Dead 0-XREF fn; procedural `do_filter` (`10×8`) + `OPEN` |
 | `C3` | `0x13AE6..0x13C1B` | `305 / 310 B` | `5 B` | Stage 2 + Stage 5 | Bypassed Comp HI08 sender; `Waves 8..13` (`300 B`) + `STR_EQ_LCD` (`b"\xC9\x02\x03\x04\0"` @ `0x13C12`) |
 | `C4` | `0x13C92..0x13D0D` | `120 / 124 B` | `4 B` | Stage 2 (`v1.4.4`) | Bypassed EQ-MW sender; `draw_seg` + `plot_vline` (shared by Stage 2 + Stage 5 EQ curve) |
@@ -90,12 +91,12 @@ Single source of truth for all custom H8S/2320 ROM caves, hook sites, HD44780 CG
 
 ---
 
-## 3. Remaining Verified Free ROM Caves (`168 B` Total: `70 B` `< 0x10000` + `98 B` `>= 0x10000`)
+## 3. Remaining Verified Free ROM Caves (`164 B` Total: `70 B` `< 0x10000` + `94 B` `>= 0x10000`)
 
 | Region | Address Range | Free Bytes | Address Class | Notes |
 |---|---|---:|---|---|
 | `Dead09EC2` | `0x09EC2..0x09EF7` | `54 B` | `< 0x10000` | Verified 0-XREF dead function (untouched reserve for future 16-bit desc/submenu!) |
-| `S6_LfoDedup_UI` tail | `0x132A2..0x132B1` | `16 B` | `>= 0x10000` | After `s6_lfo_knob` |
+| `S6_LfoDedup_UI` tail | `0x132A6..0x132B1` | `12 B` | `>= 0x10000` | After `s6_lfo_knob` |
 | `S6_Env3_Str_Fx` tail | `0x12DF4..0x12DFF` | `12 B` | `>= 0x10000` | After `s6_lfo3_from_fx` |
 | `C11b` tail | `0x1425B..0x14265` | `11 B` (`10 B` even) | `>= 0x10000` | After `"Osc  Character "` |
 | `S6_RatePkt_Sel` tail | `0x1307E..0x13087` | `10 B` | `>= 0x10000` | After `s6_lfo_sel` |

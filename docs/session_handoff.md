@@ -1,7 +1,7 @@
 # Session Handoff — Novation X-Station X-OS `v1.4.8` (`dev`)
 
 **Date:** 2026-12-24 | **Branch:** `dev` (pending physical hardware verification — do not merge to `main` yet)  
-**Current `dev` Build:** `v1.4.8` (`dist/xstation_xos_v1.4.8.syx`, Grand Checksum **`0x03952D755`**, SysEx Tag **`00 0c 08 00 00`** → flash screen **`RCVE 1.4.08`**, Global **`XStation XOS` / `1.4.8`**)  
+**Current `dev` Build:** `v1.4.8` (`dist/xstation_xos_v1.4.8.syx`, Grand Checksum **`0x039522602`**, SysEx Tag **`00 0c 08 00 00`** → flash screen **`RCVE 1.4.08`**, Global **`XStation XOS` / `1.4.8`**)  
 **Last Hardware-Verified Baselines:** `dev`: `v1.4.6` (`24b7b06`, `0x039422991`); `main` / `x-os`: `v1.3.1` (`0x0392F0143`, `RCVE 1.3.01`)
 
 ---
@@ -10,7 +10,7 @@
 - **DSP56367 P-RAM:** **`3,656 / 3,660` P-words (`99.9%`, `4`w Main Tail free)** — **`+71`w** for full Global LFO 3 + Pre-Decoded 7-Slot Dest Router (`0` undecoded Ghidra words, `0` `lra` instructions).
 - **Bootloader Guardrail (`0x00000..0x03FFF`):** **`PASS`** before & after `.syx` round-trip (`0` unauthorized bytes modified).
 - **CGRAM Slots (`0x00..0x08`):** `0x02..0x04` (Stage 2 + Stage 5 3-Band EQ Curve), `0x05` (Stage 5 Voice Stack Meter), `0x06..0x07` (Stage 4 Virus Battery), `0x08` (Stage 4 Lightning Bolt); `0x00..0x07` temporarily hosts 20×16 Boot Logo.
-- **H8S Caves & Custom SRAM:** **`168 B`** remaining verified free cave reserve (`70 B < 0x10000` incl. untouched `54 B` @ `0x09EC2..0x09EF7` + `98 B >= 0x10000`); **`4 B`** boot-zeroed internal RAM used (`0xFFF408..0xFFF40B`, `~500 B` free + `136 B` ext SRAM `0x17C06..0x17C8D`). Full registry in [`docs/CAVES.md`](CAVES.md).
+- **H8S Caves & Custom SRAM:** **`164 B`** remaining verified free cave reserve (`70 B < 0x10000` incl. untouched `54 B` @ `0x09EC2..0x09EF7` + `94 B >= 0x10000`); **`4 B`** boot-zeroed internal RAM used (`0xFFF408..0xFFF40B`, `~500 B` free + `136 B` ext SRAM `0x17C06..0x17C8D`). Full registry in [`docs/CAVES.md`](CAVES.md).
 
 ---
 
@@ -34,8 +34,8 @@
      - **Bank 2 Knobs (`0x0B574`/`0x0B59E` → `s6_lfo_knob` @ `0x13232`):** `LFO Speed` → LFO 3 Rate (`0..127`), `LFO Delay` → LFO 3 Depth (`0..127`), with `@0x1D304` preview guard and FX Menu LED clean exit (`s6_ui_prep` @ `0x1685A`).
    - **Reclaimed `>= 0x10000` Caves (`0` `< 0x10000` bytes used):** Bypassed Env 3 (`134 B`), deduped Env 1 Dec/Rel (`40 B`), deduped Env 2 Peak..Rel (`172 B`), extracted `lfo_calc_rate` (`52 B`), 2-pass LFO 1/2 HI08 dedup (`304 B`), and dead 0-XREF `0x1685A` (`32 B`); patch-recall hook at `0x14248` streams LFO 3 whenever Synth Part 1 (`@0x17AB9 != 0`) updates.
 - **Verification (`PASS` on `build/verify_roundtrip_rom.bin` & `build/helloworld.bin`):**
-  - **DSP:** `test_asm56367.py` `PASS`, `dsp_sim.py --check` `PASS`, `DSP56300Emu` Stage 6 `10/10` + Stage 5 `6/6` suites `PASS` (all 7 destinations incl. Entropy 4-target opposing Osc1/2 drift, symmetric Amp Trem w/ Env2/filter preserved, LFO1+2FM w/ 0 self-FM, zero ghost mod across `dest=0..7,255` at `Depth=0`), Ghidra DSP `3,100` lines / `0` undecoded / `0` `lra`.
-  - **H8S:** Ghidra H8S `246` decoded instructions across all 13 Stage 6 ranges (`0` undecoded bytes), H8/300H instruction emulator **`7/7` Stage 6 suites `PASS`** (3-way LFO Select + wired 3rd LED, Wave ▲ wrap 31→0, Dest ▼ across all 3 banks, Bank 2 knobs + preview guard + FX LED exit, **bit-exact HI08 parity** of Env 1/2 & LFO 1/2 dedup vs. `stock_rom.bin` across 15 randomized free+synced trials, Init + `100/100` `Presets/1.3.0.syx` `Depth == 0` recall) + Stage 5 Suites 1–4 `PASS`.
+  - **DSP:** `test_asm56367.py` `PASS`, `dsp_sim.py --check` `PASS` (incl. **Multi-Note C2/C3/C4 Keyboard Tracking Gate** across Osc 1/2/3), `DSP56300Emu` Stage 6 `10/10` + Stage 5 `6/6` suites `PASS`, Ghidra DSP `3,100` lines / `0` undecoded / `0` `lra`.
+  - **H8S:** Ghidra H8S `250` decoded instructions across all 14 Stage 6 ranges (`0` undecoded bytes), H8/300H instruction emulator **`9/9` Stage 6 suites `PASS`** (incl. Note-On `0x12208` → `lfo12_driver` bit-exact `VX_PORTA_TGT` pitch for MIDI 36/48/60/72 & LFO 3 knob `0x06E4C` full 16-col Line 2 clear + Idle telemetry repaint).
 
 ---
 
