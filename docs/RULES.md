@@ -101,7 +101,7 @@ The [`VERSION`](../VERSION) file at the root of `Cleanroom/` holds the current s
      # -> patcher/dist/X-Station-XOS-Patcher_v<VERSION>.exe
      ```
    - Verify the standalone `.exe` in an isolated folder (`--self-test` produces a byte-identical `.syx` to `dist/xstation_xos_v<VERSION>.syx`) and compute its SHA-256 hash.
-   - Create the matching **`v<VERSION>`** GitHub Release on `Trancsfict8/Novation-Xstation-X-OS` (`--target main --latest`) via `gh release create`, attaching **`X-Station-XOS-Patcher_v<VERSION>.exe`** alongside complete **version release notes** (highlights from `CHANGELOG.md`, P-word footprint / `RCVE` tag / Grand Checksum, patcher `.exe` SHA-256, preset compatibility warning, USB & 5-pin DIN recovery instructions, and the Novation/Focusrite non-affiliation & AS-IS disclaimer):
+   - Create the matching **`v<VERSION>`** GitHub Release on `Trancsfict8/Novation-Xstation-X-OS` (`--target main --latest`) via `gh release create`, attaching **`X-Station-XOS-Patcher_v<VERSION>.exe`** alongside complete **version release notes** (highlights from `CHANGELOG.md`, P-word footprint / `RCVE` tag / Grand Checksum, patcher `.exe` SHA-256, a **brief overview of how to use the patcher and the step-by-step instructions to patch & flash the firmware file**, preset compatibility warning, USB & 5-pin DIN recovery instructions, and the Novation/Focusrite non-affiliation & AS-IS disclaimer):
      ```powershell
      gh release create v<VERSION> patcher/dist/X-Station-XOS-Patcher_v<VERSION>.exe `
        --repo Trancsfict8/Novation-Xstation-X-OS --target main `
