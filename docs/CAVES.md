@@ -77,7 +77,7 @@ Single source of truth for all custom H8S/2320 ROM caves, hook sites, HD44780 CG
 | `C9+` | `0x0DF02..0x0DF91` | `144 / 144 B` | `0 B` | Stage 2/5 (`v1.4.7`) | Freed Reverb/Delay tables (shifted `-12 B`); procedural `do_adsr` (`15×8`) |
 | `S5_BootLogo_Delay` | `0x0DF92..0x0DFA1` | `12 / 16 B` | `4 B` | Stage 5 (`v1.4.7`) | Tail freed by `RevTbl`/`C9+` compaction; ~0.9 s boot logo delay loop (`mov.l #0x2D0000, er0`) |
 | `V12-P1` | `0x10C02..0x10C32` | `40 / 49 B` | `9 B` | Stage 5 (`v1.4.7`) | Reclaimed V12 cave; 5-bit packed 20×16 **X-OS** Boot Logo tiles (`8 tiles × 5 B = 40 B`) |
-| `V12-P2` | `0x10C44..0x10C69` | `35 / 38 B` | `3 B` | Stage 5 (`v1.4.7`) | Reclaimed V12 cave; Boot Logo 2-line splash string (`" X-STATION "` / `" X-OS 1.4.8"`) |
+| `V12-P2` | `0x10C44..0x10C69` | `35 / 38 B` | `3 B` | Stage 5 (`v1.4.7`) | Reclaimed V12 cave; Boot Logo 2-line splash string (`" X-STATION "` / `" X-OS <VER>"`) |
 | `S5_BootLogo_Show` | `0x10C7A..0x10C89` | `14 / 16 B` | `3 B`* | Stage 5 (`v1.4.7`) | Reclaimed `V12-Str` (`0x10C79` odd `1 B` + `2 B` tail); `0x07A2` splash display + delay trampoline |
 | `C5` | `0x11B50..0x11BED` | `158 / 158 B` | `0 B` | Stage 2 + Stage 4 | Bypassed WT boot uploader (`0x11B4C` skip); `Waves 14..16` (`150 B`) + Stage 4 S1 Bolt (`8 B` @ `0x11BE6`) |
 | `C6` | `0x11C1C..0x11C49` | `45 / 46 B` | `1 B` | Stage 2 (`v1.4.4`) | Dead WT helper; 4 Dist transfer curves (`40 B`) + `" BYP\0"` (`5 B`) |

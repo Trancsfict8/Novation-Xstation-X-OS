@@ -5,6 +5,36 @@ Per [`docs/RULES.md`](docs/RULES.md), `CHANGELOG.md` is updated **only on hardwa
 
 ---
 
+## [1.5.0] — 2026-12-24 (Hardware-Verified)
+
+Major synthesis, modulation, UI graphics, FX workflow, and telemetry milestone consolidating all hardware-verified upgrades since `v1.3.1` (internal `dev` stages `v1.4.0`–`v1.4.9`).  
+**Build footprint:** `3,656 / 3,660` P-words (`99.9%`, `4`w Main Tail free, `0` undecoded Ghidra words, `0` `lra` instructions), **29** safe in-place LCD overrides, `192 B` remaining H8S cave reserve ([`docs/CAVES.md`](docs/CAVES.md)), permanent Bootloader Guardrail (`0x00000..0x03FFF`) **PASS**, SysEx flash tag `RCVE 1.5.00` (`00 0d 00 00 00`), Global screen `XStation XOS` / `1.5.0`, Grand Checksum `0x03965D1E2`.
+
+### Added
+- **Global LFO 3 + `Entropy` Analog Instability Macro + LFO Edit Submenu (`voice_ctrl.inc`, `osc_engine.inc`, `fx_dist.inc`, `defs.inc`, `build_and_pack.py`):**
+  - **Front-Panel 3-Way LFO Select & Wired 3rd LED:** Pressing `LFO Select` cycles `LFO 1 → LFO 2 → LFO 3`, lighting the factory-wired 3rd LFO panel LED (`0x17A4D` bit 2) in Synth Mode while passing non-Synth templates (`!= 0x29`) straight through to stock OS.
+  - **`Waveform ▲` Wrap-Around / `Dest ▼` Button Split & Bank 2 Knobs:** Top LFO button steps through all 32 LFO waveforms with wrap-around; bottom LFO button steps through LFO 3's **7 locked modulation destinations** (`Flt Cut`, `Flt Res`, `Flt Env`, `Dist Drv`, `Entropy`, `Amp Trem`, `LFO1+2FM`). Bank 2 `LFO Speed` and `LFO Delay` knobs control LFO 3 Rate (`X:$0502`) and Depth (`X:$0507`) with clean Line 2 LCD clear (`0x06E4C`).
+  - **`Entropy` 4-Target Analog Instability Macro & Symmetric `Amp Trem`:** Single-knob organic drift/instability macro modulating 4 coupled synthesis targets simultaneously, plus symmetric unclipped `Amp Trem` and `LFO1+2FM` cross-modulation.
+  - **LFO Edit Submenu (`MenuBtn 3`) Virtual Pages 14 & 15 (`LFO 3 Unipolar` & `LFO 3 Init Phase`):** Extended `MenuBtn 3` (`0x0D85F`: `14 → 16` pages) with wrap-around (`15 ↔ 0`, 1-click wrap-back from Page 0 to Page 15) hosting Page 14 **`LFO 3 Unipolar`** (`OFF` Bipolar / `ON ` Unipolar → `X:$0504`) and Page 15 **`LFO 3 Init Phase`** (`0..127` → `X:$0501`).
+  - **Native Flash Save/Recall:** Persisted cleanly inside unused native patch bytes `patch[0xAD]` (Rate), `patch[0xAE]` (Wave), `patch[0xAF]` (Depth), `patch[0xB4]` (Dest), `patch[0xB5]` bit 0 (Unipolar), and `patch[0xBC]` (Init Phase — verified free across ROM Init and 100/100 user presets; `patch[0xB6]` blacklisted as Part 0 Keyzone Low).
+- **Oscillator Character Morphs & Analog RC Envelopes (`osc_engine.inc`, `voice_ctrl.inc`):**
+  - **Osc Character (`PW` Knob Morphs):** Added live harmonic shaping on basic VA waveforms while keeping `PW = 0` bit-exact: **Sine wavefold** (`H3-H1 = +7.0 dB` @ `PW=63`), **Triangle phase-tilt**, and **Saw parabolic bend** (`H1` warmth boost `+1.19 dB`, zero clipping).
+  - **Redesigned Analog RC-Charge / Exponential Envelopes (Env 1 & Env 2):** Authentic analog RC-curve Attack (`0.7 ms` instant attack, `227 ms` @ 12 o'clock, `8.06 s` max) and musical power-law exponential Decay/Release (`6.3 ms` min, `251 ms` @ 12 o'clock, `8.84 s` max) with zero-stall anti-stall floor on Sustain-Up and exact Release-to-zero termination.
+- **Live CGRAM Parameter Graphics & Smart Readouts (`build_and_pack.py`, CGRAM `0x02..0x04`):**
+  - **All-17-Waveform Live 10×8 Wave-Shape Glyphs:** 5-bit lossless packed glyphs across all 17 waveforms (incl. `SSAW7` detune bars, `VIRUS SAW`, `WAVEFOLD`, `THRU-Z FM`, and `WT:GLASS..ACID` wavetables) paired with dynamic Line 1 **`Osc 1/2/3 Character`** readout.
+  - **Live Procedural Graphics & Smart Status Readouts:** Procedural **10×8 Filter Response** (LP/BP/HP) + Wide-Open LP **`OPEN`** indicator, procedural **15×8 Env 1/2 ADSR Contour**, procedural **15×8 3-Band EQ Curve** + signed Mid Range (`-64..+63`), and **4 Distortion Transfer Curves** (`Tube`/`H-Clip`/`Rectif`/`SRR`) + smart **`BYP`** indicator.
+- **True 2-Page Distortion & EQ Menus + Synth FX Workflow (`build_and_pack.py`, `fx_dist.inc`, `voice_ctrl.inc`, `lcd_overrides.json`):**
+  - **True 2-Page Distortion Menu + Automatic Physical Menu LED:** Distortion Page 1 (`Dst Type:` / `Dist Mix    :`, Menu LED OFF) links directly to Distortion Page 2 (`Compensation:` / `Output Level:`, Menu LED ON via stock `@0x0000B28E`), allowing bypassed Reverb pages to be cleanly labeled `no control` / `no ctrl`.
+  - **True 2-Page EQ Menu & Simultaneous Pan Spread + Pan Mod LFO:** EQ Page 1 (`Treble:` / `Bass  :` + live 15×8 EQ curve) links to EQ Page 2 hosting dedicated **`Pan Spread  :`** (`FX+0x20` / `patch[0xD8]` → `X:$0519`, Init `0`) and **`Output Level:`** mirror; restored stock Pan Mod LFO running simultaneously and independently of Pan Spread.
+  - **Synth-Mode FX Workflow Lock:** Boots Synth Mode directly into **Part 1 (Synth FX) + Distortion (`4`)** with FX `1/2` & `1+2` buttons locked (preserving full Input 1/2/1+2 routing in Audio Interface / Controller templates `!= 0x29`), and streamlined FX Select Up/Down to skip bypassed slots (`Distortion ↔ EQ`).
+- **Live Idle-Screen Telemetry & Custom 20×16 `X-OS` Pixel Boot Logo (`build_and_pack.py`, `audio_io.inc`, CGRAM `0x00..0x08`):**
+  - **`12.5 Hz` Idle Telemetry (`X-OS    [V][BB][!] 000`):** Polls DSP `Y_CPU_LOAD_LAST` (`Y:$053C`) strictly on the Synth idle screen to display a live **`0..8` Active Voice Stack Meter** (`CGRAM 0x05`), procedural **8-level Virus-style Battery CPU bar** (`CGRAM 0x06..0x07`), and **400 ms sticky Lightning Bolt** (`CGRAM 0x08`) triggered by H8S voice stealing or DSP `vc_cpu_guard`.
+  - **Custom 20×16 `X-OS` Pixel Boot Logo:** 8 lossless 5-bit packed CGRAM tiles (`0x00..0x07`) hooked strictly `>= 0x04000` (`0x088FC`) displaying a bold `X-OS` emblem alongside live `VERSION` splash (`X-STATION / X-OS 1.5.0`).
+- **Permanent H8S/2320 Bootloader Protection Guardrail & Resource Registry (`build_and_pack.py`, `docs/bootloader_map.md`, `docs/CAVES.md`):**
+  - Enforces byte-for-byte immutability of the entire `0x00000..0x03FFF` H8S bootloader sector (excluding only the authorized 2-byte `VERSION` slot `0x001B8..0x001B9` and Global LCD strings `0x03502`/`0x0350F`) before and after `.syx` round-trip in both CLI (`build_and_pack.py`) and GUI (`patcher/xos_patcher.py`) builders.
+
+---
+
 ## [1.3.1] — 2026-12-16 (Hardware-Verified)
 
 Upgrades the Supersaw oscillator to a full loop-inverted **7-saw JP-8000 Supersaw (`SSAW7`)** with an authentic concave JP-8000 detune curve, fixed equal high-mix law, and non-uniform stacked unison phases, and adds a **phase-aligned parallel Distortion Dry/Wet Mix** control (`Dist Mix    :`).  

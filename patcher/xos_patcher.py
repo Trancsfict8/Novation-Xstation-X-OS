@@ -191,7 +191,8 @@ def patch_factory_firmware(
     """
     Assemble clean-room X-OS DSP56367 firmware from `src/main.asm`, inject into
     the user-supplied factory `XS3003 OS.syx`, apply VERSION + LCD overrides +
-    Spread Mode display hook, repack to `output_syx`, and verify round-trip.
+    all verified H8S UI/LFO3 hooks, enforce the bootloader protection guardrail,
+    repack to `output_syx`, and verify round-trip.
     """
     src_asm = resource_root / "src" / "main.asm"
     lcd_cfg = resource_root / "config" / "lcd_overrides.json"
@@ -215,7 +216,8 @@ def patch_factory_firmware(
             verify_rom_path = tmp_dir / "verify_roundtrip_rom.bin"
 
             # 1. Unpack factory .syx
-            rom = bytearray(unpack_syx.unpack_syx(factory_syx, stock_rom_path, meta_path=None, extract_dsp=False))
+            stock_rom = unpack_syx.unpack_syx(factory_syx, stock_rom_path, meta_path=None, extract_dsp=False)
+            rom = bytearray(stock_rom)
 
             # 2. Assemble clean-room DSP56367 source
             mem, syms, mod_words = asm56367.assemble_source(src_path=src_asm)
@@ -248,24 +250,31 @@ def patch_factory_firmware(
                 f"({len(blob)} bytes, zero-padded {slot_len - len(blob)} bytes)"
             )
 
-            # 4. Sync VERSION, LCD overrides, and V12 display-only '-Spread Mode-' hook
+            # 4. Sync VERSION, LCD overrides, and verified H8S UI/FX/Telemetry/LFO3 hooks
             ver_str, major, minor, patch, version_tag = build_and_pack.load_version(ver_file)
             rcve_label = f"RCVE {major}.{minor}.{patch:02d}"
             print(f"Firmware VERSION: {ver_str} (SysEx tag={version_tag.hex(' ')}, LCD='{rcve_label}')")
             build_and_pack.apply_rom_version_bytes(rom, ver_str, version_tag)
             n_overrides = build_and_pack.apply_lcd_overrides(rom, lcd_cfg, version_str=ver_str)
             print(f"Applied {n_overrides} safe in-place LCD string overrides")
-            build_and_pack.apply_spread_lcd_hook(rom)
+            stage2_syms = build_and_pack.apply_wave_glyph_lcd_hook(rom)
+            build_and_pack.apply_distortion_menu_page2(rom)
+            build_and_pack.apply_stage4_and_stage5(rom, stage2_syms, ver_str)
+            build_and_pack.apply_stage6_lfo3(rom)
+
+            # Hard bootloader protection guardrail before writing or repacking .syx
+            build_and_pack.verify_bootloader_protection(rom, stock_rom, version_tag[1:3])
 
             patched_rom_path.write_bytes(rom)
 
             # 5. Repack into valid .syx with freshly calculated packet & grand checksums
             syx_bytes = repack_syx.repack_syx(patched_rom_path, output_syx, tag=version_tag)
 
-            # 6. Mandatory full round-trip checksum & byte-identity verification
+            # 6. Mandatory full round-trip checksum & bootloader guardrail verification
             unpacked = unpack_syx.unpack_syx(output_syx, verify_rom_path, meta_path=None, extract_dsp=False)
             if unpacked != bytes(rom):
                 raise RuntimeError("Round-trip verification failed: unpacked ROM does not match patched image!")
+            build_and_pack.verify_bootloader_protection(unpacked, stock_rom, version_tag[1:3])
             print(f"PASS: {output_syx.name} verified via full unpack round-trip & checksum check!")
 
     messages = midi_sysex.split_and_validate_sysex(syx_bytes)
@@ -312,10 +321,11 @@ def build_full_guide_text(version_str: str, rcve_label: str) -> str:
     - Do NOT expect stock patches or old custom patches to translate accurately.
     - Starting fresh from an INIT PATCH or loading PREMADE X-OS COMPATIBLE
       PRESETS is strongly recommended!
-    - Init Patch FX Tip: Distortion controls live on the Reverb FX page
-      ("Dist Mix    :", "Dst Type:", "Dst Level:"). Init patches default
-      "Dist Mix    :" (Reverb Level) to 0, so raise "Dist Mix    :" > 0 to
-      engage the 4-mode Distortion (Tube / H-Clip / Rectif / SRR).
+    - Init Patch FX Tip: Distortion has a dedicated 2-page FX menu
+      (Page 1: "Dst Type:" / "Dist Mix    :", Page 2: "Compensation:" /
+      "Output Level:"). Init patches default "Dist Mix    :" to 0, so raise
+      "Dist Mix    :" > 0 on Distortion Page 1 to engage the 4-mode
+      Distortion (Tube / H-Clip / Rectif / SRR).
 
 2. TWO WAYS TO PUT THE X-STATION INTO OS FLASH MODE (IMPORTANT!)
 --------------------------------------------------------------------------------
@@ -1297,7 +1307,7 @@ class XOSPatcherApp:
                         "  1. Wait for the X-Station LCD to finish verifying and rebooting into 'XStation XOS'.\n"
                         "  2. Remember: old presets will NOT sound the same — start from an Init patch "
                         "or load premade X-OS compatible presets for best results!\n"
-                        "  3. Tip: on Init patches, raise 'Dist Mix    :' > 0 on the Reverb FX page to hear Distortion.",
+                        "  3. Tip: on Init patches, raise 'Dist Mix    :' > 0 on Distortion Page 1 to hear Distortion.",
                         parent=self.root,
                     )
 
