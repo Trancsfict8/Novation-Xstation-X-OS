@@ -1811,6 +1811,134 @@ def apply_wave_glyph_lcd_hook(rom: bytearray) -> None:
     print(f"Applied Stage 2 display-only H8S UI hooks (Line1 0x{LINE1_CHAR_HOOK_ADDR:05X}, Line2 0x{WAVE_GLYPH_HOOK_ADDR:05X}): {summary}")
 
 
+# Stage 3 (v1.4.5): True 2-Page Distortion FX Menu + Automatic Physical Menu LED Indicator (Option C + Dedicated Strings)
+#   - Dedicated Distortion strings in orphaned dead Comp4 cave (0x0AA70..0x0AA87, 24 B, 0 external XREFs):
+#       0x0AA70: "Dst Type:\0" (10 B), 0x0AA7A: "Dist Mix    :\0" (14 B)
+#   - Page 1 Quick-Edit (0x0AAFE..0x0AB23, Menu LED OFF, updated in-place):
+#       Line 1: Dst Type (FX+0x0B -> X:$050C, pos=0x0900, draw=0xA6F8, knob=0xA716)
+#       Line 2: Dist Mix (FX+0x0A -> X:$04FE, pos=0x0D01, draw=0xB086, knob=0xAF44)
+#       next_page (0x0AB02) -> 0xAB3C (populates @0x00017C98 via 0x0A578 -> enables FX MENU button & Menu LED @0x0000B28E)
+#   - Page 2 Menu (0x0AB3C..0x0AB6F = 52/62 B in 0-XREF NotAvail cave 0x0AB3C..0x0AB79, Menu LED ON):
+#       Line 1: Compensation (0x0AAE2, FX+0x2B -> X:$04ED, pos=0x0D00, draw=0xB06E, knob=0xAF44)
+#       Line 2: Output Level (0x0AAF0, FX+0x2C -> X:$04F1, pos=0x0D01, draw=0xB0BA, knob=0xAB32)
+#       on_enter @ 0x0AB62 (14 B): bsr 0x0000A3D8 (saves @0x17CA2 so Distort Level knob returns to Page 2!)
+#                                  mov.l #0x0000AB50, er6; bra 0x0000A5F2
+STAGE3_DIST_STR_ADDR = 0x0AA70
+STAGE3_DIST_P1_DESC = 0x0AAFE
+STAGE3_DIST_P2_DESC = 0x0AB3C
+STAGE3_DIST_P2_CFG = 0x0AB50
+STAGE3_DIST_P2_ENTER = 0x0AB62
+
+
+def apply_distortion_menu_page2(rom: bytearray) -> None:
+    """Apply Stage 3 (v1.4.5) True 2-Page Distortion FX Menu (Option C + Dedicated Strings, 0 H8S logic hooks)."""
+    # Strict stock-ROM assertions before touching a single byte
+    assert bytes(rom[STAGE3_DIST_STR_ADDR : STAGE3_DIST_STR_ADDR + 12]) == bytes(
+        [0xAA, 0x2C, 0x00, 0x00, 0xAA, 0x98, 0x75, 0xC8, 0x00, 0x00, 0x66, 0x58]
+    ), "Unexpected stock bytes in orphaned Comp4 cave 0x0AA70..0x0AA7B"
+    assert bytes(rom[STAGE3_DIST_P1_DESC : STAGE3_DIST_P1_DESC + 38]) == bytes.fromhex(
+        "AAE2 AABC 0000 AB28 0000 0000 6658 AAF0 0000 0000 "
+        "00000000 2B 2C 0D00 0D01 B06E B0BA AF44 AB32"
+    ), "Unexpected stock bytes in Distortion Edit descriptor 0x0AAFE..0x0AB23"
+    assert bytes(rom[STAGE3_DIST_P2_DESC : STAGE3_DIST_P2_DESC + 14]) == b"Not Available\x00", (
+        "Unexpected stock string in dead NotAvail cave 0x0AB3C"
+    )
+    assert bytes(rom[0x0AB4A : 0x0AB7A]) == bytes.fromhex(
+        "AB3C 0000 0000 AB70 0000 0000 6658 0000 0000 0000 "
+        "00000000 00 00 0D00 0D01 A5AC A5AC A5AC A5AC "
+        "7A06 0000 AB5E 5800 FA78"
+    ), "Unexpected stock bytes in dead NotAvail descriptor 0x0AB4A..0x0AB79"
+
+    # 1. Dedicated Distortion strings at 0x0AA70..0x0AA87 (24 B in orphaned Comp4 cave)
+    dist_strs = b"Dst Type:\x00Dist Mix    :\x00"
+    assert len(dist_strs) == 24
+    str_dst_type = STAGE3_DIST_STR_ADDR          # 0x0AA70
+    str_dist_mix = STAGE3_DIST_STR_ADDR + 10     # 0x0AA7A
+    rom[STAGE3_DIST_STR_ADDR : STAGE3_DIST_STR_ADDR + len(dist_strs)] = dist_strs
+
+    # 2. Distortion Page 1 Quick-Edit (0x0AAFE..0x0AB23, Menu LED OFF): Dst Type + Dist Mix, next -> 0xAB3C
+    p1_desc = b"".join(
+        w.to_bytes(2, "big")
+        for w in (
+            str_dst_type,        # +0x00 line1_str ("Dst Type:")
+            0xAABC,              # +0x02 prev_page (Distort Level)
+            STAGE3_DIST_P2_DESC, # +0x04 next_page -> Page 2 Menu (0xAB3C -> @0x17C98!)
+            0xAB28,              # +0x06 on_enter_fn (unchanged: mov.l #0xAB12, er6; bra 0xA5F2)
+            0x0000,              # +0x08 on_page_btn_fn (0 = Quick-Edit, matches Delay/Chorus/Comp)
+            0x0000,              # +0x0A
+            0x6658,              # +0x0C on_save_fn
+            str_dist_mix,        # +0x0E line2_str ("Dist Mix    :")
+            0x0000,              # +0x10
+            0x0000,              # +0x12
+        )
+    )
+    p1_cfg = (
+        bytes(4)                 # +0x00 runtime FX base ptr (populated by 0x0A5FA)
+        + bytes([0x0B, 0x0A])    # +0x04 fx_off1=0x0B (Dst Type), +0x05 fx_off2=0x0A (Dist Mix)
+        + b"".join(
+            w.to_bytes(2, "big")
+            for w in (
+                0x0900,          # +0x06 pos1 (row 0, col 9)
+                0x0D01,          # +0x08 pos2 (row 1, col 13)
+                0xA6F8,          # +0x0A draw1 (Dst Type enum drawer)
+                0xB086,          # +0x0C draw2 (Line 2 unsigned 0..127 drawer)
+                0xA716,          # +0x0E knob1 (Dst Type 0..5 scaler + redraw)
+                0xAF44,          # +0x10 knob2 (unsigned 0..127 writer + redraw)
+            )
+        )
+    )
+    assert len(p1_desc) == 20 and len(p1_cfg) == 18
+    rom[STAGE3_DIST_P1_DESC : STAGE3_DIST_P1_DESC + 38] = p1_desc + p1_cfg
+
+    # 3. Distortion Page 2 Menu (0x0AB3C..0x0AB6F, 52/62 B in NotAvail cave, Menu LED ON): Compensation + Output Level
+    p2_desc = b"".join(
+        w.to_bytes(2, "big")
+        for w in (
+            0xAAE2,              # +0x00 line1_str ("Compensation:")
+            0x0000,              # +0x02 prev_page (NULL, matches Delay Menu 0xA61C)
+            0x0000,              # +0x04 next_page (NULL, 1 Menu page)
+            STAGE3_DIST_P2_ENTER,# +0x06 on_enter_fn (0xAB62)
+            0x75C8,              # +0x08 on_page_btn_fn (standard Menu handler)
+            0x0000,              # +0x0A
+            0x6658,              # +0x0C on_save_fn
+            0xAAF0,              # +0x0E line2_str ("Output Level:")
+            0x0000,              # +0x10
+            0x0000,              # +0x12
+        )
+    )
+    p2_cfg = (
+        bytes(4)                 # +0x00 runtime FX base ptr (populated by 0x0A5FA)
+        + bytes([0x2B, 0x2C])    # +0x04 fx_off1=0x2B (Compensation), +0x05 fx_off2=0x2C (Output Level)
+        + b"".join(
+            w.to_bytes(2, "big")
+            for w in (
+                0x0D00,          # +0x06 pos1 (row 0, col 13)
+                0x0D01,          # +0x08 pos2 (row 1, col 13)
+                0xB06E,          # +0x0A draw1 (Line 1 unsigned 0..127 drawer)
+                0xB0BA,          # +0x0C draw2 (Line 2 signed -12..+12 drawer)
+                0xAF44,          # +0x0E knob1 (Compensation 0..127 writer + redraw)
+                0xAB32,          # +0x10 knob2 (Output Level -12..+12 scaler via 0xAB24 + redraw)
+            )
+        )
+    )
+    p2_enter = H8Asm(STAGE3_DIST_P2_ENTER, 14, "Stage3_DistP2_Enter")
+    p2_enter.bsr16("SAVE_MENU_SCREEN")            # bsr 0x0000A3D8 (returns to Page 2 after Distort Level knob)
+    p2_enter.movl_imm(6, "DIST_P2_CFG")           # mov.l #0x0000AB50, er6
+    p2_enter.bcc16(0x00, "FX_EDIT_ENTER")         # bra 0x0000A5F2
+    p2_code = p2_enter.resolve({
+        "SAVE_MENU_SCREEN": 0x0000A3D8,
+        "DIST_P2_CFG":      STAGE3_DIST_P2_CFG,
+        "FX_EDIT_ENTER":    0x0000A5F2,
+    })
+    assert len(p2_desc) == 20 and len(p2_cfg) == 18 and len(p2_code) == 14
+    rom[STAGE3_DIST_P2_DESC : STAGE3_DIST_P2_DESC + 52] = p2_desc + p2_cfg + p2_code
+
+    print(
+        f"Applied Stage 3 True 2-Page Distortion FX Menu (P1@0x{STAGE3_DIST_P1_DESC:05X}: Dst Type/Dist Mix, "
+        f"P2@0x{STAGE3_DIST_P2_DESC:05X}[52/62B]: Compensation/Output Level, Str@0x{STAGE3_DIST_STR_ADDR:05X}[24B])"
+    )
+
+
 def verify_with_ghidra(le24_bin: Path, out_asm: Path, ghidra_bat: Path) -> None:
     if not ghidra_bat.exists():
         raise FileNotFoundError(f"Ghidra analyzeHeadless not found at {ghidra_bat}")
@@ -1906,6 +2034,7 @@ def main() -> None:
         print(f"Applied {n_overrides} safe in-place LCD string override(s) from {args.lcd_overrides}")
     apply_spread_lcd_hook(rom)
     apply_wave_glyph_lcd_hook(rom)
+    apply_distortion_menu_page2(rom)
     if args.preview_glyphs:
         print(format_wave_glyph_preview())
 

@@ -1,13 +1,32 @@
-# Session Handoff — Novation X-Station X-OS v1.4.4 (Dev Build — Pending Hardware Verification)
+# Session Handoff — Novation X-Station X-OS v1.4.5 (Dev Build — Pending Hardware Verification)
 
 **Date:** 2026-12-23  
 **Status:** **`dev` STAGE-VERIFIED — PENDING PHYSICAL HARDWARE VERIFICATION (DO NOT MERGE TO `main` YET)**  
-**Current `dev` Test Build:** `v1.4.4` (`dist/xstation_xos_v1.4.4.syx`, Grand Checksum **`0x039384A23`**, SysEx Tag **`00 0c 04 00 00`** → hardware flash screen **`RCVE 1.4.04`**, Global screen **`XStation XOS` / `1.4.4`**)  
-**Last Hardware-Verified Builds:** `v1.4.0` (`dev`, Grand Checksum `0x0393E8B06`); `v1.3.1` (`main` / `x-os`, Grand Checksum `0x0392F0143`, SysEx Tag `00 0b 01 00 00` → `RCVE 1.3.01`)
+**Current `dev` Test Build:** `v1.4.5` (`dist/xstation_xos_v1.4.5.syx`, Grand Checksum **`0x0393CBD4E`**, SysEx Tag **`00 0c 05 00 00`** → hardware flash screen **`RCVE 1.4.05`**, Global screen **`XStation XOS` / `1.4.5`**)  
+**Last Hardware-Verified Builds:** `v1.4.4` (`dev`, commit `b53118f`, Grand Checksum `0x039384A23`); `v1.3.1` (`main` / `x-os`, Grand Checksum `0x0392F0143`, SysEx Tag `00 0b 01 00 00` → `RCVE 1.3.01`)
 
 ---
 
-## 0. v1.4.4 Update (`dev` — Stage 2 H8S UI Hooks: Line 1 `Character` Rename + Live Distortion / Filter / ADSR CGRAM Graphics & Smart Readouts)
+## 0. v1.4.5 Update (`dev` — Stage 3: True 2-Page Distortion FX Menu + Automatic Physical Menu LED Indicator)
+- **Zero DSP56367 Changes:** `src/` 100% untouched — DSP P-RAM remains **`3,650 / 3,660` P-words (`99.7%`, `10`w Main Tail free)**; existing HI08 IDs (`X:$04EB`, `X:$04ED`, `X:$04F1`, `X:$04FE`, `X:$0500`, `X:$050C`) and Synth Patch mapping table `0x118C8` 100% intact for native preset save/recall.
+- **Bootloader & Stage 2 Guardrails Preserved:** `0x00000..0x03FFF` bootloader untouched (`PASS` before & after `.syx` round-trip), CGRAM `0x05..0x08` untouched for Stage 4, and all Stage 2 (`v1.4.4`) Line 1/Line 2 CGRAM hooks untouched.
+- **Stage 3 Implementation (Option C + Dedicated Strings — Pure FX Data-Table + Standard 14 B `on_enter` Trampoline, `0` H8S Engine/LED Hooks):**
+  1. **FX Level Knob (`0x0AABC`, always active):** **`Distort Level:`** (`FX[+0x2A]` ↔ `Patch[0x61]` `0x185D7` → `X:$04EB`).
+  2. **Distortion Page 1 — Quick-Edit (`0x0AAFE..0x0AB23`, Menu LED OFF):** Updated in-place to Line 1 **`Dst Type:`** (`0x0AA70`, `FX[+0x0B]` ↔ `Patch[0xE5]` `0x1865B` → `X:$050C`, `draw=0xA6F8`, `knob=0xA716`) and Line 2 **`Dist Mix    :`** (`0x0AA7A`, `FX[+0x0A]` ↔ `Patch[0x6B]` `0x185E1` → `X:$04FE`, `draw=0xB086`, `knob=0xAF44`), with `next_page` (`0x0AB02`) linked to **`0x0AB3C`** (populating `@0x00017C98` via stock `0x0A578`).
+  3. **Distortion Page 2 — Menu (`0x0AB3C..0x0AB6F`, `52/62 B` in 0-XREF dead `NotAvail` cave, Menu LED ON):** Pressing the physical FX **`MENU`** button (`0x0BAA2`) enters `0x0AB3C` and automatically lights the physical **Menu LED** via stock SRAM LED struct `@0x0000B28E` (`@0x00017A4B` bit 6, `@0x00017CB0 = 1`), latching Line 1 **`Compensation:`** (`0x0AAE2`, `FX[+0x2B]` ↔ `Patch[0x63]` → `X:$04ED`) and Line 2 **`Output Level:`** (`0x0AAF0`, `FX[+0x2C]` ↔ `Patch[0xD2]` → `X:$04F1`, `-12..+12 dB`). Its 14 B `on_enter` trampoline at `0x0AB62` (`bsr 0x0000A3D8; mov.l #0x0000AB50, er6; bra 0x0000A5F2`) saves `@0x00017CA2 = 0xAB3C` so turning **`Distort Level`** pops up and returns cleanly to Page 2 with the Menu LED still ON. Exiting via **`MENU`**, switching to EQ/Reverb, or turning any Synth knob automatically turns the Menu LED OFF.
+  4. **Dedicated Distortion Strings & Reverb Cleanup:** Placed dedicated `"Dst Type:\0Dist Mix    :\0"` (`24 B`) in orphaned 0-external-XREF `Comp4` dead space (`0x0AA70..0x0AA87`) and relabeled bypassed Reverb (`0x0A67A`/`0x0A6AE`/`0x0A6B8`) in `config/lcd_overrides.json` to **`no control`** / **`no ctrl`** so all 4 bypassed FX blocks read consistently.
+- **Remaining Verified Cave Reserve for Stage 4 (`~242 B` total untouched):**
+  - `C8` (`0x14EFA..0x14F2B`): **`48 B`** completely untouched
+  - Stage 2 spare tails (`C3/C4/C5/C6/C7/C9+/C11b/C12/C13/Rev2Dist`): **`56 B`** untouched
+  - `NotAvail` tail (`0x0AB70..0x0AB79`): **`10 B`** untouched
+  - `Comp3+4` remaining (`0x0AA14..0x0AA6F` + `0x0AA88..0x0AAAB`, `< 0x10000`): **`128 B`** (`88 B` outside `lcd_overrides.json` strings) + additional audited dead ROM caves.
+- **Verification (All `PASS` on `build/verify_roundtrip_rom.bin`):**
+  - **Bootloader Guardrail:** `PASS` before & after `.syx` round-trip (`0` bytes modified in `0x00000..0x03FFF` outside `0x001B8..0x001B9` & Global LCD).
+  - **Ghidra H8S Disassembly (`H8:BE:32:H8300`):** `245` instructions, **`0` undecoded `db` bytes** across Stage 3 (`0x0AB28..0x0AB3C`, `0x0AB62..0x0AB70`) and Stage 2 hook sites (`0x049E6`, `0x04B8E`, `0x14310`, `0x13F42..0x141B0`).
+  - **Ghidra DSP56367 Disassembly (`helloworld_verified.asm`):** `3,650 / 3,660` words, `0` `lra` instructions (identical to `v1.4.4`).
+  - **H8/300H Instruction Emulator (`12/12` End-to-End Suites `PASS`):** FX Select Distortion (`@17C92=0xAABC`, `@17C94=0xAAFE`, `@17C98=0xAB3C`), Page 1 Quick-Edit (`Dst Type` 0..5 & `Dist Mix` 0..127, Menu LED OFF), `MENU` entry to Page 2 (`Compensation` & `Output Level` `-12..+12 dB`, Menu LED `@0xB28E=1`, `@0x17A4B` bit 6 set, `0x0052E` SPI TX), Page 2 latching (no auto-return), `Distort Level` knob popup & return-to-Page-2 via `@0x17CA2`, Page Up/Down clean no-op, all 4 Menu-OFF exit paths (2nd `MENU` press, switch to EQ, switch to Reverb + `"no control"`/`"no ctrl"`, Synth knob touch `0x07278`), native Patch Save (`0x17070`) & Recall (`0x16F54`) bit-exact round-trip, and Stage 2 (`0x049E6` + `0x04B8E`) regression checks.
+
+## 0a. v1.4.4 Update (`dev` — Stage 2 H8S UI Hooks: Line 1 `Character` Rename + Live Distortion / Filter / ADSR CGRAM Graphics & Smart Readouts — Hardware-Verified)
 - **Zero DSP56367 Changes:** `src/` 100% untouched — DSP P-RAM remains **`3,650 / 3,660` P-words (`99.7%`, `10`w Main Tail free)**, identical to `v1.4.2`/`v1.4.3`.
 - **Escape-Safe CGRAM Budget:** Strictly uses CGRAM slots **`0x02..0x04`** (`0x05..0x08` untouched and reserved for Stage 4 Idle Telemetry).
 - **Stage 2 Features Implemented (All Display-Only H8S/2320 Hooks, Bootloader `0x00000..0x03FFF` 100% Untouched):**
@@ -240,13 +259,13 @@
 
 ---
 
-## 4. Hardware Verification Gate (`v1.4.4` — Pending Physical Test on `dev`)
-- **Test Artifact to Flash:** **`dist/xstation_xos_v1.4.4.syx`** (Grand Checksum **`0x039384A23`**, SysEx tag **`00 0c 04 00 00`** → flash screen **`RCVE 1.4.04`**, Global screen **`XStation XOS` / `1.4.4`**).
+## 4. Hardware Verification Gate (`v1.4.5` — Pending Physical Test on `dev`)
+- **Test Artifact to Flash:** **`dist/xstation_xos_v1.4.5.syx`** (Grand Checksum **`0x0393CBD4E`**, SysEx tag **`00 0c 05 00 00`** → flash screen **`RCVE 1.4.05`**, Global screen **`XStation XOS` / `1.4.5`**).
 - **Hardware Checklist before merging to `main`:**
-  1. Flash `dist/xstation_xos_v1.4.4.syx` and verify boot (`RCVE 1.4.04` + `XStation XOS` / `1.4.4`).
-  2. **Stage 2 Line 1 `Character` Rename (`0x049E6`):** Turn Osc 1/2/3 PW knobs in Synth Mode → verify Line 1 reads **`Osc 1 Character `**, **`Osc 2 Character `**, **`Osc 3 Character `**; confirm all other Synth knobs and non-Synth MIDI templates retain their exact stock Line 1 labels.
-  3. **Stage 2 Distortion Transfer Curves + `BYP`:** Turn `Distort Level`, `Dist Mix`, and `Dst Level` across `Dst Type` (`Tube`, `H-Clip`, `Rectif`, `SRR`) → verify crisp 10×8 transfer curves and `BYP` appearing whenever bypassed (and clearing cleanly when active), plus confirm `Dst Type` & `Dst Level` audio matches stock (`Rev2Dist`).
-  4. **Stage 2 Live Filter Response + `OPEN`:** Sweep Filter `Cutoff`, `Resonance`, and `Overdrive` across `LP`, `BP`, `HP` → verify live shifting slope & rising resonance peak, and **`OPEN`** appearing exclusively at `LP + Cutoff=127 + Res=0 + Overdrive=0` (and clearing cleanly otherwise).
-  5. **Stage 2 Live ADSR Contour (Env 1 & Env 2):** Turn Amp Env (`A/D/S/R`) and Mod/Filter Env (`A/D/S/R`) → verify live 15×8 3-char ADSR contour (`0x02..0x04`) updating smoothly for both envelopes.
-  6. **All-17-Wave Osc Character Glyphs (`v1.4.3`), `PAN Mod Rate = 0` (`-Spread Mode-`), Analog Envelopes (`v1.4.2`), & 8-Voice CPU:** Confirm all 17 waveforms render smoothly, envelopes feel musical (`~250 ms` pluck @ 64), and 8-voice polyphony + FX run cleanly with zero overruns.
-- **Last Hardware-Verified Release (`main`):** `v1.3.1` (`dist/xstation_xos_v1.3.1.syx`, Grand Checksum `0x0392F0143`).
+  1. Flash `dist/xstation_xos_v1.4.5.syx` and verify boot (`RCVE 1.4.05` + `XStation XOS` / `1.4.5`).
+  2. **Stage 3 Distortion Page 1 (Menu LED OFF):** Select Distortion in the FX section → verify FX Level knob controls **`Distort Level:`**, FX Param 1 knob controls **`Dst Type:`** (`Tube`/`H-Clip`/`Rectif`/`SRR`), and FX Param 2 knob controls **`Dist Mix    :`** (`0..127`) with the Menu LED OFF.
+  3. **Stage 3 Distortion Page 2 + Menu LED ON:** Press the physical FX **`MENU`** button → verify the **Menu LED lights up** and LCD latches **`Compensation:`** (Param 1) / **`Output Level:`** (`-12..+12`, Param 2). Turn **`Distort Level:`** while on Page 2 → verify it pops up and returns cleanly to Page 2 with the Menu LED still ON.
+  4. **Stage 3 Menu LED Exit & Reverb Cleanup:** Verify pressing **`MENU`** again, switching FX to EQ or Reverb, or turning any Synth knob turns the **Menu LED OFF** cleanly. Confirm Reverb now displays **`no control`** / **`no ctrl`**.
+  5. **Native Preset Save/Recall:** Dial in all 5 Distortion parameters (`Distort Level`, `Dst Type`, `Dist Mix`, `Compensation`, `Output Level`), save patch, switch away & recall → verify 100% exact recall of all 5 values.
+  6. **Stage 2 Regression Quick-Check:** Confirm Osc `Character` Line 1 rename, Distortion/Filter/ADSR CGRAM graphics + `BYP`/`OPEN`, and all 17 Osc waveforms remain 100% intact.
+- **Last Hardware-Verified Release (`main`):** `v1.3.1` (`dist/xstation_xos_v1.3.1.syx`, Grand Checksum `0x0392F0143`); last hardware-verified `dev` build: `v1.4.4` (`commit b53118f`).

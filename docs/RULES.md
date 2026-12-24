@@ -30,6 +30,10 @@ This document defines the mandatory engineering invariants and release workflow 
          - Live Procedural 15×8 Env 1/2 ADSR Contour (`C9+` freed Reverb/Delay tables `0x0DF0E..0x0DFA1` [`144/148 B`]).
          - Shared procedural helpers (`C4` bypassed EQ-MW `0x13C8E..0x13D0D` [`120/124 B` `draw_seg`/`plot_vline`], `C7` freed WT table `0x0DDFA..0x0DE41` [`66/72 B` `plot_px`/`shr5`/`shr4`]).
          - Untouched reserve retained for Stages 3–4: `C8` (`0x14EFA..0x14F2B`, `48 B` untouched) + `57 B` spare tails + additional verified dead ROM caves.
+     - **`v1.4.5` Stage 3 True 2-Page Distortion FX Menu + Automatic Physical Menu LED** (`0x00000..0x03FFF` bootloader, `src/` DSP56367, and all Stage 2 hooks 100% untouched):
+       - Dedicated `"Dst Type:\0"` + `"Dist Mix    :\0"` strings in orphaned dead Comp4 cave (`0x0AA70..0x0AA87`, `24 B`, `0` external XREFs), allowing Reverb (`0x0A67A`/`0x0A6AE`/`0x0A6B8`) to be cleanly relabeled `"no control"` / `"no ctrl"`.
+       - Distortion Page 1 Quick-Edit (`0x0AAFE..0x0AB23`, Menu LED OFF) updated in-place to `Dst Type:` (`+0x0B`) / `Dist Mix    :` (`+0x0A`) with `next_page` (`0x0AB02`) linked to `0x0AB3C`.
+       - Distortion Page 2 Menu (`0x0AB3C..0x0AB6F`, `52/62 B` in 0-XREF dead `NotAvail` cave, Menu LED ON via stock `@0x0000B28E`) hosting `Compensation:` (`+0x2B`) / `Output Level:` (`+0x2C`) with standard 14 B `on_enter` trampoline (`bsr 0x0000A3D8; mov.l #0x0000AB50, er6; bra 0x0000A5F2`).
 3. **P-RAM & Silicon Ceilings:**
    - DSP56367 Stage 2 payload MUST stay `<= 3,660` words (`0x0E4C`), respecting the IVT pocket boundaries (`P:$0040..$00FF` and `P:$0100..$0E4B`).
    - Internal X-RAM hard silicon ceiling is `X:$2BFF`; internal Y-RAM ceiling is `Y:$1BFF`.
