@@ -5,6 +5,30 @@ Per [`docs/RULES.md`](docs/RULES.md), `CHANGELOG.md` is updated **only on hardwa
 
 ---
 
+## [1.5.1] — 2026-12-24 (Hardware-Verified)
+
+DSP stability/audio-cleanliness maintenance release + H8S idle-telemetry and boot-emblem polish.  
+**Build footprint:** `3,656 / 3,660` P-words (`99.9%`, `4`w Main Tail free, `0` undecoded Ghidra words, `0` `lra` instructions), **29** safe in-place LCD overrides, **`236 B`** remaining H8S cave reserve (`+44 B` reclaimed `< 0x10000`, [`docs/CAVES.md`](docs/CAVES.md)), **`CGRAM 0x07` freed**, permanent Bootloader Guardrail (`0x00000..0x03FFF`) **PASS**, SysEx flash tag `RCVE 1.5.01` (`00 0d 01 00 00`), Global screen `XStation XOS` / `1.5.1`, Grand Checksum `0x039705E8B`.
+
+### Fixed
+- **Low-Register Chord-Mash CPU Overruns (`defs.inc`, `voice_ctrl.inc`):**
+  - Tightened Two-Tier CPU Guard thresholds `BLK_GUARD_T1` / `BLK_GUARD_T2` (`$5800/$6300` → **`$5200/$5B00`**, ~`72% / 80%`) and accelerated `vcg_fade` (`asr b` `-50%`/block + `$004000` cut floor), speeding dynamic voice shedding by **7×** (`63` blocks / `21.0 ms` → **`9` blocks / `3.00 ms`**) to eliminate red-LED crackles when mashing low-register chords where filter keytrack drops out of Wide-Open LP Bypass.
+- **Shared Note-On & Wide-Open LP Bypass Pops (`filter_zdf.inc`, `voice_ctrl.inc`):**
+  - Added branchless `fz_byp_seed` (`P:$0BFF..$0C0A`) in `filter_zdf.inc` to continuously seed filter states (`s2..s4 = Y_VOICE_MIX[15]`, `s1 = 0` for 12 dB / `Y_VOICE_MIX[15]` for 24 dB) while in Wide-Open LP Bypass, and fixed the hardware `Res = 0` offset (`$59CB00` + `1.425×` Q rescale) — eliminating `BYP 1↔0` step pops on both VA and Wavetable oscillators (`MAX |dx|` Saw `0.4287 → 0.0019`, WT `0.4130 → 0.0204`).
+  - Removed redundant `VS_FILT_S1..S4` zeroing in `vc_chk_phrst` so Osc Start Phase resets no longer inject a filter-state step discontinuity on voice retrigger/steal (`MAX |dx|` Saw `0.2905 → 0.0116`, WT `0.1010 → 0.0061`).
+  - Removed the `jset #$16` fast-attack bypass in `vc_env_step` so `Atk = 0` uses a click-free **`1.33 ms`** RC attack ramp instead of an instantaneous single-block jump.
+
+### Changed
+- **1-Cell Vertical CPU Meter & Left-Shifted Idle Telemetry (`scripts/build_and_pack.py`, `docs/CAVES.md`):**
+  - Replaced the 2-cell horizontal battery (`CGRAM 0x06..0x07`) with a matched 5-px **1-cell vertical CPU bar meter** (`CGRAM 0x06`, freeing **`CGRAM 0x07`** and reclaiming **`+44 B`** of `< 0x10000` H8S ROM cave space): fills bottom-to-top (`row 7 → row 1`) as CPU load rises and lights alternating pixels (`#.#.#`, `0x15`) on `row 0` in the top ~10% (`>= $6800`).
+  - Synced the Voice-Steal / Guard Lightning Bolt latch to `> $5200` (`BLK_GUARD_T1`) and shifted Line 1 telemetry left to Cols `6..8` (`X-OS  [C][V][!]    000`: CPU bar, Voice bar, Bolt).
+- **Wave 9 Label Renamed (`config/lcd_overrides.json`):**
+  - Updated Wave 9 static label (`0x095EF`) from `"VIRUS SAW"` → **`"Fat Saw"`**.
+- **Balanced 20×16 `X-OS` Boot Splash Emblem (`0x088FC`, `scripts/build_and_pack.py`):**
+  - Redesigned the 8 packed 5×8 boot-logo CGRAM tiles (`6 px X + 1 px gap + 6 px O + 1 px gap + 6 px S`), vertically centered (`y = 2..13`) with clean top/bottom margins and no solid bottom underline bar.
+
+---
+
 ## [1.5.0] — 2026-12-24 (Hardware-Verified)
 
 Major synthesis, modulation, UI graphics, FX workflow, and telemetry milestone consolidating all hardware-verified upgrades since `v1.3.1` (internal `dev` stages `v1.4.0`–`v1.4.9`).  
