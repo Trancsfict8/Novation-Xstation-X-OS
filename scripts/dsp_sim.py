@@ -1211,7 +1211,7 @@ def run_checks(wav_dir: Path | None = None) -> None:
             half_tgt, r_eff, is_atk = 0, vc_remap_rate_q23(raw_rate, 0x670000), False
         elif atk:
             half_tgt = (peak >> 1) + (peak >> 3)
-            r_eff = raw_rate if (raw_rate & 0x400000) else vc_remap_rate_q23(raw_rate, 0x6E0000)
+            r_eff = vc_remap_rate_q23(raw_rate, 0x6E0000)
             is_atk = True
         else:
             half_tgt = ((peak * sus) >> 23) >> 1
@@ -1230,7 +1230,7 @@ def run_checks(wav_dir: Path | None = None) -> None:
         return nxt, atk
 
     tick_ms = 1000.0 / (FS_DEFAULT / 16.0)
-    # 8a. Instant Atk=0 (0.33ms / 1 tick) & Atk=1 (0.67ms / 2 ticks), musical Atk=64 (~227ms) & Atk=127 (~8.1s)
+    # 8a. Smooth analog Atk=0 (1.33ms / 4 ticks) & Atk=1 (1.67ms / 5 ticks), musical Atk=64 (~227ms) & Atk=127 (~8.1s)
     def measure_atk_ms(knob: int, peak: int = Q23_MAX, start: int = 0) -> float:
         cur, atk, raw = start, True, h8s_atk_q23(knob)
         for t in range(1, 40000):
@@ -1245,7 +1245,7 @@ def run_checks(wav_dir: Path | None = None) -> None:
     a127_ms = measure_atk_ms(127)
     a_lowvel_ms = measure_atk_ms(127, peak=0x008000)  # 0.4% peak anti-stall test!
     a_pickup_ms = measure_atk_ms(64, peak=Q23_MAX, start=0x400000)  # Smooth retrigger pickup from 50%!
-    assert a0_ms <= 0.7 and a1_ms <= 0.7, f"Atk=0/1 not razor-sharp: {a0_ms:.2f}/{a1_ms:.2f}ms"
+    assert a0_ms <= 1.5 and a1_ms <= 2.0, f"Atk=0/1 curve off: {a0_ms:.2f}/{a1_ms:.2f}ms"
     assert 190.0 <= a64_ms <= 260.0 and 7000.0 <= a127_ms <= 9500.0, f"Attack curve off: 64={a64_ms:.1f}ms, 127={a127_ms:.1f}ms"
     assert a_pickup_ms < a64_ms * 0.75, f"Attack pickup did not resume from cur: {a_pickup_ms:.1f} vs {a64_ms:.1f}ms"
 

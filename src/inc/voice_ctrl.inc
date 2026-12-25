@@ -216,7 +216,7 @@ vc_chk_phrst:
         ; Phase-lock Virus Fat Saw 1/2/3 (+$20..+$25) & 7-Saw Supersaw 1/2 (X_SS_PH_BASE+v*$10)
         move    a1,x0
         move    r5,b
-        add     #>VS_FS1_PH0,b
+        add     #<VS_FS1_PH0,b
         move    b1,r2
         nop
         do      #$06,vc_fs_phrst_end    ; +$20..+$25 (FS1_PH0..1, FS2_PH0..1, FS3_PH0..1)
@@ -231,14 +231,11 @@ vc_fs_phrst_end:
         do      #$10,vc_ss_phrst_end    ; X_SS_PH_BASE+v*$10 +$00..+$0F (SS1/2 PH0..6 + HPF)
         move    x0,x:(r2)+
 vc_ss_phrst_end:
-        ; Match stock P:$09C5..$09C9: zero Supersaw HPF (+$07/+$0F) & filter states
+        ; Zero Supersaw HPF (+$07/+$0F); preserve active VS_FILT_S1..S4 on retrigger/steal
+        ; to avoid single-sample zero-drop pops (fresh idle voices are already 0 from L384!)
         clr     a
         move    a,x:(r2-$09)            ; SS1_HPF (base + $07)
         move    a,x:(r2-$01)            ; SS2_HPF (base + $0F)
-        move    a,x:(r5+VS_FILT_S1)
-        move    a,x:(r5+VS_FILT_S2)
-        move    a,x:(r5+VS_FILT_S3)
-        move    a,x:(r5+VS_FILT_S4)
 vc_no_trig:
 
         ; --- 4b. Portamento Update (Exact Stock Linear + Exp Glide) ---
@@ -357,10 +354,10 @@ vc_env2:
         add     #>VX_LFO1_WAVE,a
         move    a1,r1
         move    r4,a
-        add     #>VY_LFO1_PH,a
+        add     #<VY_LFO1_PH,a
         move    a1,r2
         move    r5,a
-        add     #>VS_LFO1_SH,a
+        add     #<VS_LFO1_SH,a
         move    a1,r6
         move    #<$01,x1                ; LFO 1 One-Shot bit 16 ($010000)
         jsr     <vc_lfo_step
@@ -449,7 +446,7 @@ vc_f_store:
         ; --- 4g. Update Active Oscillators (Osc 1, Osc 2, Osc 3) ---
         jclr    #$00,y:<Y_TMP7,vc_osc2
         move    r0,a
-        add     #>VX_O1_WAVE,a
+        add     #<VX_O1_WAVE,a
         move    a1,r1
         move    r5,r6
         nop
@@ -465,10 +462,10 @@ vc_osc2:
         jclr    #$05,y:<Y_TMP7,vc_osc3
 vc_do_osc2:
         move    r0,a
-        add     #>VX_O2_WAVE,a
+        add     #<VX_O2_WAVE,a
         move    a1,r1
         move    r5,a
-        add     #>VS_PH2,a
+        add     #<VS_PH2,a
         move    a1,r6
         jsr     <vc_calc_osc
 
@@ -480,10 +477,10 @@ vc_do_osc2:
 vc_osc3:
         jclr    #$02,y:<Y_TMP7,cub_next_voice
         move    r0,a
-        add     #>VX_O3_WAVE,a
+        add     #<VX_O3_WAVE,a
         move    a1,r1
         move    r5,a
-        add     #>VS_PH3,a
+        add     #<VS_PH3,a
         move    a1,r6
         jsr     <vc_calc_osc
 
@@ -558,9 +555,8 @@ ves_atk:
         add     b,a                     ; 0.625 * peak
         move    a,y:<Y_TMP1             ; Y_TMP1 = half_tgt
         move    x:(r1+$01),a            ; raw H8S atk
-        move    #<$6e,y1                ; Atk bias = $6E0000 (227 ms @ 64, 8.06 s @ 127)
-        move    x0,y:<Y_TMP2            ; Save atk_mask before fast-attack bypass!
-        jset    #$16,a1,ves_have_rate   ; Atk 0..2 (>= $400000): razor-sharp 0.33-0.67 ms!
+        move    #<$6e,y1                ; Atk bias = $6E0000 (1.33 ms @ 0, 227 ms @ 64, 8.06 s @ 127)
+        move    x0,y:<Y_TMP2            ; Save atk_mask
 ves_do_remap:
         jsr     <vc_remap_rate          ; a = r_eff (preserves y0, r0, r1, r3, r4, r5, r6!)
 ves_have_rate:
@@ -909,12 +905,12 @@ vcg_scan_end:
         bclr    #$03,a1
         move    a1,y:(r2+VY_GATE_FLAGS) ; Release held voice cleanly!
 vcg_fade:
-        ; Fast ~3-4 ms smooth exponential fade (~12.5% per 0.33 ms block)
+        ; Fast ~3.3 ms smooth exponential fade (-50%/block -> 10 blocks to -54 dBFS)
         move    y:(r2+VY_ENV1_LVL),a
         move    a,b
-        asr     #$03,b,b
+        asr     b
         sub     b,a
-        cmp     #>$000800,a
+        cmp     #>$004000,a
         jge     <vcg_store
         clr     a
 vcg_store:
@@ -932,7 +928,7 @@ vc_calc_filter:
         ; 1. Sequential r1 walk over VX_FILT_DRIVE..VX_FILT_SLOPE (+$31..+$3C)
         ;    Uses 1-word post-inc moves x:(r1)+ instead of 2-word displacements!
         move    r0,a
-        add     #>VX_FILT_DRIVE,a
+        add     #<VX_FILT_DRIVE,a
         move    a1,r1
         nop
         nop
@@ -949,15 +945,19 @@ vc_calc_filter:
 vcf_qn_ok:
         move    a,x:(r5+VS_FILT_GAIN)
 
-        move    x:(r1)+,a               ; +$33: VX_FILT_RES (inverted damping)
+        move    x:(r1)+,a               ; +$33: VX_FILT_RES (inverted damping; $59CB00 at hw Res=0)
         move    y:<Y_L3_RES,x0          ; Stage 6 Dest 1 (Flt Res) / Entropy (-a>>3)
         sub     x0,a
         clr     a ifmi
         move    a,x0
         move    x0,y:<Y_TMP6            ; Save modulated inverted damping for Wide-Open Bypass check!
-        move    #>$7fffff,a
+        move    #>$59cb00,a             ; Exact hw Res=0 baseline -> k=0.000 (0.00 dB match to BYP!)
         sub     x0,a
         clr     a ifmi
+        move    a,x0
+        move    #>$5b3a00,y0            ; 1.4254/2 Q23 -> restores exact [0..1.0] full Q range!
+        mpy     x0,y0,a
+        asl     a
         move    a,y:<Y_TMP2             ; res_lin in [0, 1.0)
 
         ; Smooth ONLY VX_FILT_CUTOFF (+$34) with 1-pole ~10.7 ms smoother (1/32 per block)

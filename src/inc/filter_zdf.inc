@@ -13,7 +13,7 @@
 
 filter_zdf_block:
         move    x:(r5+VS_FILT_MODE),x0
-        jset    #$04,x0,fz_bypass_rts   ; Wide-open LP bypass (fc=127, res=0, drv=0)!
+        jset    #$04,x0,fz_byp_seed     ; Wide-open LP bypass (fc=127, res=0, drv=0)!
         move    x0,y:<Y_TMP3            ; b0..1=Type(0LP/1BP/2HP), b2=12dB, b3=NL
         move    #>Y_VOICE_MIX,r4
         move    #>X_OSC_BUF,r0          ; Signed 24-bit scratch (u0/lp1..3 or v3/v1/v2)
@@ -30,7 +30,7 @@ filter_zdf_block:
         move    x0,y:<Y_TMP5            ; Hoisted k/4 (1-cycle inside loop)
         ; Copy s1..s4 (VS_FILT_S1..S4) -> zero-page Y_TMP6..Y_TMP9
         move    r5,a
-        add     #>VS_FILT_S1,a
+        add     #<VS_FILT_S1,a
         move    a1,r1
         move    #>Y_TMP6,r2
         move    #<$04,n2                ; Stride to rewind r2 -> Y_TMP6 in 1 cyc
@@ -150,7 +150,7 @@ fz_24_end:
         move    y:<Y_TMP0,x0
         move    x0,x:(r5+VS_FILT_CUR)
         move    r5,a
-        add     #>VS_FILT_S1,a
+        add     #<VS_FILT_S1,a
         move    a1,r1
         nop
         nop
@@ -254,4 +254,21 @@ fz_12_end:
         move    x:(r5+VS_FILT_CUR),x0
         add     x0,a
         move    a,x:(r5+VS_FILT_CUR)
+        rts
+
+        ; Branchless DC-equilibrium state seeding during Wide-Open LP Bypass:
+        ;   24 dB Ladder: s1..s4 = Y_VOICE_MIX[15]
+        ;   12 dB SVF   : s1 (ic1eq BP) = 0, s2 (ic2eq LP) = Y_VOICE_MIX[15]
+        ; Prevents single-sample zero-drop pops whenever Bypass transitions 1 -> 0!
+fz_byp_seed:
+        move    r5,a
+        add     #<VS_FILT_S1,a
+        move    a1,r1
+        move    y:>Y_VOICE_MIX+$0f,y0   ; Last audio sample x[15] (preserves x0 = VS_FILT_MODE)
+        btst    #$02,x0                 ; C = 1 if 12 dB SVF, 0 if 24 dB Ladder
+        tfr     y0,a                    ; 24 dB default: s1 = x[15]
+        clr     a       ifcs            ; 12 dB SVF: ic1eq (BP) = 0
+        move    a,x:(r1)+               ; s1
+        rep     #$03
+        move    y0,x:(r1)+              ; s2..s4 = x[15]
         rts
