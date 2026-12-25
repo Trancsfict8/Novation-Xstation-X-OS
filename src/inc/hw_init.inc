@@ -11,7 +11,6 @@ hw_init:
         movep   #>$020731,x:<<M_AAR1
         movec   #<0,sp
         movec   #<0,sc
-        nop
 
         ; --- Linear Addressing (M0..M7 = $FFFF) & Clear Internal X/Y RAM ---
         movec   #>$00ffff,m0
@@ -35,7 +34,7 @@ clr_xy_end:
         move    x0,x:(r0)+
 clr_x_hi_end:
 
-        ; Clear 4 words at external SRAM base (x0=0 and m0=$FFFF already set above!)
+        ; Clear entire 256K external SRAM ($040000..$07FFFF: #<4 loads MSB $040000 = 262,144w!)
         move    #>$040000,r0
         move    #<4,x1
         do      x1,clr_ext_end
@@ -46,17 +45,15 @@ clr_ext_end:
         ; Symplectic quadrature oscillator (max error < -82 dB, zero P-RAM table bloat)
         move    #>X_SINE_LUT,r0
         move    #<0,y0              ; sin(0) = 0
-        move    #>$400000,y1        ; cos(0) = +0.5 (6 dB headroom)
+        move    #<$40,y1            ; cos(0) = +0.5 (6 dB headroom, 1w!)
         move    #>$00c910,x0        ; 2*pi/1024 in Q23
         do      #$400,gen_sine_end
         move    y0,x:(r0)+
         move    y0,b
         mac     x0,y1,b
-        nop
         move    b,y0
         move    y1,b
         mac     -y0,x0,b
-        nop
         move    b,y1
 gen_sine_end:
 
@@ -80,21 +77,20 @@ gen_sine_end:
         movep   #>$ffffa9,x:<<M_DSR4
         movep   #>Y_DMA_RX1_H0,x:<<M_DDR4
 
+        ; Contiguous descending DMA1..3 setup (M_DSR1=$FFFFEB .. M_DCR3=$FFFFE0)
+        move    #>M_DSR1,r0
         move    #>$286251,x0
-        movep   x0,x:<<M_DCR1
-        movep   x1,x:<<M_DCO1
-        movep   #>$ffffa0,x:<<M_DDR1
-        movep   #>Y_DMA_TX0_H0,x:<<M_DSR1
-
-        movep   x0,x:<<M_DCR2
-        movep   x1,x:<<M_DCO2
-        movep   #>$ffffa1,x:<<M_DDR2
-        movep   #>Y_DMA_TX1_H0,x:<<M_DSR2
-
-        movep   x0,x:<<M_DCR3
-        movep   x1,x:<<M_DCO3
-        movep   #>$ffffa2,x:<<M_DDR3
-        movep   #>Y_DMA_TX2_H0,x:<<M_DSR3
+        move    #>Y_DMA_TX0_H0,a
+        move    #>$ffffa0,b
+        do      #$03,init_dma_tx_end
+        move    a1,x:(r0)-          ; M_DSR1/2/3 ($1080, $10C0, $1100)
+        move    b1,x:(r0)-          ; M_DDR1/2/3 ($FFFFA0..$FFFFA2 = M_TX0..2)
+        move    x1,x:(r0)-          ; M_DCO1/2/3 (2)
+        move    x0,x:(r0)-          ; M_DCR1/2/3 ($286251, DE=0; enabled below)
+        add     #$20,a              ; DSR += $40
+        add     #$20,a
+        add     #$01,b              ; DDR += 1
+init_dma_tx_end:
 
         move    #>Y_DMA_TX1_H0,x0
         move    x0,y:<Y_DAX_PTR
@@ -127,48 +123,44 @@ gen_sine_end:
         ; --- Port E Bit-Banged AKM CODEC SPI Init & Timers ---
         movep   #>$000000,y:<<M_PCRE
         movep   #>$0000db,y:<<M_PRRE
-        move    #>$002800,x0
-        move    x0,x:>M_TCSR0
+        movep   #>$002800,x:<<M_TCSR0
         movep   #>$000000,x:<<M_PDRC
         movep   #>$000043,y:<<M_PDRE
-        bsr     codec_delay
+        jsr     <codec_delay
         move    #>$00a260,a
-        bsr     codec_spi_send
+        jsr     <codec_spi_send
         move    #>$00a30d,a
-        bsr     codec_spi_send
+        jsr     <codec_spi_send
         move    #>$00a103,a
-        bsr     codec_spi_send
+        jsr     <codec_spi_send
 
         ; --- Enable Timer 1, ESAI IPL 0, Unmask IRQs, Clear HF3 (Boot Ready) ---
         movep   #>$000001,x:<<M_TCSR1
         movep   #>$000001,x:<<M_IPRP
         andi    #$7c,mr
         bclr    #$04,x:<<M_HCR
-        jmp     >boot_handshake
+        jmp     <boot_handshake
 
 codec_delay:
-        do      #$64,codec_delay_end
+        rep     #$64
         nop
-codec_delay_end:
         rts
 
 codec_spi_send:
         movep   #>$000042,y:<<M_PDRE
-        bsr     codec_delay
+        jsr     <codec_delay
         do      #$10,codec_spi_loop_end
         brset   #$0f,a1,codec_spi_hi
         bclr    #$07,y:<<M_PDRE
-        bra     codec_spi_clk
+        jmp     <codec_spi_clk
 codec_spi_hi:
         bset    #$07,y:<<M_PDRE
 codec_spi_clk:
         bclr    #$06,y:<<M_PDRE
-        bsr     codec_delay
+        jsr     <codec_delay
         bset    #$06,y:<<M_PDRE
-        bsr     codec_delay
+        jsr     <codec_delay
         lsl     a
-        nop
 codec_spi_loop_end:
         movep   #>$000043,y:<<M_PDRE
-        bsr     codec_delay
-        rts
+        jmp     <codec_delay

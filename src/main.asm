@@ -21,15 +21,14 @@
         jmp     <start                  ; Jump to P:$0100
 
 ; =============================================================================
-; Master Output Brickwall Safety Limiter in Unused IVT Pocket (P:$0004 .. P:$003D)
-; Stereo-linked peak detector on Y_MIX_BUF_L/R[16], -6 dBFS ($400000) ceiling,
+; Master Output Brickwall Safety Limiter in Unused IVT Pocket (P:$0002 .. P:$003D)
+; Stereo-linked peak detector on Y_MIX_BUF_L/R[16], -3 dBFS ($5A8279) ceiling,
 ; instant attack (0 overshoot), ~21 ms smooth release. Preserves r1, r2, r3!
 ; =============================================================================
-        org     P:$0004
+        org     P:$0002
 awb_master_limiter:
         move    #>Y_MIX_BUF_L,r4
         clr     b                       ; b = max(|L|, |R|) across 32 words
-        nop
         do      #$20,aml_pk_end
         move    y:(r4)+,a
         abs     a
@@ -57,10 +56,8 @@ aml_st:
         move    a,y:>Y_LIM_GAIN
         cmp     #>$7fffff,a
         jeq     <aml_done               ; Unity gain -> 0 audio-rate cycles!
-        move    a,y0
         move    #>Y_MIX_BUF_L,r4
-        nop
-        nop
+        move    a,y0                    ; Hides r4 AGU latency (with DO below)!
         do      #$20,aml_app_end
         move    y:(r4),x0
         mpy     x0,y0,a
@@ -70,7 +67,7 @@ aml_done:
         rts
 
 ; -----------------------------------------------------------------------------
-; Shared 5-Cycle Cubic Soft-Clipper: a = 1.5*a - 0.5*a^3 (IVT Pocket P:$0034..$003D)
+; Shared 5-Cycle Cubic Soft-Clipper: a = 1.5*a - 0.5*a^3 (IVT Pocket 1)
 ; Used by audio_io.inc limiter, osc_w10_wavefold & fx_dist.inc! Preserves y1,r0..r5.
 ; -----------------------------------------------------------------------------
 fz_sat:
@@ -79,9 +76,18 @@ fz_sat:
         move    a,x1
         mpy     -x1,x0,a                ; -x^3
         asr     a                       ; -0.5 * x^3
-        move    #>$600000,y0            ; 0.75 Q23
+        move    #<$60,y0                ; 0.75 Q23 (1w!)
         mac     x0,y0,a
         mac     x0,y0,a                 ; 1.5*x - 0.5*x^3
+        rts
+
+; Shared 256-word X-RAM zero helper for boot wavetable & mipmap generators (IVT1)
+bio_clr_256:
+        move    r6,r0
+        move    #<0,x0
+        do      #$100,bio_c256_end
+        move    x0,x:(r0)+
+bio_c256_end:
         rts
 
         org     P:$003e
@@ -112,13 +118,10 @@ start:
 ; =============================================================================
 main_block_loop:
         jsr     <hi08_poll              ; Drain HI08 continuously while awaiting next block!
-        move    y:<Y_BLOCK_READY,a
-        tst     a
-        jeq     <main_block_loop
+        bclr    #$00,y:<Y_BLOCK_READY   ; Atomic test-and-clear of block ready flag!
+        jcc     <main_block_loop
 
-        ; Acknowledge block boundary & start hardware CPU-load timer + scope pin
-        clr     a
-        move    a,y:<Y_BLOCK_READY
+        ; Start hardware CPU-load timer + scope pin
         bset    #$08,x:<<M_PDRC         ; Scope debug pin high during block render
         movep   x:<<M_TCR1,a
         move    a1,y:<Y_BLK_TCR1_S

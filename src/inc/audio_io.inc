@@ -32,18 +32,18 @@ audio_isr:
 
         ; --- Feed DAX S/PDIF L/R from active TX1 half + channel status ---
         move    y:<Y_DAX_PTR,r0
-        move    x:>M_XSTR,y0            ; Hides r0 AGU latency!
+        movep   x:<<M_XSTR,y0           ; Hides r0 AGU latency (1w/1c)!
         nop
         move    y:(r0)+,x0
-        move    x0,x:>M_XDAT0
+        movep   x0,x:<<M_XDAT0
         move    y:(r0)+,x0
-        move    x0,x:>M_XDAT1
+        movep   x0,x:<<M_XDAT1
         move    r0,y:<Y_DAX_PTR
 
         move    y:<Y_DAX_FRAME,a
         btst    #$02,y0
         jcc     <isr_dax_inc
-        move    #>$0000be,a
+        move    #<$be,a1
 isr_dax_inc:
         add     #$01,a
         cmp     #>$0000c0,a
@@ -62,8 +62,7 @@ isr_dax_cs:
         movep   x0,x:<<M_XCS
 
         ; --- Advance 0..15 block frame counter; fast-exit on frames 1..15 ---
-        clr     a
-        move    y:<Y_DMA_FRAME_CNT,a1
+        move    y:<Y_DMA_FRAME_CNT,a
         add     #$01,a
         and     #$0f,a
         move    a1,y:<Y_DMA_FRAME_CNT
@@ -74,16 +73,12 @@ isr_dax_cs:
         move    y:>Y_TMR_PREV,x0
         move    a,y:>Y_TMR_PREV
         sub     x0,a
-        move    a1,x0
-        clr     a
-        move    x0,a1
-        lsr     #$04,a                  ; Exact 1-sample period (~$0714 @ 48k, ~$07B4 @ 44.1k)
+        lsr     #$04,a                  ; 24-bit logical shift on a1 (~$0714 @ 48k, ~$07B4 @ 44.1k)
         move    a1,y:>Y_TMR_PERIOD
 
         ; Toggle active DMA half (0 <-> 1) and reload DMA0..4 + Y_DAX_PTR branchlessly
         ; (RX0=$1000, RX1=$1040, TX0=$1080, TX1=$10C0, TX2=$1100; H1 = H0 + $20)
-        clr     a
-        move    y:<Y_DMA_HALF,a1
+        move    y:<Y_DMA_HALF,a
         eor     #$01,a
         move    a1,y:<Y_DMA_HALF
         lsl     #$05,a                  ; $0000 (Half 0) or $0020 (Half 1)
@@ -99,14 +94,11 @@ isr_dax_cs:
         move    a1,y:<Y_DAX_PTR         ; DAX feeds from active TX1 half
         add     x0,a
         movep   a1,x:<<M_DSR3           ; TX2
-        move    #>$000001,x0
-        move    x0,y:<Y_BLOCK_READY     ; Signal main_block_loop that 16-sample half is ready!
+        bset    #$00,y:<Y_BLOCK_READY   ; Signal main_block_loop that 16-sample half is ready!
 
         ; Lazy DAX Port D init (checked once per 16 frames)
         movep   x:<<M_PCRD,a
         and     #$03,a
-        nop
-        move    a1,a
         cmp     #$03,a
         jeq     <isr_exit
         movep   #>$000008,x:<<M_XCTR
@@ -129,8 +121,7 @@ isr_exit:
 ; =============================================================================
 audio_write_block:
         ; Select INACTIVE ping-pong half (write Half 1 while DMA plays Half 0, and vice versa)
-        clr     a
-        move    y:<Y_DMA_HALF,a1
+        move    y:<Y_DMA_HALF,a
         eor     #$01,a
         lsl     #$05,a                  ; $0000 or $0020
         add     #>Y_DMA_TX0_H0,a
@@ -166,17 +157,17 @@ awb_tx0_end:
         move    b,y:<Y_BLK_PEAK
 
         ; Pass 2: Linear-ramped Main Volume -> TX1 L/R (r2) via shared helper
-        move    y:>Y_VOL_MAIN_CUR,b
-        move    y:>Y_VOL_MAIN_STEP,y1
+        move    y:<Y_VOL_MAIN_CUR,b
+        move    y:<Y_VOL_MAIN_STEP,y1
         jsr     <awb_scale_stereo
-        move    b,y:>Y_VOL_MAIN_CUR
+        move    b,y:<Y_VOL_MAIN_CUR
 
         ; Pass 3: Linear-ramped Phones Volume -> TX2 L/R (r3) via shared helper
         move    r3,r2
-        move    y:>Y_VOL_PH_CUR,b
+        move    y:<Y_VOL_PH_CUR,b
         move    y:>Y_VOL_PH_STEP,y1
         jsr     <awb_scale_stereo
-        move    b,y:>Y_VOL_PH_CUR
+        move    b,y:<Y_VOL_PH_CUR
 
         ; --- Front-Panel Activity & 16-Sample Block M_TCR1 CPU-Load LEDs ---
         bclr    #$00,x:<<M_PRRC
@@ -209,24 +200,20 @@ awb_cpu_chk:
         move    x0,y:<Y_LED_CPU95
 awb_chk_ovr:
         ; If Y_BLOCK_READY already fired again while rendering, flag definite overrun!
-        move    y:<Y_BLOCK_READY,a
-        tst     a
-        jeq     <awb_led_hold
+        jclr    #$00,y:<Y_BLOCK_READY,awb_led_hold
         move    #>$000100,x0
         move    x0,y:<Y_LED_CPU80
         move    x0,y:<Y_LED_CPU95
 
 awb_led_hold:
-        clr     a
-        move    y:<Y_LED_CPU80,a1
+        move    y:<Y_LED_CPU80,a
         tst     a
         jeq     <awb_led95
         sub     #$01,a
         move    a1,y:<Y_LED_CPU80
         bset    #$01,x:<<M_PRRC         ; In1 Clip: >80% block CPU
 awb_led95:
-        clr     a
-        move    y:<Y_LED_CPU95,a1
+        move    y:<Y_LED_CPU95,a
         tst     a
         jeq     <awb_done
         sub     #$01,a

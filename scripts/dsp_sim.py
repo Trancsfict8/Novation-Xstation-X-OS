@@ -1384,7 +1384,7 @@ def run_checks(wav_dir: Path | None = None) -> None:
                         rms_r = math.sqrt(sum((s24(emu.Y[0x1150 + i]) / Q23_ONE) ** 2 for i in range(16)) / 16.0)
                 amp_l = s24(emu.X[vs + S["VS_AMP_CUR"]]) / Q23_ONE
                 amp_r = s24(emu.X[vs + S["VS_AMP_R_CUR"]]) / Q23_ONE
-                assert emu.X[vs + S["VS_FLAGS"]] & 1, f"v={v} Osc 1 flag clear!"
+                assert emu.X[vs + S["VS_FLAGS"]] & 0x010000, f"v={v} Osc 1 flag clear!"
                 out.append((amp_l, amp_r, rms_l, rms_r))
             return out
 

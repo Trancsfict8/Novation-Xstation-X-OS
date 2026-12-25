@@ -156,38 +156,10 @@
       "replacement": "no control"
     },
     {
-      "category": "bypassed_fx_delay",
-      "rom_offset": "0x0A5AE",
-      "max_length": 11,
-      "expected_stock": "Delay Time:",
-      "replacement": "no control"
-    },
-    {
-      "category": "bypassed_fx_delay",
-      "rom_offset": "0x0A5BA",
-      "max_length": 11,
-      "expected_stock": "Feedback  :",
-      "replacement": "no control"
-    },
-    {
       "category": "bypassed_fx_reverb",
       "rom_offset": "0x0A67A",
       "max_length": 13,
       "expected_stock": "Reverb Level:",
-      "replacement": "no control"
-    },
-    {
-      "category": "bypassed_fx_reverb",
-      "rom_offset": "0x0A6AE",
-      "max_length": 9,
-      "expected_stock": "Rev Type:",
-      "replacement": "no ctrl"
-    },
-    {
-      "category": "bypassed_fx_reverb",
-      "rom_offset": "0x0A6B8",
-      "max_length": 10,
-      "expected_stock": "Rev Decay:",
       "replacement": "no control"
     },
     {

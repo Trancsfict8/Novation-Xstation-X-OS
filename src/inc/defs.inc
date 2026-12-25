@@ -260,14 +260,8 @@ Y_MIX_BUF_R     equ     $1150       ; Stereo Synth Bus R (16 words: Y:$1150..$11
 Y_VOICE_MIX     equ     $1160       ; Per-voice oscillator sum (16 words: Y:$1160..$116F)
 Y_SS_ACC        equ     $1170       ; Virus FatSaw 2-saw accumulator (16 words: Y:$1170..$117F)
 ; Stage 4 Stereo Distortion + 3-Band TPT EQ State in 0-Wait Internal Y-RAM (Y:$1180..$11AF)
-Y_FX_DIST_CUR   equ     $1180       ; Smoothed Distortion drive amount (0..$7FFFFF)
+; (Y_FX_DIST_CUR promoted to zero-page Y:$003F; Y:$1180, $1182..$118F free!)
 Y_FX_DIST_WAS   equ     $1181       ; Non-zero if Distortion was active last block (for clean clear)
-Y_FX_EQ_LAST_B  equ     $1182       ; Cached X_EQ_BASS for dirty-check
-Y_FX_EQ_LAST_T  equ     $1183       ; Cached X_EQ_TREBLE for dirty-check
-Y_FX_EQ_LAST_M  equ     $1184       ; Cached X_EQ_MID for dirty-check
-Y_FX_EQ_KB      equ     $1185       ; Bass half-gain k_lo/2 (Q23: [-0.375..+0.984])
-Y_FX_EQ_KT      equ     $1186       ; Treble half-gain k_hi/2 (Q23: [-0.375..+0.984])
-Y_FX_EQ_KM      equ     $1187       ; Mid half-gain k_mid/2 (Q23: [-0.375..+0.984])
 
 ; Distortion 4-word hardware modulo ring buffers (strictly 4-aligned: addr & 3 == 0 for m=3!)
 ; Contiguous $1190..$11A7 (24 words) cleared in one DO #$18 on bypass!
@@ -381,7 +375,7 @@ VS_AMP_TGT      equ     $1a         ; Target voice amplitude (Env1 * VoiceLvl)
 VS_MIX_RING     equ     $1b         ; Ring Mod (Osc1 x Osc2) mixer level (0..$1FC000)
 VS_MIX_NOISE    equ     $1c         ; Dedicated Noise mixer level (0..$1FC000)
 VS_FM_LVL       equ     $1d         ; Modulated TZFM depth (Osc 2 -> Osc 3, 0..$7FFFFF)
-VS_FLAGS        equ     $1e         ; Active bitmask: b0=O1,b1=O2,b2=O3,b3=Ring,b4=Noise,b5=Sync,b6=FM
+VS_FLAGS        equ     $1e         ; Active bitmask (MSB-aligned): b16=O1,b17=O2,b18=O3,b19=Ring,b20=Noise,b21=Sync,b22=FM
 VS_NOISE_Z1     equ     $1f         ; Colored noise 1-pole state z1
 
 VS_FS1_PH0      equ     $20         ; Osc 1 Virus FatSaw phase A ($20) & phase B ($21)
@@ -474,16 +468,18 @@ Y_L3_DIST       equ     $0037       ; Dest 3: Distortion Drive
 Y_L3_DETUNE     equ     $0038       ; Dest 4: Entropy opposing Osc 1 (+val) / Osc 2 (-val) drift
 Y_L3_AMP        equ     $0039       ; Dest 5: Amp Tremolo (+ Entropy a>>4)
 Y_L3_FM         equ     $003a       ; Dest 6: Cross-LFO FM (LFO 3 -> LFO 1 & 2 Rate)
+; Hot global volume/pan/FX scalars promoted to verified-free zero-page Y:$003B..$003F (1w `y:<`)
+Y_VOL_MAIN_CUR  equ     $003b       ; Main Vol current ramp value for 16-sample block
+Y_VOL_MAIN_STEP equ     $003c       ; Main Vol per-sample delta ((Y_SM_MAIN_VOL - cur) >> 4)
+Y_VOL_PH_CUR    equ     $003d       ; Phones Vol current ramp value for 16-sample block
+Y_PAN_VAL       equ     $003e       ; Global Pan Mod LFO output (signed Q23, 0 when Rate==0 && Sync==0)
+Y_FX_DIST_CUR   equ     $003f       ; Smoothed Distortion drive amount (0..$7FFFFF)
 
-; Clean-room private Y-RAM tables & smoothed master volume ramps (Y:$0530 .. Y:$055F)
+; Clean-room private Y-RAM tables & telemetry (Y:$0530 .. Y:$053F)
 Y_SS_RATIOS     equ     $0530       ; 7 asymmetric JP-8000 Supersaw detune ratios (Y:$0530..$0536)
-Y_VOL_MAIN_CUR  equ     $0538       ; Main Vol current ramp value for 16-sample block
-Y_VOL_MAIN_STEP equ     $0539       ; Main Vol per-sample delta ((Y_SM_MAIN_VOL - cur) >> 4)
-Y_VOL_PH_CUR    equ     $053a       ; Phones Vol current ramp value for 16-sample block
 Y_VOL_PH_STEP   equ     $053b       ; Phones Vol per-sample delta ((Y_SM_PHONES_VOL - cur) >> 4)
-Y_CPU_LOAD_LAST equ     $053c       ; Last measured 16-sample block TCR1 ticks (for CPU guard!)
+Y_CPU_LOAD_LAST equ     $053c       ; Last measured 16-sample block TCR1 ticks (polled by H8S @ Y:$053C!)
 Y_PAN_LFO_PH    equ     $053d       ; Global Pan Mod LFO 24-bit phase
-Y_PAN_VAL       equ     $053f       ; Global Pan Mod LFO output (signed Q23, 0 when Rate==0 && Sync==0)
 
 SR_THRESHOLD    equ     $000763     ; Timer 1 midpoint between 48k ($0714) and 44.1k ($07B4)
 BLK_CPU80_THR   equ     $005a00     ; ~80% of 16-sample 48kHz budget (16 * $0714 = $7140)

@@ -1336,7 +1336,7 @@ def build_stage2_ui_caves() -> dict[str, tuple[int, int, bytes]]:
 
     assert (rev2.pc() + 1) & ~1 == WAVE_GLYPH_CODE_ADDR
 
-    # 1. C2+ @ 0x13F9E (530 / 530 B): Main 0x04B8E dispatcher + Osc 0..16 + Dist(BYP) + unpack_10x8 + proc_enter/finish
+    # 1. C2+ @ 0x13F8A (550 / 550 B): Main 0x04B8E dispatcher + Osc 0..16 + Dist(BYP) + unpack_10x8 + proc_enter/finish
     c2 = H8Asm(WAVE_GLYPH_CODE_ADDR, WAVE_GLYPH_CAVE2_END - WAVE_GLYPH_CODE_ADDR, "C2_Mega")
     c2.mark("entry_04b8e")
     c2.emit(0x01, 0x00, 0x6D, 0xF0)                                        # push.l er0
@@ -2218,8 +2218,8 @@ def build_stage4_and_stage5_caves(stage2_syms: dict[str, int]) -> tuple[dict[str
     cm.jsr24("SHR4_R0L")
     cm.emit(0x17, 0x88, 0x88, 0x07, 0x54, 0x70)           # neg.b r0l; add.b #7, r0l; rts
 
-    # 8. Comp_Mega (0x0A934..0x0AA6F, 312 / 316 B, < 0x10000):
-    #    Stage 4 Utils+DDRAM+Guard2+Bolt (164 B) + EQ Page 2 & Str (66 B) + FX 4<->5 Hook (30 B) + Boot Dist (52 B)
+    # 8. Comp_Mega (0x0A934..0x0AA6F, 306 / 316 B, 10 B free, < 0x10000):
+    #    Stage 4 Utils+DDRAM+Guard2+Bolt (158 B) + EQ Page 2 & Str (66 B) + FX 4<->5 Hook (30 B) + Boot Dist (52 B)
     cmp = H8Asm(STAGE5_COMP_MEGA_ADDR, 316, "S5_CompMega")
     cmp.mark("dec_div")                                   # 24 B
     cmp.emit(0x6A, 0x08, 0xF4, 0x08)
@@ -2394,8 +2394,11 @@ def apply_stage4_and_stage5(rom: bytearray, stage2_syms: dict[str, int], ver_str
     assert bytes(rom[STAGE4_BOOT_FX_ADDR : STAGE4_BOOT_FX_ADDR + 20]) == bytes.fromhex(
         "F900 0F81 7A11 0000 0038 0100 6BA1 0001 7A54 F900"
     ), "Unexpected stock bytes at FX boot init 0x0A414..0x0A427"
+    assert bytes(rom[0x0A42A:0x0A430]) == bytes.fromhex("7A00 0000 A5C6"), "Unexpected stock Delay_P1 init at 0x0A42A"
     assert bytes(rom[0x0A438:0x0A43E]) == bytes.fromhex("7A00 0000 A61C"), "Unexpected stock Delay_P2 init at 0x0A438"
+    assert bytes(rom[0x0A524:0x0A526]) == bytes.fromhex("A5C6"), "Unexpected stock Delay_Level next_page at 0x0A524"
     assert bytes(rom[0x0A5CA:0x0A5CC]) == bytes.fromhex("A61C"), "Unexpected stock Delay_P1 next_page at 0x0A5CA"
+    assert bytes(rom[0x0A68C:0x0A68E]) == bytes.fromhex("A6C4"), "Unexpected stock Reverb_Level next_page at 0x0A68C"
     assert bytes(rom[0x0A74E:0x0A750]) == bytes.fromhex("A794"), "Unexpected stock Chor_Level next_page at 0x0A74E"
     assert bytes(rom[0x0A89A:0x0A89C]) == bytes.fromhex("A94E"), "Unexpected stock Comp_Level next_page at 0x0A89A"
     assert bytes(rom[0x0AB8C:0x0AB8E]) == bytes.fromhex("AB9A"), "Unexpected stock EQ Mid Range on_enter at 0x0AB8C"
@@ -2431,8 +2434,11 @@ def apply_stage4_and_stage5(rom: bytearray, stage2_syms: dict[str, int], ver_str
     caves, s5_syms = build_stage4_and_stage5_caves(stage2_syms)
 
     # Unlink permanently-bypassed FX Menu/Edit sub-pages & C8 dead Delay table
+    rom[0x0A42C:0x0A430] = bytes(4)     # Delay init @0x17C94 = 0x00000000 (frees Delay_P1 0x0A5A0..0x0A5F1 = 82 B)
     rom[0x0A43A:0x0A43E] = bytes(4)     # Delay init @0x17C98 = 0x00000000
+    rom[0x0A524:0x0A526] = bytes(2)     # Delay_Level.next_page = 0x0000
     rom[0x0A5CA:0x0A5CC] = bytes(2)     # Delay_P1.next_page = 0x0000
+    rom[0x0A68C:0x0A68E] = bytes(2)     # Reverb_Level.next_page = 0x0000 (frees Reverb_P1 0x0A6AE..0x0A6E9/EE..F7 = 70 B)
     rom[0x0A74E:0x0A750] = bytes(2)     # Chor_Level.next_page = 0x0000 (frees Chor_P1+P2+P3 = 278 B)
     rom[0x0A89A:0x0A89C] = bytes(2)     # Comp_Level.next_page = 0x0000 (frees Comp_P1+P2+P2b+Comp3 = 316 B)
     rom[0x14EB8:0x14EBA] = bytes(2)     # nop (skip dead Delay table builder C8 @ 0x14EFA)
@@ -2489,13 +2495,15 @@ def apply_stage4_and_stage5(rom: bytearray, stage2_syms: dict[str, int], ver_str
 #       * Page 14 ("LFO 3 Unipolar"): OFF (Bipolar) / ON  (Unipolar) in patch[0xB5] bit 0 -> X:$0504 (0 or $400000)
 #       * Page 15 ("LFO 3 Init Phase"): 0..127 in patch[0xBC] (verified 0x00 in Init & 100/100 Presets; 0xB6 is Keyzone Low!) -> X:$0501 (phase<<17)
 #   - Reclaimed Caves (all >= 0x10000, 0 bootloader bytes, 0 <0x10000 bytes touched):
-#       * S6b_Osc2Cave(0x1265C..0x12707, 172 B net): Osc 1/2/3 HI08 pmod dedup -> expanded s6_lfo3_send + STR_L3_PHASE
-#       * S6b_Osc3Cave(0x128C6..0x12985, 192 B net): Osc 1/2/3 HI08 pmod dedup -> MenuBtn 3 wrap/disp/draw
+#       * S6_OscDedup (0x124C2..0x12737 & 0x12740..0x129B5, 1,186 B net after 74 B driver/entries):
+#           Full 630 B Osc 1/2/3 HI08 body dedup! Hosts S6b_Osc2Cave_Send @ 0x12504 (169 B, 394 B free @ 0x125AE..0x12737)
+#           & S6b_Osc3Cave_Menu3 @ 0x12748 (188 B, 434 B free @ 0x12804..0x129B5) -> 828 B contiguous free!
 #       * S6_Env3     (0x12D7A..0x12DFF, 134 B net): Bypassed Env 3 HI08 writer -> LFO 3 strings + s6_lfo3_from_fx
 #       * S6_Env1Cave (0x12E9A..0x12EC1,  40 B net): Deduped Env 1 Dec/Rel tail -> s6_show_dest
 #       * S6_Env2Cave (0x12F2A..0x12FD5, 172 B net): Deduped Env 2 Peak..Rel -> lfo_calc_rate + s6b_enc + STR_L3_UNIP
 #       * S6_RatePkt  (0x13054..0x13087,  52 B net): Extracted stock LFO rate math -> s6_lfo_sel
 #       * S6_LfoDedup (0x13182..0x132B1, 304 B net): 2-pass LFO 1/2 HI08 dedup -> s6_lfo_btn + s6_lfo_knob
+#       * S6_Env3Peak (0x134B0..0x134E7,  56 B net): Bypassed Note-On VX_ENV3_PEAK skip (bra 0x134E8 @ 0x134AC)
 #       * S6_Dead1685A(0x1685A..0x16879,  32 B net): Verified 0-XREF dead MIDI wrapper -> s6_ui_prep
 #   - Native Flash-Saved Patch Bytes (0x00..0xDC, verified 0x00 on Init 0x10C8A & 100/100 Presets/1.3.0.syx):
 #       * patch[0xAD] (0x18623): LFO 3 Rate (0..127)      -> X_LFO3_RATE  (X:$0502, stock exp LUT 0x148B6)
@@ -2504,13 +2512,14 @@ def apply_stage4_and_stage5(rom: bytearray, stage2_syms: dict[str, int], ver_str
 #       * patch[0xB4] (0x1862A): LFO 3 Dest (0..6)        -> X_LFO3_DEST  (X:$0508: Flt Cut/Res/Env, Dist Drv, Entropy, Amp Trem, LFO1+2FM)
 #       * patch[0xB5] (0x1862B): LFO 3 Mode (bit 0: 0/1)  -> X_LFO3_MODE  (X:$0504: 0=Bipolar, $400000=Unipolar)
 #       * patch[0xBC] (0x18632): LFO 3 Init Phase (0..127)-> X_LFO3_PHOFF (X:$0501: phase << 17) [0xB6 blacklisted: Keyzone Low!]
-STAGE6B_OSC1_BR_ADDR  = 0x123B6   # 12 B in Osc 1: bra osc1_pmod_tramp (4 B) + 4x nop (8 B free tail)
-STAGE6B_OSC1_SUB_ADDR = 0x123C2   # Unmoved 200 B osc_pmod_sub (0x123C2..0x12489; 0x12486 bsr->bra 0x14B92!)
-STAGE6B_OSC1_TAIL_JMP = 0x12486   # Stock: 5C 00 27 08 (bsr 0x14B92) -> 58 00 27 08 (bra 0x14B92 tail-call!)
-STAGE6B_OSC2_CALL     = 0x12640   # 28 B: Osc 2 call (8 B) + osc1_pmod_tramp (20 B) -> 0x12640..0x1265B
-STAGE6B_OSC2_CAVE     = 0x1265C   # 172 B contiguous (0x1265C..0x12707) -> expanded s6_lfo3_send + STR_L3_PHASE
-STAGE6B_OSC3_CALL     = 0x128BE   # 8 B: Osc 3 call (bsr osc_pmod_sub; bra 0x12986)
-STAGE6B_OSC3_CAVE     = 0x128C6   # 192 B contiguous (0x128C6..0x12985) -> MenuBtn 3 wrap/chk/enter/disp/draw
+STAGE6_OSC1_SYNC_BR   = 0x12240   # Stock: 5C 00 29 4E (bsr 0x14B92) -> bra osc1_enter (0x124C8)
+STAGE6_OSC1_BODY_ADDR = 0x12244   # Shared 630 B Osc 1/2/3 HI08 body (0x12244..0x124B9, ends in rts!)
+STAGE6_OSC1_LIN_HOOK  = 0x1248E   # Stock: 78 30 6A 21 00 00 00 0E -> bsr osc_lin_rd + nop + nop
+STAGE6_OSC2_DRV_ADDR  = 0x124C2   # 64 B: osc2_entry (6) + osc1_enter (8) + osc_common_run (32? 34) + osc_lin_rd (16/18) -> 64 B!
+STAGE6B_OSC2_CAVE     = 0x12502   # 566 B contiguous (0x12502..0x12737) -> S6b_Osc2Cave_Send (169 B, 396 B free @ 0x125AC!)
+STAGE6_OSC3_ENTRY     = 0x12740   # 8 B: osc3_entry (er3 = 2; bra osc_common_run)
+STAGE6B_OSC3_CAVE     = 0x12748   # 622 B contiguous (0x12748..0x129B5) -> S6b_Osc3Cave_Menu3 (174 B, 448 B free @ 0x127F6!)
+STAGE6_ENV3_PEAK_SKIP = 0x134AC   # Stock: 79 04 00 6E (Note-On VX_ENV3_PEAK) -> bra 0x134E8 (frees 56 B @ 0x134B0..0x134E7!)
 STAGE6B_MB3_CNT_ADDR  = 0x0D85F   # Stock: 0x0E (14 pages) -> 0x10 (16 pages: 0..15)
 STAGE6B_MB3_ENT_HOOK  = 0x0D954   # Stock: 5E 00 49 64 (jsr @0x04964) -> jmp @s6b_enter_disp
 STAGE6B_MB3_ENC_HOOK  = 0x0DA1A   # Stock: F8 01 6A A8 00 01 D3 03 -> jmp @s6b_enc + nop + nop
@@ -2562,10 +2571,7 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
         "HI08_WR_X":        0x00014B3C,
         "HI08_WR_WORD":     0x00014B92,
         "EXP_LUT_FN":       0x000148B6,
-        "OSC_PMOD_SUB":     STAGE6B_OSC1_SUB_ADDR,
-        "OSC1_LIN_CONT":    0x0001248A,
-        "OSC2_LIN_CONT":    0x00012708,
-        "OSC3_LIN_CONT":    0x00012986,
+        "OSC_COMMON_BODY":  STAGE6_OSC1_BODY_ADDR,
         "ENV_PADR_SUB":     0x00012E00,
         "LFO1_BODY":        0x00012FF6,
         "PORTA_CONT":       0x000132B2,
@@ -2604,26 +2610,43 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
         "STR_DEST_TBL":     str_base + 49,
     }
 
-    # 0a. Stage 6b Osc 1/2/3 HI08 Pitch-Mod Dedup (reclaims 172 B @ 0x1265C + 192 B @ 0x128C6 = 364 B!)
-    osc1_br = H8Asm(STAGE6B_OSC1_BR_ADDR, 12, "S6b_Osc1Br")
-    osc1_br.bcc16(0x00, "osc1_pmod_tramp")                # 4 B: bra osc1_pmod_tramp (0x12648)
-    osc1_br.emit(0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)  # 8 B clean nop pad (0x123BA..0x123C1)
+    # 0a. Full 630-byte Osc 1/2/3 HI08 Body Deduplication (0x12244..0x124B9 shared across Osc 1/2/3!)
+    #     Reclaims 564 B @ 0x12504..0x12737 + 622 B @ 0x12748..0x129B5 = 1,186 B total (828 B free after S6b caves)!
+    osc1_sync_br = H8Asm(STAGE6_OSC1_SYNC_BR, 4, "S6_Osc1SyncBr")
+    osc1_sync_br.bcc16(0x00, "osc1_enter")                # 4 B: bra osc1_enter (0x124C8)
 
-    osc2_call = H8Asm(STAGE6B_OSC2_CALL, 28, "S6b_Osc2Call")
-    osc2_call.bsr16("OSC_PMOD_SUB")                       # Osc 2 -> shared osc_pmod_sub @ 0x123C2
-    osc2_call.bcc16(0x00, "OSC2_LIN_CONT")                # bra 0x00012708
-    osc2_call.mark("osc1_pmod_tramp")                     # 0x12648 (20 B): exact displaced Osc 1 load + call + resume
-    osc2_call.emit(0x78, 0x60, 0x6A, 0x29, 0x00, 0x00, 0x00, 0x0A)  # mov.b @(0x0A, er6), r1l
-    osc2_call.emit(0x89, 0xC0, 0x17, 0xD1)                # add.b #0xC0, r1l; exts.w r1
-    osc2_call.bsr16("OSC_PMOD_SUB")                       # call shared osc_pmod_sub @ 0x123C2
-    osc2_call.bcc16(0x00, "OSC1_LIN_CONT")                # bra 0x0001248A
+    osc1_lin_hook = H8Asm(STAGE6_OSC1_LIN_HOOK, 8, "S6_Osc1LinHook")
+    osc1_lin_hook.bsr16("osc_lin_rd")                     # 4 B: read voice_state[0x0E + osc_idx] -> r1h (preserves er3!)
+    osc1_lin_hook.emit(0x00, 0x00, 0x00, 0x00)            # 4 B: clean nop pad
 
-    osc3_call = H8Asm(STAGE6B_OSC3_CALL, 8, "S6b_Osc3Call")
-    osc3_call.bsr16("OSC_PMOD_SUB")                       # Osc 3 -> shared osc_pmod_sub @ 0x123C2
-    osc3_call.bcc16(0x00, "OSC3_LIN_CONT")                # bra 0x00012986
+    osc_drv = H8Asm(STAGE6_OSC2_DRV_ADDR, 64, "S6_OscDedup_Drv")
+    osc_drv.mark("osc2_entry")                            # 0x124C2 (6 B): Osc 2 Note-On & Dirty-Bit entry
+    osc_drv.emit(0x1A, 0xB3, 0x0A, 0x0B)                  # sub.l er3, er3; inc.b r3l (er3 = 1)
+    osc_drv.bcc8(0x40, "osc_common_run")                  # bra.s osc_common_run
+    osc_drv.mark("osc1_enter")                            # 0x124C8 (8 B): Osc 1 displaced sync write + er3 = 0
+    osc_drv.bsr16("HI08_WR_WORD")                         # displaced 0x12240: write VX_SYNC_MODE
+    osc_drv.emit(0x1A, 0xB3)                              # sub.l er3, er3 (er3 = 0; falls straight into osc_common_run!)
+    osc_drv.mark("osc_common_run")                        # 0x124D0 (34 B): shared Osc 1/2/3 wrapper (er3 = 0/1/2)
+    osc_drv.emit(0x01, 0x00, 0x6D, 0xF4)                  # push.l er4
+    osc_drv.emit(0x01, 0x00, 0x6D, 0xF6)                  # push.l er6
+    osc_drv.emit(0x0F, 0xE4)                              # mov.l er6, er4 (er4 = unmodified patch_base!)
+    osc_drv.emit(0x0F, 0xB2, 0x10, 0x0A, 0x10, 0x0A, 0x10, 0x0A, 0x0A, 0xA6)  # er6 += 8 * osc_idx
+    osc_drv.bsr16("OSC_COMMON_BODY")                      # call shared 630 B Osc 1/2/3 body @ 0x12244!
+    osc_drv.emit(0x01, 0x00, 0x6D, 0x76)                  # pop.l er6
+    osc_drv.emit(0x01, 0x00, 0x6D, 0x74)                  # pop.l er4
+    osc_drv.emit(0x54, 0x70)                              # rts
+    osc_drv.mark("osc_lin_rd")                            # 0x124F2 (18 B): voice_state[0x0E + (er6-er4)>>3] -> r1h
+    osc_drv.emit(0x0F, 0xE2, 0x1A, 0xC2)                  # er2 = er6 - er4 (0, 8, or 16)
+    osc_drv.emit(0x11, 0x0A, 0x11, 0x0A, 0x11, 0x0A)      # er2 >>= 3 (0, 1, or 2; upper 24 bits already 0!)
+    osc_drv.emit(0x0A, 0xB2)                              # er2 += er3 (voice_state + osc_idx; er3 untouched!)
+    osc_drv.emit(0x6E, 0x21, 0x00, 0x0E, 0x54, 0x70)      # mov.b @(0x0E, er2), r1h; rts
 
-    # 0b. S6b_Osc2Cave @ 0x1265C (172 B cap): Expanded s6_lfo3_send (Wave/PHOFF/Rate/Mode/Depth/Dest) + STR_L3_PHASE
-    s6b_send = H8Asm(STAGE6B_OSC2_CAVE, 172, "S6b_Osc2Cave_Send")
+    osc3_entry = H8Asm(STAGE6_OSC3_ENTRY, 8, "S6_Osc3_Entry")
+    osc3_entry.emit(0x1A, 0xB3, 0xFB, 0x02)               # sub.l er3, er3; mov.b #2, r3l (er3 = 2)
+    osc3_entry.bcc16(0x00, "osc_common_run")              # bra osc_common_run
+
+    # 0b. S6b_Osc2Cave @ 0x12502 (566 B cap; 169 B used -> 396 B contiguous free @ 0x125AC..0x12737!)
+    s6b_send = H8Asm(STAGE6B_OSC2_CAVE, 566, "S6b_Osc2Cave_Send")
     s6b_send.mark("s6_lfo3_send")
     s6b_send.emit(0x6D, 0xF2, 0x6D, 0xF4, 0x01, 0x00, 0x6D, 0xF5)  # push.w r2; push.w r4; push.l er5
     s6b_send.bsr16("HI08_INIT")                           # er5 = 0x600000, invalidate @0x17B7C = 0xFFFF
@@ -2664,8 +2687,8 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
     s6b_send.mark("STR_L3_PHASE")
     s6b_send.emit(*b"LFO 3 Init Phase\x00")               # 17 B
 
-    # 0c. S6b_Osc3Cave @ 0x128C6 (192 B cap): MenuBtn 3 Page Wrap + Check + Enter/Display + Draw Pages 14 & 15
-    s6b_ui = H8Asm(STAGE6B_OSC3_CAVE, 192, "S6b_Osc3Cave_Menu3")
+    # 0c. S6b_Osc3Cave @ 0x12748 (622 B cap; 188 B used -> 434 B contiguous free @ 0x12804..0x129B5!)
+    s6b_ui = H8Asm(STAGE6B_OSC3_CAVE, 622, "S6b_Osc3Cave_Menu3")
     # MenuBtn 3 wrap-around (0x0DA60 hook; preserves live er0 = @0x1F2A0 using r1l!)
     s6b_ui.mark("s6b_page_wrap")
     s6b_ui.emit(0x6A, 0x29, 0x00, 0x01, 0xF2, 0x94, 0xA9, 0x03)    # r1l = @0x1F294; cmp.b #3, r1l
@@ -2977,9 +3000,10 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
     s6_e1c.emit(0x54, 0x70)                               # rts
 
     blocks = (
-        osc1_br,
-        osc2_call,
-        osc3_call,
+        osc1_sync_br,
+        osc1_lin_hook,
+        osc_drv,
+        osc3_entry,
         s6b_send,
         s6b_ui,
         env3_skip,
@@ -3003,17 +3027,30 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
 def apply_stage6_lfo3(rom: bytearray) -> dict[str, int]:
     """Apply Stage 6 (v1.4.8) + Stage 6b (v1.4.9) Global LFO 3 + 3rd LED + MenuBtn 3 Pages 14 & 15."""
     # Strict stock-ROM assertions before touching a single byte
-    assert bytes(rom[STAGE6B_OSC1_BR_ADDR : STAGE6B_OSC1_BR_ADDR + 12]) == bytes.fromhex(
-        "7860 6A29 0000 000A 89C0 17D1"
-    ), "Unexpected stock bytes at Osc 1 pmod entry 0x123B6"
-    assert bytes(rom[STAGE6B_OSC1_TAIL_JMP : STAGE6B_OSC1_TAIL_JMP + 4]) == bytes.fromhex("5C00 2708"), (
-        "Unexpected stock bytes at Osc 1 pmod tail 0x12486"
+    assert bytes(rom[STAGE6_OSC1_SYNC_BR : STAGE6_OSC1_SYNC_BR + 12]) == bytes.fromhex(
+        "5C00 294E 7860 6A21 0000 0080"
+    ), "Unexpected stock bytes at Osc 1 sync/wave entry 0x12240"
+    for unstr_off in (0x122B6, 0x12308, 0x123C2, 0x123D8, 0x123EE, 0x1243C, 0x12456, 0x12470):
+        assert rom[unstr_off] == 0x78 and rom[unstr_off + 1] == 0x60 and rom[unstr_off + 2] == 0x6A, (
+            f"Unexpected stock unstrided er6 load at 0x{unstr_off:05X}"
+        )
+    assert bytes(rom[0x122BE:0x122C0]) == bytes.fromhex("F000"), (
+        "Unexpected stock shift count at Osc 1 range bitfield 0x122BE"
     )
-    assert bytes(rom[STAGE6B_OSC2_CALL : STAGE6B_OSC2_CALL + 8]) == bytes.fromhex("7860 6A28 0000 0022"), (
-        "Unexpected stock bytes at Osc 2 pmod entry 0x12640"
+    assert bytes(rom[STAGE6_OSC1_LIN_HOOK : STAGE6_OSC1_LIN_HOOK + 8]) == bytes.fromhex(
+        "7830 6A21 0000 000E"
+    ), "Unexpected stock bytes at Osc 1 lin-detune read 0x1248E"
+    assert bytes(rom[STAGE6_OSC2_DRV_ADDR : STAGE6_OSC2_DRV_ADDR + 8]) == bytes.fromhex(
+        "7860 6A21 0000 0081"
+    ), "Unexpected stock bytes at Osc 2 body entry 0x124C2"
+    assert bytes(rom[STAGE6_OSC3_ENTRY : STAGE6_OSC3_ENTRY + 8]) == bytes.fromhex(
+        "7860 6A21 0000 0082"
+    ), "Unexpected stock bytes at Osc 3 body entry 0x12740"
+    assert bytes(rom[STAGE6_ENV3_PEAK_SKIP : STAGE6_ENV3_PEAK_SKIP + 4]) == bytes.fromhex("7904 006E"), (
+        "Unexpected stock bytes at Note-On VX_ENV3_PEAK 0x134AC"
     )
-    assert bytes(rom[STAGE6B_OSC3_CALL : STAGE6B_OSC3_CALL + 8]) == bytes.fromhex("7860 6A28 0000 0022"), (
-        "Unexpected stock bytes at Osc 3 pmod entry 0x128BE"
+    assert bytes(rom[0x134E8:0x134EC]) == bytes.fromhex("7904 0071"), (
+        "Unexpected stock bytes at Note-On VX_ENV1_PEAK 0x134E8"
     )
     assert rom[STAGE6B_MB3_CNT_ADDR] == 0x0E, "Unexpected stock MenuBtn 3 page count at 0x0D85F"
     assert bytes(rom[STAGE6B_MB3_ENT_HOOK : STAGE6B_MB3_ENT_HOOK + 8]) == bytes.fromhex("5E00 4964 5A00 49B2"), (
@@ -3068,8 +3105,16 @@ def apply_stage6_lfo3(rom: bytearray) -> dict[str, int]:
     rom[0x13045] = 0x40
     rom[0x130E9] = 0x40
 
-    # 2. Stage 6b Osc 1 pmod tail bsr -> bra (turns 0x123C2..0x12489 into self-returning osc_pmod_sub!)
-    rom[STAGE6B_OSC1_TAIL_JMP] = 0x58
+    # 2. Parameterize shared 630 B Osc 1/2/3 body (0x12244..0x124B9) + skip bypassed Note-On VX_ENV3_PEAK
+    #    - 0x12244..0x1224B: mov.l er4, er2; add.l er3, er2; mov.b @(0x80:16, er2), r1h (patch[0x80 + osc_idx])
+    rom[STAGE6_OSC1_BODY_ADDR : STAGE6_OSC1_BODY_ADDR + 8] = bytes.fromhex("0FC2 0AB2 6E21 0080")
+    #    - 8 unstrided patch loads (0x06, 0x00, 0x22..0x24, 0x1F..0x21): redirect base er6 -> er4 (unmodified patch_base!)
+    for unstr_off in (0x122B6, 0x12308, 0x123C2, 0x123D8, 0x123EE, 0x1243C, 0x12456, 0x12470):
+        rom[unstr_off + 1] = 0x40
+    #    - 0x122BE..0x122BF: shift count r0h = r3l (osc_idx 0/1/2)
+    rom[0x122BE:0x122C0] = bytes.fromhex("0CB0")
+    #    - 0x134AC..0x134AF: bra 0x134E8 (skip bypassed Note-On VX_ENV3_PEAK, freeing 0x134B0..0x134E7 = 56 B!)
+    rom[STAGE6_ENV3_PEAK_SKIP : STAGE6_ENV3_PEAK_SKIP + 4] = bytes.fromhex("5800 0038")
 
     # 3. Patch 0x12FEE & Note-On tail 0x12208 -> bra lfo12_driver (0x13156)
     drv_disp = s6_syms["lfo12_driver"] - (STAGE6_LFO1_ENTRY + 4)
@@ -3140,6 +3185,54 @@ def verify_with_ghidra(le24_bin: Path, out_asm: Path, ghidra_bat: Path) -> None:
     print(f"  Verified disassembly written to {out_asm}")
 
 
+def build_patched_rom(
+    stock_rom: bytes,
+    dsp_payload: bytes,
+    word_count: int,
+    ver_str: str,
+    version_tag: bytes,
+    lcd_overrides_path: Path,
+    *,
+    preview_glyphs: bool = False,
+) -> tuple[bytearray, int]:
+    """
+    Single-source-of-truth ROM patcher shared by CLI `build_and_pack.py` and GUI `patcher/xos_patcher.py`.
+    Injects Stage 2 DSP, VERSION, LCD overrides, Stages 2-6b H8S hooks, and enforces the Bootloader Guardrail.
+    """
+    if word_count > DSP_STAGE2_MAX_WORDS:
+        raise RuntimeError(
+            f"Assembled DSP image ({word_count} words) exceeds hardware slot limit ({DSP_STAGE2_MAX_WORDS} words)."
+        )
+
+    rom = bytearray(stock_rom)
+    hi08_header = word_count.to_bytes(3, "big") + (0x000000).to_bytes(3, "big")
+    blob = hi08_header + dsp_payload
+    slot_len = DSP_STAGE2_END_OFFSET - DSP_STAGE2_HEADER_OFFSET
+    if len(blob) > slot_len:
+        raise RuntimeError(f"DSP blob ({len(blob)} bytes) exceeds ROM slot ({slot_len} bytes).")
+
+    rom[DSP_STAGE2_HEADER_OFFSET : DSP_STAGE2_HEADER_OFFSET + len(blob)] = blob
+    rom[DSP_STAGE2_HEADER_OFFSET + len(blob) : DSP_STAGE2_END_OFFSET] = b"\x00" * (slot_len - len(blob))
+    print(
+        f"Injected DSP Stage 2 at ROM 0x{DSP_STAGE2_HEADER_OFFSET:05X} "
+        f"(header+payload={len(blob)} bytes, zero-padded {slot_len - len(blob)} bytes)"
+    )
+
+    apply_rom_version_bytes(rom, ver_str, version_tag)
+    n_overrides = apply_lcd_overrides(rom, lcd_overrides_path, version_str=ver_str)
+    if n_overrides:
+        print(f"Applied {n_overrides} safe in-place LCD string override(s) from {lcd_overrides_path}")
+    stage2_syms = apply_wave_glyph_lcd_hook(rom)
+    apply_distortion_menu_page2(rom)
+    apply_stage4_and_stage5(rom, stage2_syms, ver_str)
+    apply_stage6_lfo3(rom)
+    if preview_glyphs:
+        print(format_wave_glyph_preview())
+
+    verify_bootloader_protection(rom, stock_rom, version_tag[1:3])
+    return rom, n_overrides
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build clean-room DSP56367 firmware and pack into X-Station .syx")
     parser.add_argument("--src", type=Path, default=Path("src/main.asm"))
@@ -3179,40 +3272,19 @@ def main() -> None:
             f"FAIL: Assembled DSP image ({word_count} words) exceeds stock slot limit ({DSP_STAGE2_MAX_WORDS} words)"
         )
 
-    # 2. Inject into stock H8S ROM (leaving Stage 1 stub at 0x0DFEE and all H8S code untouched!)
+    # 2. Inject DSP Stage 2, VERSION, LCD overrides & all verified H8S caves via unified builder
     stock_rom = stock_rom_path.read_bytes()
-    rom = bytearray(stock_rom)
-    dsp_payload = out_dsp_bin.read_bytes()
-    hi08_header = word_count.to_bytes(3, "big") + (0x000000).to_bytes(3, "big")
-    blob = hi08_header + dsp_payload
-    slot_len = DSP_STAGE2_END_OFFSET - DSP_STAGE2_HEADER_OFFSET
-    assert len(blob) <= slot_len
-
-    rom[DSP_STAGE2_HEADER_OFFSET : DSP_STAGE2_HEADER_OFFSET + len(blob)] = blob
-    # Zero-pad remainder of DSP Stage 2 slot
-    rom[DSP_STAGE2_HEADER_OFFSET + len(blob) : DSP_STAGE2_END_OFFSET] = b"\x00" * (slot_len - len(blob))
-    print(
-        f"Injected DSP Stage 2 at ROM 0x{DSP_STAGE2_HEADER_OFFSET:05X} "
-        f"(header+payload={len(blob)} bytes, zero-padded {slot_len - len(blob)} bytes)"
-    )
-
-    # 3. Inject single-source-of-truth VERSION (ROM header + Global LCD + SysEx tag) & LCD overrides
     ver_str, major, minor, patch, version_tag = load_version(args.version_file)
     print(f"Firmware VERSION: {ver_str} (SysEx tag={version_tag.hex(' ')}, flash screen='RCVE {major}.{minor}.{patch:02d}')")
-    apply_rom_version_bytes(rom, ver_str, version_tag)
-
-    n_overrides = apply_lcd_overrides(rom, args.lcd_overrides, version_str=ver_str)
-    if n_overrides:
-        print(f"Applied {n_overrides} safe in-place LCD string override(s) from {args.lcd_overrides}")
-    stage2_syms = apply_wave_glyph_lcd_hook(rom)
-    apply_distortion_menu_page2(rom)
-    apply_stage4_and_stage5(rom, stage2_syms, ver_str)
-    apply_stage6_lfo3(rom)
-    if args.preview_glyphs:
-        print(format_wave_glyph_preview())
-
-    # Hard bootloader protection guardrail before writing or repacking .syx
-    verify_bootloader_protection(rom, stock_rom, version_tag[1:3])
+    rom, _ = build_patched_rom(
+        stock_rom,
+        out_dsp_bin.read_bytes(),
+        word_count,
+        ver_str,
+        version_tag,
+        args.lcd_overrides,
+        preview_glyphs=args.preview_glyphs,
+    )
 
     patched_rom_path = build_dir / "xstation_helloworld_rom.bin"
     patched_rom_path.write_bytes(rom)

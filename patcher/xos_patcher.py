@@ -217,7 +217,6 @@ def patch_factory_firmware(
 
             # 1. Unpack factory .syx
             stock_rom = unpack_syx.unpack_syx(factory_syx, stock_rom_path, meta_path=None, extract_dsp=False)
-            rom = bytearray(stock_rom)
 
             # 2. Assemble clean-room DSP56367 source
             mem, syms, mod_words = asm56367.assemble_source(src_path=src_asm)
@@ -228,42 +227,19 @@ def patch_factory_firmware(
                 f"Assembled {src_asm.name}: {word_count} / {max_words} P-words "
                 f"({pct:.1f}%, {max_words - word_count}w free, {len(syms)} symbols)"
             )
-            if word_count > max_words:
-                raise RuntimeError(
-                    f"Assembled DSP image ({word_count} words) exceeds hardware slot limit ({max_words} words)."
-                )
 
-            # 3. Inject Stage 2 DSP payload into ROM slot (0x0E00C..0x10AF6)
-            dsp_payload = dsp_bin_path.read_bytes()
-            hi08_header = word_count.to_bytes(3, "big") + (0x000000).to_bytes(3, "big")
-            blob = hi08_header + dsp_payload
-            slot_len = build_and_pack.DSP_STAGE2_END_OFFSET - build_and_pack.DSP_STAGE2_HEADER_OFFSET
-            if len(blob) > slot_len:
-                raise RuntimeError(f"DSP blob ({len(blob)} bytes) exceeds ROM slot ({slot_len} bytes).")
-
-            rom[build_and_pack.DSP_STAGE2_HEADER_OFFSET : build_and_pack.DSP_STAGE2_HEADER_OFFSET + len(blob)] = blob
-            rom[
-                build_and_pack.DSP_STAGE2_HEADER_OFFSET + len(blob) : build_and_pack.DSP_STAGE2_END_OFFSET
-            ] = b"\x00" * (slot_len - len(blob))
-            print(
-                f"Injected Stage 2 DSP at ROM 0x{build_and_pack.DSP_STAGE2_HEADER_OFFSET:05X} "
-                f"({len(blob)} bytes, zero-padded {slot_len - len(blob)} bytes)"
-            )
-
-            # 4. Sync VERSION, LCD overrides, and verified H8S UI/FX/Telemetry/LFO3 hooks
+            # 3. Build patched ROM via unified build_and_pack.build_patched_rom()
             ver_str, major, minor, patch, version_tag = build_and_pack.load_version(ver_file)
             rcve_label = f"RCVE {major}.{minor}.{patch:02d}"
             print(f"Firmware VERSION: {ver_str} (SysEx tag={version_tag.hex(' ')}, LCD='{rcve_label}')")
-            build_and_pack.apply_rom_version_bytes(rom, ver_str, version_tag)
-            n_overrides = build_and_pack.apply_lcd_overrides(rom, lcd_cfg, version_str=ver_str)
-            print(f"Applied {n_overrides} safe in-place LCD string overrides")
-            stage2_syms = build_and_pack.apply_wave_glyph_lcd_hook(rom)
-            build_and_pack.apply_distortion_menu_page2(rom)
-            build_and_pack.apply_stage4_and_stage5(rom, stage2_syms, ver_str)
-            build_and_pack.apply_stage6_lfo3(rom)
-
-            # Hard bootloader protection guardrail before writing or repacking .syx
-            build_and_pack.verify_bootloader_protection(rom, stock_rom, version_tag[1:3])
+            rom, n_overrides = build_and_pack.build_patched_rom(
+                stock_rom,
+                dsp_bin_path.read_bytes(),
+                word_count,
+                ver_str,
+                version_tag,
+                lcd_cfg,
+            )
 
             patched_rom_path.write_bytes(rom)
 

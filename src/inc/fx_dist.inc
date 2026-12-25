@@ -40,13 +40,13 @@ fx_dist_block:
         jlt     <fxd_type_ok
         cmp     #>$000820,a
         jge     <fxd_type_ok
-        move    #>$000001,b             ; Mode 1 = Hard Clip (slot 1)
+        move    #<$01,b1                ; Mode 1 = Hard Clip (slot 1, 1w!)
         cmp     #>$0004a0,a
         jlt     <fxd_type_ok
-        move    #>$000002,b             ; Mode 2 = Rectifier (slot 2)
+        move    #<$02,b1                ; Mode 2 = Rectifier (slot 2, 1w!)
         cmp     #>$000620,a
         jlt     <fxd_type_ok
-        move    #>$000003,b             ; Mode 3 = Sample Rate Reducer (slot 3)
+        move    #<$03,b1                ; Mode 3 = Sample Rate Reducer (slot 3, 1w!)
 fxd_type_ok:
         move    b1,y:<Y_TMP1
 
@@ -58,10 +58,11 @@ fxd_type_ok:
         move    y:<Y_L3_DIST,x0         ; Stage 6 Dest 3 (Dist Drv)
         add     x0,a
         clr     a       ifmi
-        move    a,x0                    ; x0 = d_tgt
+        move    a,x0                    ; x0 = hardware-saturated d_tgt in [0, $7FFFFF]
+        move    x0,a                    ; Clamp 56-bit A strictly <= 1.0 before smoother!
 
         ; 2. Smooth d_cur toward d_tgt (>> 5, ~11 ms @ 3 kHz block rate for smooth engage)
-        move    y:>Y_FX_DIST_CUR,b
+        move    y:<Y_FX_DIST_CUR,b
         sub     b,a
         asr     #$05,a,a
         add     b,a
@@ -81,13 +82,12 @@ fxd_chk_active:
         jne     <fxd_active
 
         ; --- Distortion Bypassed: clear states once, then apply Output Level if != 0 dB ---
-        move    a,y:>Y_FX_DIST_CUR
+        move    a,y:<Y_FX_DIST_CUR
         move    y:>Y_FX_DIST_WAS,b
         tst     b
         jeq     <fxd_byp_outlvl
         move    a,y:>Y_FX_DIST_WAS
         move    #>Y_FX_DIST_L_UP,r4
-        nop
         nop
         do      #$18,fxd_clr_end
         move    a,y:(r4)+
@@ -108,7 +108,6 @@ fxd_byp_outlvl:
         move    a,y0                    ; y0 = outlvl (0.25 = 0 dB)
         move    #>Y_MIX_BUF_L,r4
         nop
-        nop
         do      #$20,fxd_ol_end
         move    y:(r4),x0
         mpy     x0,y0,a
@@ -119,7 +118,7 @@ fxd_bypass_rts:
         rts
 
 fxd_active:
-        move    a,y:>Y_FX_DIST_CUR
+        move    a,y:<Y_FX_DIST_CUR
         move    a,y:>Y_FX_DIST_WAS      ; Non-zero (a != 0) marks active state!
         move    a,x0                    ; x0 = d_cur (0..$7FFFFF)
 
@@ -280,8 +279,8 @@ fxd_srr_hold:
 ;   Because 16 % 4 == 0, both modulo ring buffers return to base+0 after DO #$10!
 ; -----------------------------------------------------------------------------
 fx_dist_ch:
-        movec   #>$000003,m5            ; Hardware modulo-4 on 4-aligned upsample ring
-        movec   #>$000003,m1            ; Hardware modulo-4 on 4-aligned downsample ring
+        movec   #<$03,m5                ; Hardware modulo-4 on 4-aligned upsample ring (1w!)
+        movec   #<$03,m1                ; Hardware modulo-4 on 4-aligned downsample ring (1w!)
         move    r2,r6                   ; Working state ptr (reset from r2 each sample)
 
         do      #$10,fxd_loop_end

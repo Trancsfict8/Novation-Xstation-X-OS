@@ -17,10 +17,9 @@
 
 ctrl_update_block:
         ; --- 1. Smooth 7 Global Pots & MIDI Mod Controllers (fs/16 = 3 kHz) ---
-        move    #>X_MAIN_VOL,r1
-        move    #>Y_SM_MAIN_VOL,r4
+        move    #<X_MAIN_VOL,r1
+        move    #<Y_SM_MAIN_VOL,r4
         move    #>$004000,x1            ; ~170 ms full-scale slew @ 3 kHz
-        nop
         do      #$07,cub_pots_end
         move    x:(r1)+,x0      y:(r4),a
         sub     x0,a
@@ -34,13 +33,13 @@ cub_pots_end:
 
         ; Compute 16-sample linear ramp steps for Main & Phones Volume
         move    y:>Y_SM_MAIN_VOL,a
-        move    y:>Y_VOL_MAIN_CUR,x0
+        move    y:<Y_VOL_MAIN_CUR,x0
         sub     x0,a
         asr     #$04,a,a
-        move    a,y:>Y_VOL_MAIN_STEP
+        move    a,y:<Y_VOL_MAIN_STEP
 
         move    y:>Y_SM_PHONES_VOL,a
-        move    y:>Y_VOL_PH_CUR,x0
+        move    y:<Y_VOL_PH_CUR,x0
         sub     x0,a
         asr     #$04,a,a
         move    a,y:>Y_VOL_PH_STEP
@@ -49,7 +48,7 @@ cub_pots_end:
         clr     a
         move    x:>X_PAN_RATE,a1
         move    x:>X_PAN_SYNC,x0
-        move    x:>X_TEMPO_RATE,y1
+        move    x:<X_TEMPO_RATE,y1
         mac     x0,y1,a
         jeq     <cub_pan_st             ; Rate==0 && Sync==0 -> a=0 (centered)
         clr     b
@@ -67,7 +66,7 @@ cub_pots_end:
         move    x:>X_PAN_DEPTH,y0
         mpy     x0,y0,a
 cub_pan_st:
-        move    a,y:>Y_PAN_VAL
+        move    a,y:<Y_PAN_VAL
 
         ; --- 2b. Stage 6 Global LFO 3 & Pre-Decoded 7-Slot Router (Y:$0034..$003A) ---
         ; Reuses vc_lfo_step unmodified (all 32 factory shapes; x1=0 guards Cross-LFO FM).
@@ -110,8 +109,7 @@ cub_lfo3_dn:
 
         ; --- 3. Two-Tier Dynamic CPU Guard (Tier 1 >83%, Tier 2 >91%) ---
 cub_cpu_guard_chk:
-        clr     a
-        move    y:>Y_CPU_LOAD_LAST,a1
+        move    y:>Y_CPU_LOAD_LAST,a
         cmp     #>BLK_GUARD_T1,a
         jle     <cub_voices_go
         jsr     <vc_cpu_guard
@@ -120,14 +118,14 @@ cub_cpu_guard_chk:
 cub_voices_go:
         clr     a
         move    a,y:<Y_TMP4             ; v = 0
-        move    #>X_VOICE_BASE,r0
-        move    #>X_VOICE_STRIDE,n0
-        move    #>Y_VOICE_BASE,r4
-        move    #>Y_VOICE_STRIDE,n4
-        move    #>Y_VOICE_BASE+VY_GATE_FLAGS,r3
-        move    #>Y_VOICE_STRIDE,n3
+        move    #<X_VOICE_BASE,r0
+        move    #<X_VOICE_STRIDE,n0
+        move    #<Y_VOICE_BASE,r4
+        move    #<Y_VOICE_STRIDE,n4
+        move    #<Y_VOICE_BASE+VY_GATE_FLAGS,r3
+        move    #<Y_VOICE_STRIDE,n3
         move    #>X_VSTATE_BASE,r5
-        move    #>X_VSTATE_STRIDE,n5
+        move    #<X_VSTATE_STRIDE,n5
 
 cub_voice_loop:
         ; --- Fast Idle-Voice Early Exit (!trig && !gate && env1==0 && amp==0) ---
@@ -214,26 +212,23 @@ vc_chk_phrst:
         move    a1,x:(r5+VS_PH2)
         move    a1,x:(r5+VS_PH3)
         ; Phase-lock Virus Fat Saw 1/2/3 (+$20..+$25) & 7-Saw Supersaw 1/2 (X_SS_PH_BASE+v*$10)
-        move    a1,x0
         move    r5,b
         add     #<VS_FS1_PH0,b
         move    b1,r2
-        nop
+        move    a1,x0
         do      #$06,vc_fs_phrst_end    ; +$20..+$25 (FS1_PH0..1, FS2_PH0..1, FS3_PH0..1)
         move    x0,x:(r2)+
 vc_fs_phrst_end:
-        clr     b
-        move    y:<Y_TMP4,b1
+        move    y:<Y_TMP4,b
         lsl     #$04,b
         add     #>X_SS_PH_BASE,b
         move    b1,r2
-        nop
+        clr     a                       ; Hides r2 AGU latency & prepares zero for HPF clear!
         do      #$10,vc_ss_phrst_end    ; X_SS_PH_BASE+v*$10 +$00..+$0F (SS1/2 PH0..6 + HPF)
         move    x0,x:(r2)+
 vc_ss_phrst_end:
         ; Zero Supersaw HPF (+$07/+$0F); preserve active VS_FILT_S1..S4 on retrigger/steal
         ; to avoid single-sample zero-drop pops (fresh idle voices are already 0 from L384!)
-        clr     a
         move    a,x:(r2-$09)            ; SS1_HPF (base + $07)
         move    a,x:(r2-$01)            ; SS2_HPF (base + $0F)
 vc_no_trig:
@@ -283,7 +278,7 @@ vc_no_trig:
         ;   Even voices (0,2,4,6): -X_PAN_SPREAD (Left)
         ;   Odd  voices (1,3,5,7): +X_PAN_SPREAD (Right)
         move    x:>X_PAN_BAL,a          ; Static balance (-1..+1)
-        move    y:>Y_PAN_VAL,x0         ; Stock Pan Mod LFO (-1..+1)
+        move    y:<Y_PAN_VAL,x0         ; Stock Pan Mod LFO (-1..+1)
         add     x0,a
         move    x:>X_PAN_SPREAD,x0      ; Independent Pan Spread (0..1)
         jset    #$00,y:<Y_TMP4,vc_pan_add
@@ -379,7 +374,7 @@ vc_env2:
         jsr     <vc_calc_filter
 
         ; --- 4f. Mixer Levels (w/ Stock Mod Depths), Hard Sync, TZFM & VS_FLAGS ---
-        ;   b0=O1, b1=O2, b2=O3, b3=Ring, b4=Noise, b5=Sync, b6=FM
+        ;   MSB-aligned (1w #<imm8,x0!): b16=O1, b17=O2, b18=O3, b19=Ring, b20=Noise, b21=Sync, b22=FM
         clr     b
         move    y:(r4+VY_LFO1_OUT),y0
         move    y:(r4+VY_LFO2_OUT),y1
@@ -389,14 +384,14 @@ vc_env2:
         mac     x0,y0,a                 ; + LFO 1 mod
         move    x:(r0+VX_MIX_O1_M2),x0
         mac     x0,y1,a                 ; + LFO 2 mod
-        move    #>$000001,x0
+        move    #<$01,x0                ; b16 = O1 ($010000, 1w!)
         jsr     <vc_mix_chk
         move    a,x:(r5+VS_LVL1)
 
         move    x:(r0+VX_MIX_O2),a
         move    x:(r0+VX_MIX_O2_MOD),x0
         mac     x0,y1,a                 ; + LFO 2 mod
-        move    #>$000002,x0
+        move    #<$02,x0                ; b17 = O2 ($020000, 1w!)
         jsr     <vc_mix_chk
         move    a,x:(r5+VS_LVL2)
 
@@ -404,28 +399,28 @@ vc_env2:
         move    x:(r0+VX_MIX_O3_MOD),x0
         move    y:(r4+VY_ENV2_LVL),x1
         mac     x0,x1,a                 ; + Mod Env (Env 2) mod
-        move    #>$000004,x0
+        move    #<$04,x0                ; b18 = O3 ($040000, 1w!)
         jsr     <vc_mix_chk
         move    a,x:(r5+VS_LVL3)
 
         move    x:(r0+VX_MIX_RING),a
         move    x:(r0+VX_MIX_R_MOD),x0
         mac     x0,y0,a                 ; + LFO 1 mod
-        move    #>$00000b,x0            ; Ring requires O1 (b0) + O2 (b1) + Ring (b3)
+        move    #<$0b,x0                ; Ring requires O1 (b16) + O2 (b17) + Ring (b19)
         jsr     <vc_mix_chk
         move    a,x:(r5+VS_MIX_RING)
 
         move    x:(r0+VX_MIX_NOISE),a
         move    x:(r0+VX_MIX_N_MOD),x0
         mac     x0,y0,a                 ; + LFO 1 mod
-        move    #>$000010,x0
+        move    #<$10,x0                ; b20 = Noise ($100000, 1w!)
         jsr     <vc_mix_chk
         move    a,x:(r5+VS_MIX_NOISE)
 
         move    x:(r0+VX_SYNC_MODE),a
         cmp     #$03,a                  ; Stock H8S 0x12228: $03 = Sync ON, $06 = Sync OFF!
         jne     <vc_f_fm
-        bset    #$05,b1
+        bset    #$15,b1                 ; b21 = Hard Sync
 
 vc_f_fm:
         move    x:(r0+VX_FM_BASE),a
@@ -435,7 +430,7 @@ vc_f_fm:
         move    x:(r0+VX_FM_LFO2),x0
         move    y:(r4+VY_LFO2_OUT),y0
         mac     x0,y0,a
-        move    #>$000042,x0            ; FM requires O2 (b1) + FM (b6)
+        move    #<$42,x0                ; FM requires O2 (b17) + FM (b22) ($420000, 1w!)
         jsr     <vc_mix_chk
         move    a,x:(r5+VS_FM_LVL)
 
@@ -444,12 +439,11 @@ vc_f_store:
         move    b1,y:<Y_TMP7
 
         ; --- 4g. Update Active Oscillators (Osc 1, Osc 2, Osc 3) ---
-        jclr    #$00,y:<Y_TMP7,vc_osc2
+        jclr    #$10,y:<Y_TMP7,vc_osc2
         move    r0,a
         add     #<VX_O1_WAVE,a
         move    a1,r1
         move    r5,r6
-        nop
         jsr     <vc_calc_osc
 
         move    y:<Y_TMP8,a
@@ -458,8 +452,8 @@ vc_f_store:
         jsr     <vc_calc_ss_incs
 
 vc_osc2:
-        jset    #$01,y:<Y_TMP7,vc_do_osc2
-        jclr    #$05,y:<Y_TMP7,vc_osc3
+        jset    #$11,y:<Y_TMP7,vc_do_osc2
+        jclr    #$15,y:<Y_TMP7,vc_osc3
 vc_do_osc2:
         move    r0,a
         add     #<VX_O2_WAVE,a
@@ -475,7 +469,7 @@ vc_do_osc2:
         jsr     <vc_calc_ss_incs
 
 vc_osc3:
-        jclr    #$02,y:<Y_TMP7,cub_next_voice
+        jclr    #$12,y:<Y_TMP7,cub_next_voice
         move    r0,a
         add     #<VX_O3_WAVE,a
         move    a1,r1
@@ -496,8 +490,7 @@ cub_next_voice:
         move    (r4)+n4
         move    (r3)+n3
         move    (r5)+n5
-        clr     a
-        move    y:<Y_TMP4,a1
+        move    y:<Y_TMP4,a
         add     #$01,a
         move    a1,y:<Y_TMP4
         cmp     #$08,a
@@ -574,7 +567,7 @@ ves_have_rate:
         move    x0,b                    ; Exact 24-bit step in b (zeroes b0, sign-extends b2)
         tst     b
         jne     <ves_apply              ; Non-zero (incl. -1 borrow when diff < 0!)
-        move    #>$000001,b             ; +1 LSB anti-stall floor when diff > 0!
+        move    #<$01,b1                ; +1 LSB anti-stall floor when diff > 0 (b==0 -> b2/b0==0)!
 ves_apply:
         move    y:<Y_TMP0,a             ; cur_lvl
         add     b,a                     ; new_lvl = cur + step
@@ -641,7 +634,7 @@ vc_lfo_step:
         clr     a
         move    x:(r1)+,a1              ; +$02: VX_LFOx_RATE
         move    x:(r1)+,x0              ; +$03: VX_LFOx_SYNC
-        move    x:>X_TEMPO_RATE,y1
+        move    x:<X_TEMPO_RATE,y1
         mac     x0,y1,a
         ; Stage 6 Dest 6 (Cross-LFO FM): LFO 3 -> LFO 1/2 rate (x1==0 skips LFO 3 self-FM!)
         move    x1,b
@@ -666,7 +659,7 @@ vls_no_fm:
         move    x0,a1
         cmp     b,a
         jge     <vls_no_wrap
-        move    #>$000001,y0            ; wrap = 1
+        move    #<$01,y0                ; wrap != 0 (tested via tst b; 1w!)
         move    y:(r3),b
         and     x1,b                    ; One-Shot bit?
         jeq     <vls_no_wrap
@@ -823,7 +816,7 @@ vls_scale:
         move    y:<Y_TMP0,r2            ; Restore VY_LFOx_PH ptr -> r2+$02 = VY_LFOx_DLY
         move    x:(r1+$01),b            ; VX_LFOx_DELAY
         move    x:(r1+$02),x0           ; VX_LFOx_DSYNC
-        move    x:>X_TEMPO_RATE,y1
+        move    x:<X_TEMPO_RATE,y1
         mac     x0,y1,b                 ; delay_step = DELAY + DSYNC * TEMPO
         move    y:(r2+$02),y0           ; cur_dly
         add     y0,b                    ; new_dly = sat(cur_dly + delay_step)
@@ -853,14 +846,13 @@ vls_mul_scale:
 ;                  quietest held voice to prevent DMA overrun!
 ; -----------------------------------------------------------------------------
 vc_cpu_guard:
-        move    #>Y_VOICE_BASE,r4
-        move    #>Y_VOICE_STRIDE,n4
+        move    #<Y_VOICE_BASE,r4
+        move    #<Y_VOICE_STRIDE,n4
         move    #>$7fffff,b             ; Best (quietest) releasing env level
         move    #>$7fffff,x0            ; Best (quietest) held env level
         move    x0,y:<Y_TMP0
         move    #<0,r2                  ; Ptr to quietest releasing voice
         move    #<0,r1                  ; Ptr to quietest held voice
-        nop
         do      #$08,vcg_scan_end
         move    y:(r4+VY_ENV1_LVL),a
         tst     a
@@ -891,8 +883,7 @@ vcg_scan_end:
         tst     a
         jne     <vcg_fade
         ; Tier 2: only if load > BLK_GUARD_T2 (~91%) and a held voice exists
-        clr     a
-        move    y:>Y_CPU_LOAD_LAST,a1
+        move    y:>Y_CPU_LOAD_LAST,a
         cmp     #>BLK_GUARD_T2,a
         jle     <vcg_done
         move    r1,a
@@ -1203,8 +1194,7 @@ vc_calc_ss_incs:
         move    r6,b
         move    r5,x0
         sub     x0,b                    ; 0 (Osc 1) or 8 (Osc 2)
-        clr     a
-        move    y:<Y_TMP4,a1
+        move    y:<Y_TMP4,a
         lsl     #$04,a
         add     #>Y_SS_INC_BASE,a
         add     b,a
@@ -1235,7 +1225,6 @@ vc_calc_ss_incs:
         mpy     x1,x0,a                 ; a = base_inc * det
         move    #>Y_SS_RATIOS,r2
         move    a,y0
-        nop
         do      #$07,vc_ss_inc_end
         move    y:(r2)+,x0
         move    x1,a
@@ -1260,7 +1249,7 @@ vc_calc_osc:
         move    a1,b1
         cmp     #$10,b
         jle     <vco_idx_ok
-        move    #>$000010,b
+        move    #<$10,b1
 vco_idx_ok:
         move    b1,y:<Y_TMP8            ; Raw wave_idx (0..16)
         add     #>p_wave_jt,b
@@ -1330,7 +1319,7 @@ vco_idx_ok:
         move    x:(r6+$01),a
         tst     a
         jne     <vc_inc_nz
-        move    #>$000001,a
+        move    #<$01,a1
 vc_inc_nz:
         move    a,y:<Y_TMP9             ; Save raw inc for tightened mipmap selector
         clb     a,b
@@ -1355,7 +1344,7 @@ vc_inc_nz:
         clr     b ifmi
         cmp     #$07,b
         jle     <vc_mip_ok
-        move    #>$000007,b
+        move    #<$07,b1
 vc_mip_ok:
         lsl     #$08,b
         add     #>X_MIP_CLEAN,b

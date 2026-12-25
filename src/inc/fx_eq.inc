@@ -7,26 +7,29 @@
 ;   - X_EQ_TREBLE (X:$04F3): High Shelf @ 5.6 kHz (1-pole TPT, G_hi=$238160)
 ;   - X_EQ_MID    (X:$04F4): Mid Bell @ 2.0 kHz  (Q=1.0 Cytomic TPT SVF)
 ;
-; True Bypass: when (X_EQ_BASS | X_EQ_TREBLE | X_EQ_MID) == 0, skips completely
-; (0 audio-rate cycles). Coefficients recomputed at block rate (fs/16) ONLY
-; when parameters change. All state & coeffs live in 0-wait internal Y-RAM.
+; True Bypass: when (X_EQ_BASS | X_EQ_TREBLE | X_EQ_MID) == 0, clears EQ filter
+; states (Y_FX_EQ_L/R) and skips completely (0 audio-rate cycles). Half-gains are
+; computed at block rate (fs/16) into zero-page Y_TMP0..Y_TMP2. All state &
+; constants live in 0-wait internal RAM.
 ; =============================================================================
 
 fx_eq_block:
-        ; --- True Bypass check: skip completely when all 3 bands are 0 dB ---
+        ; --- True Bypass check: clear L/R EQ states & skip when all 3 bands are 0 dB ---
         move    x:>X_EQ_BASS,a
         move    x:>X_EQ_TREBLE,x0
         or      x0,a
         move    x:>X_EQ_MID,x0
         or      x0,a
         jne     <fxeq_active
+        move    #>Y_FX_EQ_L,r4          ; a == 0: clear Y_FX_EQ_L/R (8w) against stale pops!
+        rep     #$08
+        move    a,y:(r4)+
         rts
 
 fxeq_active:
         ; Compute 3 half-gains directly into zero-page Y_TMP0..Y_TMP2 (compact DO #$03)
         move    #>X_EQ_BASS,r0
-        move    #>Y_TMP0,r2
-        nop
+        move    #<Y_TMP0,r2
         do      #$03,fxeq_rc_end
         move    x:(r0)+,a
         jsr     <fxeq_scale_k
@@ -36,17 +39,11 @@ fxeq_rc_end:
         ; Process Left channel (Y_MIX_BUF_L[16], state Y_FX_EQ_L[4])
         move    #>Y_MIX_BUF_L,r4
         move    #>Y_FX_EQ_L,r5
-        nop
-        nop
         jsr     <fx_eq_ch
 
-        ; Process Right channel (Y_MIX_BUF_R[16], state Y_FX_EQ_R[4])
-        move    #>Y_MIX_BUF_R,r4
+        ; Process Right channel (r4 already == Y_MIX_BUF_R after Left DO #$10!)
         move    #>Y_FX_EQ_R,r5
-        nop
-        nop
-        jsr     <fx_eq_ch
-        rts
+        jmp     <fx_eq_ch               ; Tail-call Right channel!
 
 ; -----------------------------------------------------------------------------
 ; Helper: scale signed H8S EQ gain a ([-0.50 .. +0.984]) -> half-gain k/2
@@ -57,7 +54,7 @@ fxeq_scale_k:
         tst     a
         jge     <fxeq_sk_done
         move    a,x0
-        move    #>$600000,y0            ; 0.75
+        move    #<$60,y0                ; 0.75 (1w!)
         mpy     x0,y0,a
 fxeq_sk_done:
         rts
@@ -77,9 +74,9 @@ p_eq_consts:
 ; -----------------------------------------------------------------------------
 fx_eq_ch:
         move    r5,r6                   ; Save state base for writeback
-        move    #>Y_TMP6,r2
+        move    #<Y_TMP6,r2
         move    #>X_EQ_CONSTS,r0        ; 0-wait X-RAM coeffs [G_lo,G_hi,a1,a2,a3]
-        move    #>$000005,n0            ; 1-cycle rewind stride
+        move    #<$05,n0                ; 1-cycle rewind stride
         do      #$04,fxeq_ld_st
         move    y:(r5)+,x0
         move    x0,y:(r2)+
@@ -153,8 +150,7 @@ fxeq_ld_st:
 fxeq_loop_end:
 
         ; Save updated filter states back to Y_FX_EQ_L/R
-        move    #>Y_TMP6,r2
-        nop
+        move    #<Y_TMP6,r2
         nop
         do      #$04,fxeq_st_st
         move    y:(r2)+,x0
@@ -168,7 +164,6 @@ fxeq_st_st:
 ; -----------------------------------------------------------------------------
 synth_bus_boost:
         move    #>Y_MIX_BUF_L,r4
-        nop
         nop
         do      #$20,sbb_end
         move    y:(r4),a
@@ -193,8 +188,7 @@ vc_div_q23:
         move    #>Y_INV_LUT,r2
         move    a1,n2
         move    y:<Y_TMP9,b
-        normf   x1,b                    ; Scale num by same shift!
-        nop
+        normf   x1,b                    ; Scale num by same shift (2 insns after n2!)
         move    y:(r2+n2),x0            ; x0 = 0.25 / norm(den)
         move    b,y0
         mpy     y0,x0,a                 ; a = 0.25 * (b / a)
@@ -252,4 +246,21 @@ ow_noise_pre:
         move    y:<Y_TMP7,r3
         move    y1,b
         asr     #$02,b,b
+        rts
+
+; Compact 1-pass triangle fold helper in IVT2 (preserves x1=+0.5, y1=-0.5, r0, r2, r3)
+owf_fold_1:
+        cmp     x1,a
+        jle     <owf_chk_lo
+        neg     a
+        add     x1,a
+        add     x1,a
+        rts
+owf_chk_lo:
+        cmp     y1,a
+        jge     <owf_f_ret
+        neg     a
+        sub     x1,a
+        sub     x1,a
+owf_f_ret:
         rts
