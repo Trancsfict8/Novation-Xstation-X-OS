@@ -175,98 +175,33 @@ STAGE5_BOOT_STR_ADDR = 0x10C44        # Freed V12-P2 (34/38 B: 2-line splash wit
 STAGE5_BOOT_SHOW_ADDR = 0x10C7A       # Freed V12-Str (14/16 B: print splash + jmp bl_delay)
 STAGE5_BOOT_DELAY_ADDR = 0x0DF92      # Freed RevTbl+C9+ tail (12/16 B: ~0.9s calibrated delay + rts)
 
-# 8 custom 5x8 HD44780 CGRAM tiles (0x00..0x07) forming a bold 20x16 (4x2 cell) "X-OS" boot emblem:
-#   Line 1: [T0][T1][T2][T3] ("X" top + "O" top + "S" top)  + " X-STATION "
-#   Line 2: [T4][T5][T6][T7] ("X" bot + "O" bot + "S" bot + underline) + " X-OS 1.4.7"
+# 8 custom 5x8 HD44780 CGRAM tiles (0x00..0x07) forming a balanced 20x16 (4x2 cell) "X-OS" boot emblem:
+#   6 px X (cols 0..5) + 1 px gap (col 6) + 6 px O (cols 7..12) + 1 px gap (col 13) + 6 px S (cols 14..19)
+#   Vertically centered on rows 2..13 (12 px tall, 2 px top/bottom margin, zero bottom underline bar).
+#   Line 1: [T0][T1][T2][T3] ("XOS" top) + " X-STATION "
+#   Line 2: [T4][T5][T6][T7] ("XOS" bot) + " X-OS <VER>"
+_BOOT_LOGO_CANVAS_20X16: list[str] = [
+    "....................",  # y= 0 (2 px top margin)
+    "....................",  # y= 1
+    "##..##..####...#####",  # y= 2
+    "##..##.######.######",  # y= 3
+    ".####..##..##.##....",  # y= 4
+    ".####..##..##.##....",  # y= 5
+    "..##...##..##.##....",  # y= 6
+    "..##...##..##..####.",  # y= 7 (seam)
+    "..##...##..##..####.",  # y= 8 (seam)
+    "..##...##..##.....##",  # y= 9
+    ".####..##..##.....##",  # y=10
+    ".####..##..##.....##",  # y=11
+    "##..##.######.######",  # y=12
+    "##..##..####..#####.",  # y=13
+    "....................",  # y=14 (2 px bottom margin)
+    "....................",  # y=15
+]
 BOOT_LOGO_TILES: list[list[str]] = [
-    # Tile 0 (CGRAM 0x00 / DDRAM 0x08): X top-left
-    [
-        "##...",
-        "###..",
-        ".###.",
-        "..###",
-        "...##",
-        "....#",
-        "....#",
-        "...##",
-    ],
-    # Tile 1 (CGRAM 0x01): X top-right
-    [
-        "...##",
-        "..###",
-        ".###.",
-        "###..",
-        "##...",
-        "#....",
-        "#....",
-        "##...",
-    ],
-    # Tile 2 (CGRAM 0x02): O top
-    [
-        ".####",
-        "##..#",
-        "#...#",
-        "#...#",
-        "#...#",
-        "#...#",
-        "#...#",
-        "#...#",
-    ],
-    # Tile 3 (CGRAM 0x03): S top
-    [
-        ".####",
-        "##...",
-        "##...",
-        "##...",
-        ".###.",
-        "..###",
-        "...##",
-        "...##",
-    ],
-    # Tile 4 (CGRAM 0x04): X bottom-left + synth underline
-    [
-        "..###",
-        ".###.",
-        "###..",
-        "##...",
-        "#....",
-        ".....",
-        "#####",
-        ".....",
-    ],
-    # Tile 5 (CGRAM 0x05): X bottom-right + synth underline
-    [
-        "###..",
-        ".###.",
-        "..###",
-        "...##",
-        "....#",
-        ".....",
-        "#####",
-        ".....",
-    ],
-    # Tile 6 (CGRAM 0x06): O bottom + synth underline
-    [
-        "#...#",
-        "#...#",
-        "#...#",
-        "#...#",
-        "##..#",
-        ".####",
-        "#####",
-        ".....",
-    ],
-    # Tile 7 (CGRAM 0x07): S bottom + synth underline
-    [
-        "...##",
-        "...##",
-        "...##",
-        "#..##",
-        "####.",
-        ".###.",
-        "#####",
-        ".....",
-    ],
+    [_BOOT_LOGO_CANVAS_20X16[(row_grp * 8) + r][col_grp * 5 : (col_grp + 1) * 5] for r in range(8)]
+    for row_grp in range(2)
+    for col_grp in range(4)
 ]
 
 
@@ -2021,12 +1956,13 @@ def apply_distortion_menu_page2(rom: bytearray) -> None:
     )
 
 
-# Stage 4 (v1.4.6) + Stage 5 (v1.4.7):
-#   - Live Idle-Screen Telemetry (12.5 Hz, CGRAM 0x05..0x08):
-#       * Active Voice Stack Meter (0..8 voices, gated + releasing tails from H8S SRAM 0x17AF4 stride 0x12)
-#         in CGRAM 0x05 at Line 1 Col 8 (cached in boot-zeroed 0xFFF40B) -> "X-OS    [V][BB][!] 000"
-#       * Virus-Style 10x8 Battery CPU Bar (Y_CPU_LOAD_LAST Y:$053C) in CGRAM 0x06..0x07 at Cols 9..10
-#       * Pop-Up Lightning Bolt (Option S1) in CGRAM 0x08 at Col 11 (400 ms hold on voice steal or DSP guard)
+# Stage 4 (v1.4.6) + Stage 5 (v1.4.7) + v1.5.1 Polish:
+#   - Live Idle-Screen Telemetry (12.5 Hz, CGRAM 0x05, 0x06, 0x08; CGRAM 0x07 FREED!):
+#       * Left-shifted Line 1 Cols 6..8 -> "X-OS  [C][V][!]    000":
+#           - Col 6 (DDRAM 0x86): 1-cell Vertical CPU Meter (CGRAM 0x06, Y_CPU_LOAD_LAST Y:$053C,
+#             0..8 levels, bottom-to-top rows 7..1 solid + top ~10% ceiling row 0 '#.#.#' 0x15)
+#           - Col 7 (DDRAM 0x87): Active Voice Stack Meter (CGRAM 0x05, 0..8 voices from 0x17AF4 stride 0x12)
+#           - Col 8 (DDRAM 0x88): Pop-Up Lightning Bolt (CGRAM 0x08 / ' ', 400 ms hold on steal or >$5200 guard)
 #   - Synth-Mode FX Workflow & EQ Page 2:
 #       * Boot & Synth-Mode entry (@0x1D288 == 0x29) defaults to Part 1 (Synth) + Distortion (4) with both LEDs ON
 #       * FX 1/2 & 1+2 buttons locked to Part 1 in Synth Mode; FX Up/Down (0x0BA9A) toggles 4 (Dist) <-> 5 (EQ)
@@ -2135,7 +2071,7 @@ def build_stage4_and_stage5_caves(stage2_syms: dict[str, int]) -> tuple[dict[str
     c8.mark("c8_not_idle")
     c8.jmp24("telem_not_idle")
 
-    # 5. Delay_P2 (0x0A61C..0x0A679, 94 / 94 B): HI08 Y:$053C Poll + Guard >$5900 + Level (0..7) + Cache Check
+    # 5. Delay_P2 (0x0A61C..0x0A679, 94 / 94 B): HI08 Y:$053C Poll + Guard >$5200 + CPU Level (0..8) + Cache Check
     dp2 = H8Asm(STAGE4_DELAY_P2_ADDR, 94, "S4_DelayP2_Poll")
     dp2.mark("poll_draw")
     dp2.emit(0x01, 0x00, 0x6D, 0xF1, 0x6D, 0xF2)
@@ -2146,28 +2082,28 @@ def build_stage4_and_stage5_caves(stage2_syms: dict[str, int]) -> tuple[dict[str
     dp2.bcc8(0x47, "no_hi24")
     dp2.emit(0x79, 0x00, 0xFF, 0xFF)
     dp2.mark("no_hi24")
-    dp2.emit(0x79, 0x20, 0x59, 0x00)
+    dp2.emit(0x79, 0x20, 0x52, 0x00)                      # Sync with v1.5.1 BLK_GUARD_T1 ($5200 ~72%)
     dp2.bcc8(0x43, "no_guard")
     dp2.emit(0xF9, 0x05, 0x6A, 0x89, 0xF4, 0x09)
     dp2.mark("no_guard")
     dp2.emit(0x0C, 0x08, 0x17, 0x50)
-    dp2.emit(0xF9, 0x0E, 0x51, 0x90)
-    dp2.emit(0xA8, 0x07)
+    dp2.emit(0xF9, 0x0D, 0x51, 0x90)                      # r0l = r0h / 13 (0..8; lvl 8 >= $6800 = top ~10%!)
+    dp2.emit(0xA8, 0x08)
     dp2.bcc8(0x43, "lvl_ok")
-    dp2.emit(0xF8, 0x07)
+    dp2.emit(0xF8, 0x08)
     dp2.mark("lvl_ok")
-    dp2.emit(0x0A, 0x08)
+    dp2.emit(0x0A, 0x08)                                  # cache value = lvl + 1 (1..9; 0 = dirty)
     dp2.emit(0x6A, 0x09, 0xF4, 0x0A, 0x1C, 0x89)
     dp2.bcc16(0x70, "voice_stack_upd")                    # CPU unchanged -> still update Voice Stack!
     dp2.emit(0x6A, 0x88, 0xF4, 0x0A)
-    dp2.emit(0x1A, 0x08)
+    dp2.emit(0x1A, 0x08)                                  # restore r0l = lvl (0..8)
     dp2.emit(0x0C, 0x99)
-    dp2.bcc8(0x46, "go_bat")
+    dp2.bcc8(0x46, "go_cpu")
     dp2.emit(0xFE, 0x00)
     dp2.jsr24("LCD_CGRAM_ADDR")
     dp2.bsr16("bolt_upload")
-    dp2.mark("go_bat")
-    dp2.bcc16(0x00, "bat_cgram")
+    dp2.mark("go_cpu")
+    dp2.bcc16(0x00, "cpu_cgram")
 
     # 6. Delay_P2_Str (0x0A602..0x0A61B, 26 / 26 B, < 0x10000): EQ Mid Range Signed (-64..+63) + Live 3-Band EQ Curve
     dstr = H8Asm(STAGE5_DELAY_STR_ADDR, 26, "S5_EqMidEnter")
@@ -2178,39 +2114,28 @@ def build_stage4_and_stage5_caves(stage2_syms: dict[str, int]) -> tuple[dict[str
     dstr.bsr16("ORIG_AE70")                               # draw signed -64..+63 at 0x0D01
     dstr.bcc16(0x00, "draw_eq_curve")                     # render 15x8 3-band EQ curve at Line 2 Cols 9..11
 
-    # 7. Chor_Mega (0x0A770..0x0A885, 278 / 278 B, < 0x10000):
-    #    Stage 4 Virus Battery (84 B) + Stage 5 Voice Stack Meter (68 B, boot-safe count+1 cache) + EQ Curve (126 B)
+    # 7. Chor_Mega (0x0A770..0x0A885, 242 / 278 B, 36 B reclaimed, < 0x10000):
+    #    1-Cell Vertical CPU Meter (36 B, CGRAM 0x06; 0x07 FREED!) + Voice Stack (68 B, 0x05) + cg helpers (12 B) + EQ Curve (126 B)
     cm = H8Asm(STAGE5_CHOR_MEGA_ADDR, 278, "S5_ChorMega")
-    cm.mark("bat_cgram")
-    cm.emit(0xFA, 0x80, 0x0C, 0x88)
-    cm.bcc8(0x47, "sh_dn")
-    cm.mark("sh_lp")
-    cm.emit(0x11, 0x8A, 0x1A, 0x08)
-    cm.bcc8(0x46, "sh_lp")
-    cm.mark("sh_dn")
-    cm.emit(0x0C, 0xA2, 0x11, 0x02, 0x11, 0x02, 0x11, 0x02)
-    cm.emit(0xEA, 0x07, 0x10, 0x0A, 0x10, 0x0A, 0xCA, 0x02)
-    cm.emit(0xFE, 0x30)
-    # Falls directly into bat_stream (saves 2 B bra!)
-    cm.mark("bat_stream")
+    cm.mark("cpu_cgram")                                  # 36 B: CGRAM 0x06 (addr 0x30), 0..8 vertical bar + '#.#.#' top-10% cap
+    cm.emit(0xFE, 0x30)                                   # CGRAM slot 0x06 (addr 0x30; 0x07 untouched/freed!)
     cm.jsr24("LCD_CGRAM_ADDR")
-    cm.emit(0xFE, 0x0F)
+    cm.emit(0xA8, 0x08)                                   # cmp.b #8, r0l (top ~10% ceiling?)
+    cm.bcc8(0x46, "cpu_norm")                             # bne cpu_norm
+    cm.emit(0xFE, 0x15)                                   # row 0 = '#.#.#' (0x15) ceiling indicator
     cm.bcc8(0x55, "cg1")
-    cm.emit(0xF9, 0x06, 0x0C, 0x2E)
+    cm.emit(0xF9, 0x07)                                   # rows 1..7 = 7 solid rows
+    cm.bcc8(0x40, "cpu_fill")
+    cm.mark("cpu_norm")
+    cm.emit(0xF9, 0x08, 0x18, 0x89)                       # r1l = 8 - lvl (empty rows: 1..8)
+    cm.emit(0xFE, 0x11)                                   # '#...#' empty rail
     cm.bcc8(0x55, "cg_rep")
-    cm.emit(0xFE, 0x0F)
-    cm.bcc8(0x55, "cg1")
-    cm.emit(0xFE, 0x1E)
-    cm.bcc8(0x55, "cg1")
-    cm.emit(0x0C, 0xAE)
-    cm.bcc8(0x55, "cg1")
-    cm.emit(0xF9, 0x04, 0x0C, 0xAE, 0xCE, 0x01)
+    cm.emit(0x0C, 0x89)                                   # r1l = lvl (filled rows: 0..7)
+    cm.bcc8(0x47, "voice_stack_upd")                      # lvl == 0 -> done!
+    cm.mark("cpu_fill")
+    cm.emit(0xFE, 0x1F)                                   # '#####' solid bar
     cm.bcc8(0x55, "cg_rep")
-    cm.emit(0x0C, 0xAE)
-    cm.bcc8(0x55, "cg1")
-    cm.emit(0xFE, 0x1E)
-    cm.bcc8(0x55, "cg1")
-    # Falls directly into Feature 3: Live Active Voice Stack Meter (CGRAM 0x05, 0..8 voices; cache = count+1, 0=dirty!)
+    # Falls directly into Live Active Voice Stack Meter (CGRAM 0x05, 0..8 voices; matched 5-px rail/bar style!)
     cm.mark("voice_stack_upd")
     cm.emit(0x7A, 0x01, 0x00, 0x01, 0x7A, 0xF4)           # er1 = &voice[0].state (+0x08)
     cm.emit(0xF8, 0x01, 0xFA, 0x08)                       # r0l = 1 (count+1), r2l = 8 voices
@@ -2230,12 +2155,12 @@ def build_stage4_and_stage5_caves(stage2_syms: dict[str, int]) -> tuple[dict[str
     cm.jsr24("LCD_CGRAM_ADDR")
     cm.emit(0xF9, 0x08, 0x18, 0x89)                       # r1l = 8 - count (empty rows)
     cm.bcc8(0x47, "vs_fl")
-    cm.emit(0xFE, 0x12)                                   # "#..#." empty rail
+    cm.emit(0xFE, 0x11)                                   # "#...#" empty rail (matches CPU meter!)
     cm.bcc8(0x55, "cg_rep")
     cm.mark("vs_fl")
     cm.emit(0x0C, 0x89)                                   # r1l = count (filled rows)
     cm.bcc8(0x47, "vs_dn")
-    cm.emit(0xFE, 0x1E)                                   # "####." filled bar
+    cm.emit(0xFE, 0x1F)                                   # "#####" filled bar (matches CPU meter!)
     cm.bcc8(0x55, "cg_rep")
     cm.mark("vs_dn")
     cm.bcc16(0x00, "ddram_only")
@@ -2335,20 +2260,18 @@ def build_stage4_and_stage5_caves(stage2_syms: dict[str, int]) -> tuple[dict[str
     cmp.emit(0x1A, 0x0A)
     cmp.bcc8(0x46, "s_lp")
     cmp.emit(0x54, 0x70)
-    cmp.mark("ddram_only")                                # 56 B: Line 1 Cols 8..11 -> [V][BB][!]
-    cmp.emit(0xFE, 0x88)                                  # Line 1 Col 8 (DDRAM 0x88)
+    cmp.mark("ddram_only")                                # 50 B (6 B reclaimed!): Line 1 Cols 6..8 -> [C][V][!]
+    cmp.emit(0xFE, 0x86)                                  # Line 1 Col 6 (DDRAM 0x86, 2 spaces after "X-OS")
     cmp.jsr24("LCD_WRITE")
-    cmp.emit(0xFE, 0x05)                                  # Active Voice Stack Meter (CGRAM 0x05)
+    cmp.emit(0xFE, 0x06)                                  # Col 6: 1-Cell Vertical CPU Meter (CGRAM 0x06)
     cmp.jsr24("LCD_WRITE")
-    cmp.emit(0xFE, 0x06)                                  # Battery Left
+    cmp.emit(0xFE, 0x05)                                  # Col 7: Active Voice Stack Meter (CGRAM 0x05)
     cmp.jsr24("LCD_WRITE")
-    cmp.emit(0xFE, 0x07)                                  # Battery Right
-    cmp.jsr24("LCD_WRITE")
-    cmp.emit(0xFE, 0x20)                                  # ' ' when idle
+    cmp.emit(0xFE, 0x20)                                  # Col 8: ' ' when idle
     cmp.emit(0x6A, 0x08, 0xF4, 0x09)
     cmp.bcc8(0x47, "wr_st")
     cmp.emit(0x1A, 0x08, 0x6A, 0x88, 0xF4, 0x09)
-    cmp.emit(0xFE, 0x08)                                  # Option S1 Lightning Bolt
+    cmp.emit(0xFE, 0x08)                                  # Col 8: Option S1 Lightning Bolt (CGRAM 0x08)
     cmp.mark("wr_st")
     cmp.jsr24("LCD_WRITE")
     cmp.emit(0x6D, 0x76, 0x01, 0x00, 0x6D, 0x75, 0x6D, 0x74, 0x6D, 0x72)

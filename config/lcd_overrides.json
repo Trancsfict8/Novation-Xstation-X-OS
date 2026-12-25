@@ -34,7 +34,7 @@
       "rom_offset": "0x095EF",
       "max_length": 10,
       "expected_stock": "HARPSICORD",
-      "replacement": "VIRUS SAW"
+      "replacement": "Fat Saw"
     },
     {
       "category": "osc_waves",
