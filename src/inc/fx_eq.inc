@@ -239,13 +239,13 @@ va_run_osc_r3:
         nop
         jmp     (r1)
 
-; Shared preamble for Waves 5..7 colored noise in IVT2
+; Shared preamble for Waves 5..7 colored noise in IVT2 (~5.5 oct sweep via b in [-0.45,+0.45])
 ow_noise_pre:
         move    r3,y:<Y_TMP7
         jsr     <osc_w4_wht
         move    y:<Y_TMP7,r3
         move    y1,b
-        asr     #$02,b,b
+        asr     b
         rts
 
 ; Compact 1-pass triangle fold helper in IVT2 (preserves x1=+0.5, y1=-0.5, r0, r2, r3)

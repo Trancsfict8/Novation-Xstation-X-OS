@@ -34,10 +34,10 @@ p_wave_jt:
         dc      osc_w9_fatsaw           ; 9:  Virus TI-Style Fat Saw (DO #16)
         dc      osc_w10_wavefold        ; 10: West-Coast Wavefolder (DO #16)
         dc      osc_w11_tzfm            ; 11: Thru-Zero Linear FM (2-op, DO #16)
-        dc      osc_w12_wt              ; 12: Morphing Wavetable 0 (WT:GLASS)
-        dc      osc_w13_wt              ; 13: Morphing Wavetable 1 (WT:VOCAL)
-        dc      osc_w14_wt              ; 14: Morphing Wavetable 2 (WT:BRASS)
-        dc      osc_w15_wt              ; 15: Morphing Wavetable 3 (WT:METAL)
+        dc      osc_w12_wt              ; 12: Morphing Wavetable 0 (WT:SYNC)
+        dc      osc_w13_wt              ; 13: Morphing Wavetable 1 (WT:GROWL)
+        dc      osc_w14_wt              ; 14: Morphing Wavetable 2 (WT:METAL)
+        dc      osc_w15_wt              ; 15: Morphing Wavetable 3 (WT:MONST)
         dc      osc_w16_wt              ; 16: Morphing Wavetable 4 (WT:ACID)
 
 ; Asymmetric 7-Saw JP-8000 Supersaw Detune Ratios (Q23 signed, Adam Szabo JP-8000 curve)
@@ -51,33 +51,35 @@ p_ss_ratios:
         dc      $07f509                 ; +0.06216538 (mid +)
         dc      $0dc100                 ; +0.10745242 (outer +)
 
-; 5 Morphing Spectral Wavetable Banks x 4 Frames (packed (k<<16)|amp16, 0-terminated)
+; 5 Intense Morphing Spectral Wavetable Banks x 4 Frames (v1.6.0a Option W2):
+;   Term word: (k << 16) | amp16 (k >= 1); k == 0 terminates frame & selects boot-only post-pass:
+;   $000000 = plain additive, $000001 = 3x wavefold+sat, $000002 = FOF sync window+DC, $000003 = asymmetric growl+DC
 p_wt_recipes:
-        ; Bank 0 (Wave 12: WT:GLASS)
-        dc      $01560a,$021583,$000000
-        dc      $0155a6,$032ad3,$0717ca,$000000
-        dc      $012bde,$041911,$0715ef,$0b0fab,$000000
-        dc      $011b10,$0515a6,$0912f2,$0d103d,$110ad3,$000000
-        ; Bank 1 (Wave 13: WT:VOCAL)
-        dc      $013fb3,$022638,$030fed,$000000
-        dc      $013229,$02164b,$04243a,$051915,$000000
-        dc      $011da4,$0310f0,$051968,$061da4,$07152c,$000000
-        dc      $011f42,$020e96,$0916ec,$0a1b17,$0b14d6,$000000
-        ; Bank 2 (Wave 14: WT:BRASS)
-        dc      $0130d2,$02222d,$031869,$041116,$000000
-        dc      $013d77,$0327f4,$051ba9,$071271,$000000
-        dc      $0123e4,$02166f,$031aeb,$05166f,$0611f2,$080fb4,$000000
-        dc      $012f09,$021c39,$0314b2,$041076,$050e1c,$060c3b,$080968,$0a0787,$000000
-        ; Bank 3 (Wave 15: WT:METAL)
-        dc      $01334f,$022235,$041c81,$0616ce,$08111a,$000000
-        dc      $0122f4,$031c66,$061808,$0913a9,$0c0f4b,$000000
-        dc      $012363,$051e55,$081947,$0b16c0,$0e11b1,$000000
-        dc      $0114d7,$04115e,$07131a,$0a115e,$0d0de5,$100a6b,$000000
-        ; Bank 4 (Wave 16: WT:ACID)
-        dc      $014b69,$0221ef,$000000
-        dc      $013969,$022be7,$042526,$081b04,$000000
-        dc      $011dc4,$021322,$051ba4,$061dc4,$071543,$000000
-        dc      $011687,$020f04,$030d24,$0814a6,$091867,$0a14a6,$0b0f04,$000000
+        ; Bank 0 (Wave 12: WT:SYNC — Sync-Formant Screamer)
+        dc      $022d00,$031e00,$000002
+        dc      $052c00,$062000,$000002
+        dc      $092a00,$0b2400,$000002
+        dc      $0f2200,$121c00,$171400,$000002
+        ; Bank 1 (Wave 13: WT:GROWL — Hollow Vowel Growl)
+        dc      $012800,$021600,$041c00,$000000
+        dc      $012600,$052a00,$062200,$000003
+        dc      $012200,$082a00,$092800,$000003
+        dc      $012200,$0c2c00,$0e2800,$000001
+        ; Bank 2 (Wave 14: WT:METAL — Nasal FM-Metal)
+        dc      $012600,$032000,$051400,$000000
+        dc      $011600,$041600,$071600,$0b1000,$000000
+        dc      $012200,$062800,$0b2600,$000001
+        dc      $011e00,$072a00,$0d2a00,$000001
+        ; Bank 3 (Wave 15: WT:MONST — Sub-Heavy Monster Bass)
+        dc      $013000,$021800,$030c00,$000000
+        dc      $013600,$022200,$051c00,$000003
+        dc      $013c00,$032600,$072200,$000001
+        dc      $014200,$022a00,$0b2800,$000001
+        ; Bank 4 (Wave 16: WT:ACID — Resonant Acid / Wavefold)
+        dc      $012200,$021800,$031200,$000000
+        dc      $012400,$062c00,$072600,$000003
+        dc      $012800,$092e00,$0b2600,$000001
+        dc      $013000,$0d2e00,$102800,$000001
 
 ; =============================================================================
 ; Wave 0: Linear-Interpolated Sine + Character Wavefold (DO #16, m2 = $03FF)
@@ -328,10 +330,10 @@ ow4_end:
         move    a1,y:<Y_LFSR_STATE
         rts
 
-; Wave 5: High-Pass Colored Noise (hoisted c & z1 across all 16 samples!)
+; Wave 5: High-Pass Colored Noise (hoisted c & z1 across all 16 samples, ~5.7 oct sweep!)
 osc_w5_hp:
         jsr     <ow_noise_pre
-        add     #>$280000,b             ; c in [0.08..0.54]
+        add     #>$3e0000,b             ; c in [0.034..0.934] (~260 Hz .. ~14 kHz)
         move    b,y0
         move    x:(r5+VS_NOISE_Z1),b    ; z1 in register!
         nop
@@ -345,10 +347,10 @@ ow5_end:
         move    b,x:(r5+VS_NOISE_Z1)
         rts
 
-; Wave 6: Band-Pass Colored Noise (1-pole LP -> 1-pole HP, hoisted coeffs)
+; Wave 6: Band-Pass Colored Noise (1-pole LP -> 1-pole HP, ~5.5 oct sweep!)
 osc_w6_bp:
         jsr     <ow_noise_pre
-        add     #>$2c0000,b             ; c in [0.12..0.57]
+        add     #>$420000,b             ; c in [0.066..0.966]
         move    b,y0                    ; y0 = c_lp
         asr     b
         move    b,y1                    ; y1 = c_hp = c / 2
@@ -377,10 +379,10 @@ ow6_done:
         move    x0,x:(r5+VS_NOISE_Z2)
         rts
 
-; Wave 7: High-Band-Pass / Air Noise (2-pole cascaded HPF, hoisted coeff)
+; Wave 7: High-Band-Pass / Air Noise (2-pole cascaded HPF, ~5.5 oct sweep!)
 osc_w7_hbp:
         jsr     <ow_noise_pre
-        add     #>$300000,b             ; c in [0.15..0.60]
+        add     #>$440000,b             ; c in [0.081..0.981]
         move    b,y0
         move    x:(r5+VS_NOISE_Z1),b    ; z1 in register!
         move    x:(r5+VS_NOISE_Z2),x1
@@ -836,7 +838,7 @@ bio_ss_ph_v_end:
         move    #>X_MIP_CLEAN,r6
         jsr     <boot_gen_saw_8bands
 
-        ; 6. Procedurally generate 5x4 Morphing Spectral Wavetables in External SRAM
+        ; 6. Procedurally generate 5x4 Intense Spectral Wavetables in External SRAM (Option W2)
         move    #>p_wt_recipes,r1
         move    #>X_WT_BASE,r6
         movec   #>$0003ff,m2               ; Modulo 1024 on X_SINE_LUT
@@ -844,10 +846,10 @@ bio_ss_ph_v_end:
         jsr     <bio_clr_256
 bio_wt_harm_loop:
         movem   p:(r1)+,a
-        tst     a
-        jeq     <bio_wt_frame_done
         move    a1,b1
         lsr     #$10,a
+        tst     a
+        jeq     <bio_wt_frame_done         ; k == 0 -> terminator! b1 = post-pass mode (0..3)
         lsl     #$02,a
         move    a1,n2
         lsl     #$08,b
@@ -863,12 +865,82 @@ bio_wt_harm_loop:
 bio_wt_add_end:
         jmp     <bio_wt_harm_loop
 bio_wt_frame_done:
+        jsr     <bio_wt_post_sub           ; Boot-only post-pass (0=plain,1=fold,2=FOF sync,3=growl); r0=r6+$100
         jsr     <hi08_poll                 ; Keep H8S boot poll responsive (LA - 3!)
         nop                                ; LA - 2 (DSP56367 DO-loop JSR/JEQ rule)
         nop                                ; LA - 1
         move    r0,r6                      ; LA (r0 already == r6 + $100!)
 bio_wt_frame_end:
         movec   #>$00ffff,m2
+        rts
+
+; Boot-only wavetable post-pass (Option W2; preserves r1, r6, m2; exits with r0 == r6 + $100)
+; Input: b1 = mode (0=none, 1=3x fold+sat, 2=FOF sync window+DC, 3=asymmetric growl+DC)
+bio_wt_post_sub:
+        clr     a
+        move    b1,a1
+        tst     a
+        jeq     <bwp_ret
+        move    r6,r0
+        move    a1,y:<Y_TMP9
+        cmp     #$01,a
+        jne     <bwp_m23
+        ; Mode 1: 3x drive -> 2x owf_fold_1 -> 0.5*fz_sat(2*a) (exact ±0.50, 0 DC!)
+        move    #<$40,x1                   ; +0.5 fold rail
+        move    #<$c0,y1                   ; -0.5 fold rail
+        do      #$100,bwp_m1_end
+        move    x:(r0),a
+        move    a,x0
+        asl     a
+        add     x0,a                       ; 3*a (56-bit!)
+        jsr     <owf_fold_1
+        jsr     <owf_fold_1
+        asl     a
+        jsr     <fz_sat                    ; <= LA - 3
+        asr     a                          ; LA - 2: ±0.50 Q23!
+        move    #<$40,x1                   ; LA - 1: restore +0.5 fold rail
+        move    a,x:(r0)+                  ; LA
+bwp_m1_end:
+        rts
+bwp_m23:
+        ; Shared Mode 2 (FOF sync window) & Mode 3 (asymmetric growl) loop + exact DC removal!
+        clr     b                          ; b = sum(v >> 1) for exact DC removal
+        move    #>$7fffff,y0               ; Mode 2 window w = 1.0 -> 0.0
+        do      #$100,bwp_m23_end
+        move    x:(r0),a
+        jset    #$00,y:<Y_TMP9,bwp_do3     ; Mode 3 (bit 0 = 1)?
+        ; Mode 2: Hard-Sync / FOF Formant Window (1 - i/256)
+        move    a,x0
+        mpy     x0,y0,a
+        move    a,x1
+        move    y0,a
+        sub     #>$008000,a                ; w -= 1/256
+        move    a,y0
+        move    x1,a
+        jmp     <bwp_m23_nx
+bwp_do3:
+        ; Mode 3: Asymmetric Vowel/Monster Growl: fz_sat(2*x + |x|) >> 1
+        abs     a
+        move    x:(r0),x0
+        add     x0,a
+        add     x0,a
+        jsr     <fz_sat                    ; Preserves b!
+        asr     a
+bwp_m23_nx:
+        move    a,x:(r0)+                  ; LA - 2 (legal DO jump target, zero NOPs!)
+        asr     a                          ; LA - 1
+        add     a,b                        ; LA
+bwp_m23_end:
+        asr     #$07,b,b                   ; dc = sum(v >> 1) >> 7 == exact mean
+        move    b,x0
+        move    r6,r0
+        nop
+        do      #$100,bwp_dc_end
+        move    x:(r0),a
+        sub     x0,a
+        move    a,x:(r0)+
+bwp_dc_end:
+bwp_ret:
         rts
 
 ; (bio_clr_256 relocated to IVT Pocket 1 in main.asm!)

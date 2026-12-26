@@ -49,11 +49,14 @@ fz_ld_s:
         move    a,y:<Y_TMP0
         move    a,y1                    ; y1 = current G (in [0.002, 0.80])
 
-        ; 2. Input gain: pre-multiplied (Q-Normalize * Roland/Prophet comp * moderate drive) << 1
+        ; 2. Input gain: pre-multiplied (Q-Normalize * Analog comp / Digital flat * drive) << 1
         move    y:(r4),x0
         move    x:(r5+VS_FILT_COMP),y0
         mpy     x0,y0,a
         asl     a
+        jclr    #$08,y:<Y_TMP3,fz_24_x_ok
+        jsr     <fz_od_shape            ; Pre-filter Hard / Digital Wrap / Digital-Model Tube (preserves y1,r0,r2,r4,r5)
+fz_24_x_ok:
         move    a,y:<Y_TMP1             ; Save driven input x_in
 
         ; 3. Exact ZDF 4-pole feedback sum (parallel MACs via r2=Y_TMP6..9):
@@ -181,7 +184,10 @@ fz_12db_entry:
         move    y:(r4),x0
         move    x:(r5+VS_FILT_GAIN),y0  ; Q-Normalize * moderate drive
         mpy     x0,y0,a
-        move    a,y:<Y_TMP8             ; Save x_in for HP tap
+        jclr    #$08,y:<Y_TMP3,fz_12_x_ok
+        jsr     <fz_od_shape            ; Pre-filter Hard / Digital Wrap / Digital-Model Tube
+fz_12_x_ok:
+        move    a,y:<Y_TMP8             ; Save x_in for HP/Notch tap
         ; v3 = x_in - ic2eq
         move    y:<Y_TMP7,b             ; ic2eq
         sub     b,a
@@ -231,14 +237,16 @@ fz_12_v1_ok:
         move    y:<Y_TMP5,a             ; 1=BP: a = v1
         jmp     <fz_12_st
 fz_12_hp:
-        ; 12 dB HP: x_in - (2R)*v1 - v2 (VS_FILT_K = 2R/4 -> <<2)
+        ; 12 dB Notch (Type 3) = x_in - (2R)*v1 (== LP + HP, exact zero-phase Cytomic TPT!)
+        ; 12 dB HP    (Type 2) = x_in - (2R)*v1 - v2 (VS_FILT_K = 2R/4 -> <<2)
         move    y:<Y_TMP5,x1            ; v1
         move    x:(r5+VS_FILT_K),y0
         mpy     x1,y0,b
         asl     #$02,b,b
         move    y:<Y_TMP8,a             ; x_in
-        sub     b,a
-        sub     x0,a                    ; - v2 (still in x0!)
+        sub     b,a                     ; Exact 12 dB Notch!
+        jset    #$00,y:<Y_TMP3,fz_12_st ; Type 3 (b0=1) -> Notch done!
+        sub     x0,a                    ; Type 2 (b0=0) -> - v2 (still in x0!)
 fz_12_st:
         move    a,y:(r4)+               ; Store output sample (target <= LA-2!)
         nop
@@ -271,4 +279,34 @@ fz_byp_seed:
         move    a,x:(r1)+               ; s1
         rep     #$03
         move    y0,x:(r1)+              ; s2..s4 = x[15]
+        rts
+
+        ; Shared Pre-Filter Overdrive Shaper (called ONLY when VS_FILT_MODE b8 == 1):
+        ;   b6..7 = 01: Hard Rail Clamp (±0.375), 10: Digital Integer Wrap-Around (±0.50),
+        ;   11: Tube Cubic Soft-Clip (fz_sat, for Digital Model + Tube OD).
+        ; Preserves y1, r0, r2, r4, r5! Runs outside ZDF feedback loop -> 100% stable!
+fz_od_shape:
+        move    a,x0
+        move    x:(r5+VS_FILT_DRIVE),y0 ; Progressive 56-bit extra drive (1x..3x, 0 jump @ drv=0)
+        mac     x0,y0,a
+        mac     x0,y0,a
+        jclr    #$06,y:<Y_TMP3,fz_od_wrap ; b6=0,b7=1 -> Digital Wrap!
+        jset    #$07,y:<Y_TMP3,fz_od_tube ; b6=1,b7=1 -> Digital Model Tube (level-matched ±0.50!)
+        ; b6=1,b7=0 -> Tight symmetric hard rail clamp at ±0.375 (±$300000)
+        move    #<$30,x0
+        cmp     x0,a
+        tfr     x0,a    ifgt
+        move    #<$d0,x0
+        cmp     x0,a
+        tfr     x0,a    iflt
+        rts
+fz_od_tube:
+        jsr     <fz_sat
+        asr     a                       ; Match Analog+Tube ±0.50 headroom (0 dB jump Analog<->Digital!)
+        rts
+fz_od_wrap:
+        ; b6=0,b7=1 -> True 24-bit integer-overflow wrap-around at ±0.50 (unity below threshold!)
+        asl     a
+        move    a1,a                    ; Raw 24-bit sign-extend (bypasses hardware limiter!)
+        asr     a
         rts

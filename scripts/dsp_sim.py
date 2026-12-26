@@ -295,47 +295,14 @@ def galois_lfsr24_step(state: int) -> int:
 
 
 def generate_morph_wavetables(table_size: int = 256) -> list[list[list[int]]]:
-    """Generate 5 spectral wavetable banks x 4 morph frames x 256 samples (peak +/-0.5 Q23)."""
-    recipes = [
-        # Wave 12: Digital Glass / EP Bell
-        [[(1, 1.0), (2, 0.25)],
-         [(1, 0.9), (3, 0.45), (7, 0.25)],
-         [(1, 0.7), (4, 0.4), (7, 0.35), (11, 0.25)],
-         [(1, 0.5), (5, 0.4), (9, 0.35), (13, 0.3), (17, 0.2)]],
-        # Wave 13: Vocal Formant (OO -> OH -> AH -> EE)
-        [[(1, 1.0), (2, 0.6), (3, 0.25)],
-         [(1, 0.9), (2, 0.4), (4, 0.65), (5, 0.45)],
-         [(1, 0.7), (3, 0.4), (5, 0.6), (6, 0.7), (7, 0.5), (8, 0.3)],
-         [(1, 0.75), (2, 0.35), (9, 0.5), (10, 0.65), (11, 0.55), (12, 0.35)]],
-        # Wave 14: Drawbar Organ -> Hollow Reed -> Brass
-        [[(1, 1.0), (2, 0.7), (3, 0.5), (4, 0.35)],
-         [(1, 1.0), (3, 0.65), (5, 0.45), (7, 0.3)],
-         [(1, 0.8), (2, 0.5), (3, 0.6), (5, 0.5), (6, 0.4), (8, 0.35)],
-         [(k, 1.0 / (k ** 0.75)) for k in range(1, 13)]],
-        # Wave 15: Clavinet / Metallic Comb
-        [[(1, 0.9), (2, 0.6), (4, 0.5), (6, 0.4), (8, 0.3)],
-         [(1, 0.8), (3, 0.65), (6, 0.55), (9, 0.45), (12, 0.35)],
-         [(1, 0.7), (5, 0.6), (8, 0.5), (11, 0.45), (14, 0.35)],
-         [(1, 0.6), (4, 0.5), (7, 0.55), (10, 0.5), (13, 0.4), (16, 0.3)]],
-        # Wave 16: Analog Acid / Sub-Harmonic
-        [[(1, 1.0), (2, 0.45)],
-         [(1, 0.85), (2, 0.65), (4, 0.55), (8, 0.4)],
-         [(1, 0.7), (2, 0.45), (5, 0.65), (6, 0.7), (7, 0.5)],
-         [(1, 0.6), (2, 0.4), (3, 0.35), (8, 0.55), (9, 0.65), (10, 0.55), (11, 0.4)]],
-    ]
-    banks = []
-    for bank in recipes:
-        frames = []
-        for harms in bank:
-            tbl = [0.0] * table_size
-            for k, amp in harms:
-                for i in range(table_size):
-                    tbl[i] += amp * math.sin(2.0 * math.pi * k * i / table_size)
-            peak = max(abs(v) for v in tbl) or 1.0
-            scale = 0.5 / peak  # Nominal +/-0.5 Q23 matching all Stage 2 oscs
-            frames.append([f2q(v * scale) for v in tbl])
-        banks.append(frames)
-    return banks
+    """Generate 5 intense morphing wavetable banks x 4 frames x 256 samples directly from src/inc/osc_engine.inc."""
+    assert table_size == 256
+    import sys
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    import build_and_pack
+    return build_and_pack.synthesize_wt_banks_q23()
 
 
 class PolyBlepVA:

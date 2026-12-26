@@ -55,28 +55,28 @@
       "rom_offset": "0x0960E",
       "max_length": 9,
       "expected_stock": "RHODPIANO",
-      "replacement": "WT:GLASS"
+      "replacement": "WT:SYNC"
     },
     {
       "category": "osc_waves",
       "rom_offset": "0x09618",
       "max_length": 9,
       "expected_stock": "RHOD TINE",
-      "replacement": "WT:VOCAL"
+      "replacement": "WT:GROWL"
     },
     {
       "category": "osc_waves",
       "rom_offset": "0x09622",
       "max_length": 9,
       "expected_stock": "WHURLY EP",
-      "replacement": "WT:BRASS"
+      "replacement": "WT:METAL"
     },
     {
       "category": "osc_waves",
       "rom_offset": "0x0962C",
       "max_length": 8,
       "expected_stock": "CLAVINET",
-      "replacement": "WT:METAL"
+      "replacement": "WT:MONST"
     },
     {
       "category": "osc_waves",
@@ -91,6 +91,13 @@
       "max_length": 9,
       "expected_stock": "QUANT S/H",
       "replacement": "SMTH RAND"
+    },
+    {
+      "category": "lfo_waves",
+      "rom_offset": "0x0976B",
+      "max_length": 8,
+      "expected_stock": "PATTERN9",
+      "replacement": "NOISE"
     },
     {
       "category": "dist_modes",

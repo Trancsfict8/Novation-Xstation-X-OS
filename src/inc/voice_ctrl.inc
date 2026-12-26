@@ -689,7 +689,9 @@ vls_no_wrap:
         jle     <vls_exp                ; 6: Xfade, 7..9: ExpDec, 10..12: ExpAtk
         cmp     #$13,a
         jle     <vls_arch               ; 13..19: Sust/Piano/ExpUpDown
-        ; 20..31: Rhythmic 8-step patterns (Chromatic/MajModes/Pattern1..9)
+        cmp     #$1f,a
+        jeq     <vls_noise              ; 31: Broadband fs/16 White Noise (all LFOs 1/2/3!)
+        ; 20..30: Rhythmic 8-step patterns (Chromatic/MajModes/Pattern1..8)
         clr     a
         move    b1,a1
         and     #>$e00000,a
@@ -743,15 +745,8 @@ vls_sh:
 vls_sh_latch:
         move    x:(r6),x0               ; Latch prev_rand = old target_rand
         move    x0,y:(r2+$01)           ; -> VY_LFOx_PREV (+$09 / +$0C)
-        clr     b
-        move    y:<Y_LFSR_STATE,b1
-        move    #<$e1,x0
-        lsr     b
-        eor     x0,b    ifcs
-        move    b1,y:<Y_LFSR_STATE
-        move    b1,b                    ; Sign-extend [-1, +1)
-        asr     b                       ; target_rand in ±0.5 Q23
-        move    b,x:(r6)
+        jsr     <vc_lfsr_next
+        move    a,x:(r6)
 vls_sh_hold:
         move    x:(r6),a                ; target_rand (±0.5)
         move    y:<Y_TMP2,b
@@ -807,6 +802,22 @@ vls_arch:
         sub     a,b
         tfr     b,a
         jmp     <vls_sq
+
+vls_noise:
+        jsr     <vc_lfsr_next
+        jmp     <vls_scale
+
+; Shared 24-bit Galois LFSR random step -> signed ±0.5 Q23 in a (preserves r1..r6, x1, y1)
+vc_lfsr_next:
+        clr     a
+        move    y:<Y_LFSR_STATE,a1
+        move    #<$e1,x0
+        lsr     a
+        eor     x0,a    ifcs
+        move    a1,y:<Y_LFSR_STATE
+        move    a1,a                    ; Sign-extend [-1, +1)
+        asr     a                       ; ±0.5 Q23 (matches Sine/Tri/S&H scale!)
+        rts
 
 vls_scale:
         ; Apply VX_LFOx_MODE DC offset (0=bipolar, $400000=unipolar) + Delay/Fade-In
@@ -1031,8 +1042,8 @@ vcf_bsm_st:
         tfr     x0,a    ifgt
         move    a,y:<Y_TMP0             ; g_q21 = g / 4
 
-        ; 3. Build VS_FILT_MODE from +$3B (Type) & +$3C (Slope) + Bypass + Drive/Res NL
-        move    x:(r1)+,b               ; +$3B: VX_FILT_TYPE (0=LP,1=BP,2=HP)
+        ; 3. Build VS_FILT_MODE from +$3B (Type 0..3) & +$3C (Slope) + Bypass + X_FILT_CHAR (Model/OD)
+        move    x:(r1)+,b               ; +$3B: VX_FILT_TYPE (0=LP,1=BP,2=HP,3=12dB Notch)
         and     #$03,b
         ; Wide-Open LP Bypass: Type==LP && drive==0 && res==0 (raw>=$597000) && eff_fc==127
         move    y:<Y_TMP1,a             ; drive == 0?
@@ -1049,17 +1060,42 @@ vcf_bsm_st:
 vcf_no_byp:
         move    x:(r1)+,a               ; +$3C: VX_FILT_SLOPE ($03=12dB SVF)
         cmp     #$03,a
-        jne     <vcf_chk_nl
+        jeq     <vcf_set_12
+        cmp     #$03,b                  ; Type 3 (Notch) always routes to 12 dB Cytomic TPT SVF!
+        jne     <vcf_chk_char
+vcf_set_12:
         bset    #$02,b1
-vcf_chk_nl:
+vcf_chk_char:
+        ; Map X_FILT_CHAR ($0509: b0=DigModel, b1..2=ODType) directly into b5..b7!
+        move    x:>X_FILT_CHAR,a
+        and     #$07,a
+        lsl     #$05,a
+        move    a1,x0
+        or      x0,b                    ; b5=DigModel, b6..7=ODType (0Tube/1Hard/2Wrap)
         move    y:<Y_TMP1,a             ; Overdrive > 0?
         tst     a
-        jne     <vcf_set_nl
-        move    y:<Y_TMP2,a             ; Res >= 0.90 ($733333 -> ~Res 88)?
+        jne     <vcf_has_od
+        and     #$3f,b                  ; Drive==0: clear b6..7 (keep b0..5)
+        jset    #$05,b1,vcf_mode_rd     ; Digital Model -> pure linear ZDF (b3=0)
+        move    y:<Y_TMP2,a             ; Analog Model: NL feedback when Res >= 0.90 ($733333)
         cmp     #>$733333,a
-        jlt     <vcf_mode_rd
+        jge     <vcf_set_nl
+        jmp     <vcf_mode_rd
+vcf_has_od:
+        ; Overdrive > 0: Analog+Tube -> legacy fast path (b3=1,b8=0); Digital+Tube -> fz_sat (b6..7=11,b8=1)
+        clr     a
+        move    b1,a1
+        lsr     #$06,a                  ; Exact ODType in a1 (0=Tube, 1=Hard, 2=Wrap; a0==0!)
+        tst     a
+        jne     <vcf_od_en              ; Hard (1) or Digital Wrap (2) -> enable b8 (+ b3 if Analog)
+        jclr    #$05,b1,vcf_set_nl      ; Analog + Tube -> exact v1.5.2 fast path (b3=1, b8=0)!
+        bset    #$06,b1                 ; Digital + Tube -> pre-filter fz_sat (b6..7=11, b8=1)
+        bset    #$07,b1
+vcf_od_en:
+        bset    #$08,b1                 ; b8 = Pre-filter OD shaper active!
+        jset    #$05,b1,vcf_mode_rd     ; Digital Model -> linear ZDF feedback (b3=0)
 vcf_set_nl:
-        bset    #$03,b1
+        bset    #$03,b1                 ; Analog Model -> warm nonlinear feedback saturation
 vcf_mode_rd:
         move    b1,x:(r5+VS_FILT_MODE)
         move    b1,y:<Y_TMP3
@@ -1114,14 +1150,19 @@ vcf_coeff_go:
         move    a,y0
         mac     -x0,y0,a
 vcf_24_k_ok:
+        jclr    #$05,y:<Y_TMP3,vcf_24_k_st
+        move    #>$7c0000,x0            ; Digital linear cap: k <= 3.875 (+30 dB, zero unit-circle runaway!)
+        cmp     x0,a
+        tfr     x0,a    ifgt
+vcf_24_k_st:
         move    a,x:(r5+VS_FILT_K)
-        ; Hoist moderate Overdrive + Roland/Prophet resonance comp + Q-Normalize into VS_FILT_COMP!
-        ; Single-point drive: pre_gain = QNorm * (0.5 + 0.35*k_q21) * (1 + 1.5*drive)
-        ; (Applied with <<1 in audio loop -> 1x..4x progressive drive, zero loop blow-up!)
+        ; Hoist moderate Overdrive + Roland/Prophet resonance comp (Analog) / flat 0.5 (Digital) + Q-Norm
         move    a,x0                    ; k_q21
+        move    #<$40,a                 ; 0.5 Q23 (flat Digital passband, 1w!)
+        jset    #$05,y:<Y_TMP3,vcf_24_comp_go
         move    #>$2ccccd,y0            ; 0.35 Q23
-        mpy     x0,y0,a
-        add     #>$400000,a             ; 0.5 + 0.35*k_q21
+        mac     x0,y0,a                 ; Analog: 0.5 + 0.35*k_q21 bass comp
+vcf_24_comp_go:
         move    a,x0
         move    x:(r5+VS_FILT_GAIN),y0  ; Q-Normalize
         mpy     x0,y0,a
@@ -1259,11 +1300,19 @@ vco_idx_ok:
         movem   p:(r2),x0
         move    x0,x:(r6+OSC_WAVE)      ; Direct P-RAM block handler ptr!
 
-        ; Compute modulated PW = sat(2 * (PW + PW_Env2*Env2 + PW_LFO2*LFO2)) * 0.90
+        ; Compute modulated PW = sat(2 * (PW + PW_Env2*Env2 [+ P_Env2*Env2 for Noise 5..7] + PW_LFO2*LFO2)) * 0.90
         move    x:(r1+$01),a
         move    x:(r1+$02),x0
         move    y:(r4+VY_ENV2_LVL),y0
         mac     x0,y0,a
+        move    y:<Y_TMP8,b             ; wave_idx (0..16)
+        cmp     #$05,b
+        jlt     <vco_pw_lfo
+        cmp     #$07,b
+        jgt     <vco_pw_lfo
+        move    x:(r1+$05),x0           ; VX_Ox_P_ENV2 (front-panel Osc Mod Env Depth -> Noise cutoff!)
+        mac     x0,y0,a                 ; y0 already holds VY_ENV2_LVL!
+vco_pw_lfo:
         move    x:(r1+$03),x0
         move    y:(r4+VY_LFO2_OUT),y0
         mac     x0,y0,a

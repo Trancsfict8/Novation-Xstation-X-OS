@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -1194,10 +1196,170 @@ def encode_packed_10x8_frames(frames: list[tuple[str, str, list[str]]]) -> bytes
     return bytes(out)
 
 
-def encode_wave_glyph_table() -> bytes:
-    """Lossless 5-bit pack all 85 10x8 Osc frames into 850 bytes."""
+def _resolve_osc_inc_path() -> Path:
+    """Locate src/inc/osc_engine.inc in both CLI workspace and PyInstaller --onefile bundles."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        p = Path(meipass) / "src" / "inc" / "osc_engine.inc"
+        if p.exists():
+            return p
+    return SCRIPT_DIR.parent / "src" / "inc" / "osc_engine.inc"
+
+
+def parse_wt_recipes_from_osc_inc(osc_inc_path: Path | None = None) -> list[list[tuple[list[tuple[int, int]], int]]]:
+    """Parse 5 banks x 4 frames of ([(k, amp16), ...], post_mode) directly from p_wt_recipes in osc_engine.inc."""
+    path = osc_inc_path or _resolve_osc_inc_path()
+    text = path.read_text(encoding="utf-8")
+    m = re.search(r"^\s*p_wt_recipes:\s*$", text, re.MULTILINE)
+    if not m:
+        raise ValueError(f"p_wt_recipes label not found in {path}")
+    words: list[int] = []
+    for line in text[m.end() :].splitlines():
+        code = line.split(";", 1)[0].strip()
+        if not code:
+            continue
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*:", code):
+            break
+        if code.lower().startswith("dc"):
+            for tok in re.findall(r"\$([0-9a-fA-F]+)", code):
+                words.append(int(tok, 16) & 0xFFFFFF)
+    frames: list[tuple[list[tuple[int, int]], int]] = []
+    cur: list[tuple[int, int]] = []
+    for w in words:
+        k = (w >> 16) & 0xFF
+        amp16 = w & 0xFFFF
+        if k == 0:
+            frames.append((cur, amp16 & 0x03))
+            cur = []
+        else:
+            cur.append((k, amp16))
+    assert len(frames) == 20, f"Expected 20 wavetable frames in {path}, got {len(frames)}"
+    return [frames[b * 4 : (b + 1) * 4] for b in range(5)]
+
+
+def synthesize_wt_banks_q23(osc_inc_path: Path | None = None) -> list[list[list[int]]]:
+    """Bit-accurate Q23 replica of boot_init_osc_tables + bio_wt_post_sub (Option W2, 5 banks x 4 frames x 256w)."""
+    q_max, q_min, q_one = 0x7FFFFF, -0x800000, 0x800000
+
+    def sat24(x: int) -> int:
+        return q_max if x > q_max else (q_min if x < q_min else x)
+
+    def qmul(a: int, b: int) -> int:
+        return sat24((a * b + (1 << 22)) >> 23)
+
+    def owf_fold_1(a: int) -> int:
+        # Exact 56-bit DSP56367 accumulator arithmetic (no premature 24-bit clamp!)
+        if a > 0x400000:
+            return 0x800000 - a
+        if a < -0x400000:
+            return -0x800000 - a
+        return a
+
+    def fz_sat(a: int) -> int:
+        x0 = sat24(a)
+        x2 = qmul(x0, x0)
+        x3 = qmul(x2, x0)
+        return sat24(qmul(x0, 0x600000) + qmul(x0, 0x600000) - (x3 >> 1))
+
+    sine_lut = [sat24(int(round(0.5 * math.sin(2.0 * math.pi * i / 1024.0) * q_one))) for i in range(1024)]
+    recipes = parse_wt_recipes_from_osc_inc(osc_inc_path)
+    banks: list[list[list[int]]] = []
+    for bank in recipes:
+        b_frames: list[list[int]] = []
+        for terms, mode in bank:
+            buf = [0] * 256
+            for k, amp16 in terms:
+                x0 = amp16 << 8
+                if x0 >= 0x800000:
+                    x0 -= 0x1000000
+                for i in range(256):
+                    y0 = sine_lut[(i * k * 4) & 1023]
+                    buf[i] = sat24(buf[i] + qmul(x0, y0) + qmul(x0, y0))
+            if mode == 1:
+                for i in range(256):
+                    a = buf[i]
+                    a = owf_fold_1(owf_fold_1((a << 1) + a))
+                    buf[i] = sat24(fz_sat(sat24(a << 1)) >> 1)
+            elif mode in (2, 3):
+                acc = 0
+                w = q_max
+                for i in range(256):
+                    if mode == 2:
+                        v = qmul(buf[i], w)
+                        w = sat24(w - 0x008000)
+                    else:
+                        a = buf[i]
+                        v = fz_sat(sat24((a << 1) + abs(a))) >> 1
+                    buf[i] = v
+                    acc += v >> 1
+                dc = sat24(acc >> 7)
+                for i in range(256):
+                    buf[i] = sat24(buf[i] - dc)
+            b_frames.append(buf)
+        banks.append(b_frames)
+    return banks
+
+
+def generate_wt_glyph_frames(osc_inc_path: Path | None = None) -> list[tuple[str, str, list[str]]]:
+    """Auto-generate the 25 10x8 HD44780 CGRAM wave glyphs for Waves 12..16 directly from osc_engine.inc."""
+    wt_names = ("W12 WT:SYNC", "W13 WT:GROWL", "W14 WT:METAL", "W15 WT:MONST", "W16 WT:ACID")
+    stages = (0.05, 0.275, 0.50, 0.725, 0.95)
+    banks = synthesize_wt_banks_q23(osc_inc_path)
+    out: list[tuple[str, str, list[str]]] = []
+    for b_idx, frames in enumerate(banks):
+        for s_idx, u in enumerate(stages):
+            pos = 3.0 * u  # 0.75 * u * 4 (matches osc_wt_common)
+            fi = min(2, int(pos))
+            frac = pos - fi
+            fA, fB = frames[fi], frames[fi + 1]
+            cyc = [fA[i] + frac * (fB[i] - fA[i]) for i in range(256)]
+            lo, hi = min(cyc), max(cyc)
+            span = max(1.0, hi - lo)
+            grid = [["." for _ in range(10)] for _ in range(8)]
+            # Sample each of the 10 horizontal columns across its 25.6-sample slice (min..max envelope + connect!)
+            col_ranges: list[tuple[int, int]] = []
+            for c in range(10):
+                i0 = int(c * 256 / 10)
+                i1 = max(i0 + 1, int((c + 1) * 256 / 10))
+                seg = cyc[i0:i1]
+                # Map peak-to-peak inside column onto rows 0 (top/+max) .. 7 (bot/-min)
+                y_top = 7 - int(round(7.0 * (max(seg) - lo) / span))
+                y_bot = 7 - int(round(7.0 * (min(seg) - lo) / span))
+                y_top = max(0, min(7, y_top))
+                y_bot = max(0, min(7, y_bot))
+                # Keep crisp 1-3 px vertical trace unless genuine high-frequency fold/sync excursion
+                y_mid = 7 - int(round(7.0 * (cyc[(i0 + i1) // 2] - lo) / span))
+                col_ranges.append((y_top, y_bot, max(0, min(7, y_mid))))
+            for c in range(10):
+                y_top, y_bot, y_mid = col_ranges[c]
+                if y_bot - y_top <= 3:
+                    for r in range(y_top, y_bot + 1):
+                        grid[r][c] = "#"
+                else:
+                    # High-density column: mark peaks + center so ridges stay readable on 5x8 LCD
+                    grid[y_top][c] = "#"
+                    grid[y_mid][c] = "#"
+                    grid[y_bot][c] = "#"
+                if c > 0:
+                    _, _, prev_m = col_ranges[c - 1]
+                    for r in range(min(prev_m, y_mid), max(prev_m, y_mid) + 1):
+                        if grid[r][c] == "." and abs(prev_m - y_mid) <= 2:
+                            grid[r][c] = "#"
+            out.append((wt_names[b_idx], f"S{s_idx} u={u:.3g}", ["".join(row) for row in grid]))
+    assert len(out) == 25
+    return out
+
+
+def get_resolved_wave_glyph_frames(osc_inc_path: Path | None = None) -> list[tuple[str, str, list[str]]]:
+    """Return all 85 10x8 Osc glyph frames with Waves 12..16 auto-generated from src/inc/osc_engine.inc."""
     assert len(WAVE_GLYPH_FRAMES) == 85
-    out = encode_packed_10x8_frames(WAVE_GLYPH_FRAMES)
+    return WAVE_GLYPH_FRAMES[:60] + generate_wt_glyph_frames(osc_inc_path)
+
+
+def encode_wave_glyph_table() -> bytes:
+    """Lossless 5-bit pack all 85 10x8 Osc frames into 850 bytes (Waves 12..16 auto-generated from DSP tables)."""
+    frames = get_resolved_wave_glyph_frames()
+    out = encode_packed_10x8_frames(frames)
     assert len(out) == 850
     return out
 
@@ -1212,9 +1374,10 @@ def encode_dist_curve_table() -> bytes:
 
 def format_wave_glyph_preview() -> str:
     """Render an ASCII preview grid of all 85 Osc wave glyphs + 4 Distortion transfer curves."""
+    frames = get_resolved_wave_glyph_frames()
     lines: list[str] = []
     for w_idx in range(17):
-        chunk = WAVE_GLYPH_FRAMES[w_idx * 5 : (w_idx + 1) * 5]
+        chunk = frames[w_idx * 5 : (w_idx + 1) * 5]
         lines.append(f"=== {chunk[0][0]} ===")
         lines.append("  ".join(f"{stage[:13]:<13}" for _, stage, _ in chunk))
         for r in range(8):
@@ -1608,6 +1771,7 @@ def build_stage2_ui_caves() -> dict[str, tuple[int, int, bytes]]:
     c13.emit(0x0C, 0x8A, 0xF4, 0x00)
     c13.mark("flp")
     c13.emit(0x0C, 0x48, 0x18, 0x28)
+    c13.mark("flp_cont")
     c13.bcc8(0x46, "fnz")
     c13.emit(0xFC, 0x03, 0x18, 0xAC)
     c13.bcc8(0x40, "fpl")
@@ -2520,11 +2684,15 @@ STAGE6B_OSC2_CAVE     = 0x12502   # 566 B contiguous (0x12502..0x12737) -> S6b_O
 STAGE6_OSC3_ENTRY     = 0x12740   # 8 B: osc3_entry (er3 = 2; bra osc_common_run)
 STAGE6B_OSC3_CAVE     = 0x12748   # 622 B contiguous (0x12748..0x129B5) -> S6b_Osc3Cave_Menu3 (174 B, 448 B free @ 0x127F6!)
 STAGE6_ENV3_PEAK_SKIP = 0x134AC   # Stock: 79 04 00 6E (Note-On VX_ENV3_PEAK) -> bra 0x134E8 (frees 56 B @ 0x134B0..0x134E7!)
+STAGE6B_MB2_CNT_ADDR  = 0x0D85E   # Stock: 0x02 (2 pages) -> 0x04 (4 pages: +Filter Model, +Overdrive Type)
 STAGE6B_MB3_CNT_ADDR  = 0x0D85F   # Stock: 0x0E (14 pages) -> 0x10 (16 pages: 0..15)
 STAGE6B_MB3_ENT_HOOK  = 0x0D954   # Stock: 5E 00 49 64 (jsr @0x04964) -> jmp @s6b_enter_disp
 STAGE6B_MB3_ENC_HOOK  = 0x0DA1A   # Stock: F8 01 6A A8 00 01 D3 03 -> jmp @s6b_enc + nop + nop
 STAGE6B_MB3_WRAP_HOOK = 0x0DA60   # Stock: 4B 14 0C 6E 1A 0E -> jmp @s6b_page_wrap + nop
 STAGE6B_MB3_DISP_HOOK = 0x0DA72   # Stock: 5E 00 49 B2 (jsr @0x049B2) -> jsr @s6b_disp
+STAGE7_FT_MAX_HOOK    = 0x073B2   # Stock: 78 60 6A 21 00 00 00 12 (mov.b @(0x12,er6),r1h) -> jsr @s7_filt_type_max
+STAGE7_FT_STR_PTR     = 0x0DAA6   # Stock: 98 D0 (Filter Type LCD enum ptr) -> A5 A0 (Delay_P1 <0x10000!)
+STAGE7_DELAY_P1_CAVE  = 0x0A5A0   # Unlinked Delay_P1 cave (82 B cap: 0x0A5A0..0x0A5F1, < 0x10000!)
 
 STAGE6_ENV3_SKIP_ADDR = 0x12D6A   # 16 B skip (mov.w #0x71,r4; bsr 0x11C4A; bsr 0x12E00; bra 0x12EC2)
 STAGE6_ENV3_CAVE_ADDR = 0x12D7A   # 134 B contiguous (0x12D7A..0x12DFF)
@@ -2562,8 +2730,8 @@ STAGE6_STRINGS_BLOB = (
 )  # Total = 108 B (even!)
 
 
-def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[str, int]]:
-    """Assemble and cross-link all Stage 6 (v1.4.8) + Stage 6b (v1.4.9) H8/300H LFO 3 caves."""
+def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tuple[int, int, bytes]], dict[str, int]]:
+    """Assemble and cross-link all Stage 6/6b (LFO 3) + v1.6.0a (Filter Menu P2/P3 & 12 dB Notch) H8/300H caves."""
     str_base = STAGE6_ENV3_CAVE_ADDR
     ext = {
         "HI08_VOICE_PTR":   0x00011C4A,
@@ -2580,6 +2748,7 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
         "LFO_RATE_CONT":    0x00013088,
         "ORIG_4964":        0x00004964,
         "ORIG_49B2":        0x000049B2,
+        "ORIG_98D0":        0x000098D0,
         "ORIG_B6E8":        0x0000B6E8,
         "ORIG_B704":        0x0000B704,
         "ORIG_B86C":        0x0000B86C,
@@ -2608,6 +2777,8 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
         "STR_LFO_PFX":      str_base + 34,
         "STR_WAVE_SFX":     str_base + 39,
         "STR_DEST_TBL":     str_base + 49,
+        "C13_FLP_CONT":     stage2_syms["flp_cont"],
+        "C13_FPL":          stage2_syms["fpl"],
     }
 
     # 0a. Full 630-byte Osc 1/2/3 HI08 Body Deduplication (0x12244..0x124B9 shared across Osc 1/2/3!)
@@ -2677,25 +2848,77 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
     s6b_send.emit(0x0C, 0x19, 0x10, 0x09, 0x0D, 0x19, 0x18, 0x11)  # r1l=v<<1; e1=r1; r1h=0 -> $000000..$7FFE00
     s6b_send.emit(0x79, 0x04, 0x05, 0x07)                 # r4 = 0x0507
     s6b_send.bsr16("HI08_WR_X")
-    # Dest -> X:$0508 (patch[0xB4] @ 0x1862A; r4 already == 0x0508!)
+    # Dest -> X:$0508 (patch[0xB4] @ 0x1862A; r4 already == 0x0508, auto-inc -> 0x0509!)
     s6b_send.emit(0x1A, 0x91, 0x6A, 0x21, 0x00, 0x01, 0x86, 0x2A, 0xA1, 0x06)  # er1=0; r1h=patch[0xB4]; cmp #6
     s6b_send.bcc8(0x43, "l3d_ok")
     s6b_send.emit(0x18, 0x11)                             # clamp >6 -> 0
     s6b_send.mark("l3d_ok")
     s6b_send.bsr16("HI08_WR_X")
+    # v1.6.0a Filter Character -> X:$0509 (patch[0xB2] & 0x07 @ 0x18628; r4 already == 0x0509!)
+    s6b_send.emit(0x1A, 0x91, 0x6A, 0x21, 0x00, 0x01, 0x86, 0x28, 0xE1, 0x07)  # er1=0; r1h=patch[0xB2]&7
+    s6b_send.bsr16("HI08_WR_X")
     s6b_send.emit(0x01, 0x00, 0x6D, 0x75, 0x6D, 0x74, 0x6D, 0x72, 0x54, 0x70)  # pop.l er5; pop.w r4; pop.w r2; rts
     s6b_send.mark("STR_L3_PHASE")
-    s6b_send.emit(*b"LFO 3 Init Phase\x00")               # 17 B
+    s6b_send.emit(*b"LFO 3 Init Phase\x00\x00")           # 17 B + 1 B even pad
 
-    # 0c. S6b_Osc3Cave @ 0x12748 (622 B cap; 188 B used -> 434 B contiguous free @ 0x12804..0x129B5!)
+    # v1.6.0a Filter Type Button Max=3 Hook (0x073B2 -> jsr @s7_filt_type_max; 28 B)
+    # In Synth Mode (@0x1D288==0x29) & Filter Type ctrl ((@(0x15,er6)&0x3F)==0x31), expand max 2 -> 3 (Notch)!
+    s6b_send.mark("s7_filt_type_max")
+    s6b_send.emit(0x6E, 0x61, 0x00, 0x12)                 # mov.b @(0x12, er6), r1h (stock max)
+    s6b_send.emit(0x6A, 0x20, 0x00, 0x01, 0xD2, 0x88, 0xA0, 0x29)  # Synth Mode?
+    s6b_send.bcc8(0x46, "ftm_rts")
+    s6b_send.emit(0x6E, 0x60, 0x00, 0x15, 0xE0, 0x3F, 0xA0, 0x31)  # bit5 + fmt ID 0x11 == Filter Type!
+    s6b_send.bcc8(0x46, "ftm_rts")
+    s6b_send.emit(0xF1, 0x03)                             # max = 3 (LP/BP/HP/Notch!)
+    s6b_send.mark("ftm_rts")
+    s6b_send.emit(0x54, 0x70)                             # rts
+
+    # v1.6.0a Procedural 10x8 Filter LCD Graphic Notch V-Dip Branch (jumped from C13 flp; 40 B)
+    s6b_send.mark("s7_filt_notch")
+    s6b_send.emit(0xAB, 0x03)                             # cmp.b #3, r3l (Type == Notch?)
+    s6b_send.bcc8(0x47, "fn_do")
+    s6b_send.emit(0x0C, 0x48, 0x18, 0x28)                 # displaced flp: r0l = x - fc_col (sets Z/N!)
+    s6b_send.jmp24("C13_FLP_CONT")                        # LP/BP/HP -> exact stock C13 path!
+    s6b_send.mark("fn_do")
+    s6b_send.emit(0x0C, 0x48, 0x18, 0x28)                 # diff = x - fc_col
+    s6b_send.bcc8(0x4A, "fn_abs")
+    s6b_send.emit(0x17, 0x88)                             # r0l = |diff|
+    s6b_send.mark("fn_abs")
+    s6b_send.emit(0xFC, 0x03, 0xA8, 0x00)                 # default passband y = 3; |diff| == 0?
+    s6b_send.bcc8(0x46, "fn_side")
+    s6b_send.emit(0xFC, 0x07)                             # deep V-dip bottom y = 7 at fc_col!
+    s6b_send.bcc8(0x40, "fn_plot")
+    s6b_send.mark("fn_side")
+    s6b_send.emit(0xA8, 0x01)                             # |diff| == 1?
+    s6b_send.bcc8(0x46, "fn_plot")
+    s6b_send.emit(0xFC, 0x06, 0x18, 0xAC)                 # walls: y = 6 - res_h (wide V -> surgical narrow notch!)
+    s6b_send.mark("fn_plot")
+    s6b_send.jmp24("C13_FPL")                             # -> plot_vline in C13!
+
+    # 0b2. v1.6.0a Filter Type "NOTCH    " String + 0x0DAA6 Wrapper in unlinked Delay_P1 (< 0x10000: 26 / 82 B!)
+    s7_ft_str = H8Asm(STAGE7_DELAY_P1_CAVE, 82, "S7_DelayP1_NotchStr")
+    s7_ft_str.mark("s7_filt_type_str")
+    s7_ft_str.emit(0xAE, 0x03)                            # cmp.b #3, r6l
+    s7_ft_str.bcc8(0x47, "ft_notch")
+    s7_ft_str.jmp24("ORIG_98D0")                          # 0..2 -> stock LOW-PASS / BAND-PASS / HIGH-PASS
+    s7_ft_str.mark("ft_notch")
+    s7_ft_str.movl_imm(6, "STR_NOTCH")                    # 3 -> "NOTCH    "
+    s7_ft_str.emit(0x54, 0x70)
+    s7_ft_str.mark("STR_NOTCH")
+    s7_ft_str.emit(*b"NOTCH    \x00")                     # 10 B (matches 9-char "LOW-PASS " width!)
+
+    # 0c. S6b_Osc3Cave @ 0x12748 (622 B cap): MenuBtn 2 (Filter P2/P3) + MenuBtn 3 (LFO 3 P14/P15) + Relocated s6b_enc!
     s6b_ui = H8Asm(STAGE6B_OSC3_CAVE, 622, "S6b_Osc3Cave_Menu3")
-    # MenuBtn 3 wrap-around (0x0DA60 hook; preserves live er0 = @0x1F2A0 using r1l!)
+    # MenuBtn 2 (Filter) & MenuBtn 3 (LFO) wrap-around (0x0DA60 hook; preserves er0 using r1l!)
     s6b_ui.mark("s6b_page_wrap")
-    s6b_ui.emit(0x6A, 0x29, 0x00, 0x01, 0xF2, 0x94, 0xA9, 0x03)    # r1l = @0x1F294; cmp.b #3, r1l
-    s6b_ui.bcc8(0x46, "pw_stock")                                  # != 3 -> 100% stock clamp!
-    s6b_ui.emit(0x0C, 0xEE)                                        # test sign of r6l (0xFF underflow vs 0x10 overflow)
-    s6b_ui.bcc8(0x4B, "pw_max")                                    # bmi -> 0 -> 15!
-    s6b_ui.emit(0xFE, 0x00)                                        # 15 -> 0!
+    s6b_ui.emit(0x6A, 0x29, 0x00, 0x01, 0xF2, 0x94, 0xA9, 0x03)    # @0x1F294 == 3 (LFO)?
+    s6b_ui.bcc8(0x47, "pw_wrap")
+    s6b_ui.emit(0xA9, 0x02)                                        # @0x1F294 == 2 (Filter)?
+    s6b_ui.bcc8(0x46, "pw_stock")                                  # all other menus -> 100% stock clamp!
+    s6b_ui.mark("pw_wrap")
+    s6b_ui.emit(0x0C, 0xEE)                                        # test sign of r6l (0xFF underflow vs overflow)
+    s6b_ui.bcc8(0x4B, "pw_max")                                    # bmi -> wrap to max page!
+    s6b_ui.emit(0xFE, 0x00)                                        # overflow -> wrap to page 0!
     s6b_ui.jmp24("MENUBTN_STORE")
     s6b_ui.mark("pw_stock")
     s6b_ui.emit(0x1C, 0x6E)                                        # cmp.b r6h, r6l (exact stock CCR!)
@@ -2705,19 +2928,25 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
     s6b_ui.emit(0x0C, 0x6E, 0x1A, 0x0E)                            # mov.b r6h, r6l; dec.b r6l
     s6b_ui.jmp24("MENUBTN_STORE")
 
-    # Shared MenuBtn 3 virtual page check: returns r0l = 14/15 (Z=0) if @1F294==3 && @1B196>=14, else 0 (Z=1)
+    # Shared virtual page check: returns r0l = 2/3 (MenuBtn 2 Filter) or 14/15 (MenuBtn 3 LFO), else 0 (Z=1)
     # Preserves r6l (encoder delta)!
     s6b_ui.mark("s6b_chk_l3")
     s6b_ui.emit(0x6A, 0x28, 0x00, 0x01, 0xF2, 0x94, 0xA8, 0x03)    # @0x1F294 == 3?
-    s6b_ui.bcc8(0x46, "chk_no")
+    s6b_ui.bcc8(0x46, "chk_f")
     s6b_ui.emit(0x6A, 0x28, 0x00, 0x01, 0xB1, 0x96, 0xA8, 0x0E)    # @0x1B196 >= 14?
+    s6b_ui.bcc8(0x44, "chk_yes")
+    s6b_ui.bcc8(0x40, "chk_no")
+    s6b_ui.mark("chk_f")
+    s6b_ui.emit(0xA8, 0x02)                                        # @0x1F294 == 2 (Filter Menu)?
+    s6b_ui.bcc8(0x46, "chk_no")
+    s6b_ui.emit(0x6A, 0x28, 0x00, 0x01, 0xB1, 0x95, 0xA8, 0x02)    # @0x1B195 >= 2?
     s6b_ui.bcc8(0x44, "chk_yes")
     s6b_ui.mark("chk_no")
     s6b_ui.emit(0x18, 0x88)                                        # sub.b r0l, r0l (0)
     s6b_ui.mark("chk_yes")
     s6b_ui.emit(0x0C, 0x88, 0x54, 0x70)                            # mov.b r0l, r0l (sets Z); rts
 
-    # MenuBtn on_enter hook (0x0D954): stock jsr 0x4964 + jmp 0x49B2 unless MenuBtn 3 Page 14/15
+    # MenuBtn on_enter hook (0x0D954): stock jsr 0x4964 + jmp 0x49B2 unless virtual page (2/3/14/15)
     s6b_ui.mark("s6b_enter_disp")
     s6b_ui.bcc8(0x55, "s6b_chk_l3")
     s6b_ui.bcc8(0x46, "ent_l3")
@@ -2728,26 +2957,50 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
     s6b_ui.emit(0x6B, 0xA0, 0x00, 0x01, 0xD2, 0x90)                # @0x1D290 = 1
     s6b_ui.emit(0x6A, 0xA8, 0x00, 0x01, 0xD2, 0xE7)                # @0x1D2E7 = 1
     s6b_ui.emit(0x6A, 0xA0, 0x00, 0x01, 0xD2, 0xD4)                # @0x1D2D4 = 0
-    # Falls directly into s6b_disp (reloads @0x1B196 & renders Page 14/15!)
+    # Falls directly into s6b_disp!
 
-    # MenuBtn Page Up/Down & Encoder redraw hook (0x0DA72): stock 0x49B2 unless MenuBtn 3 Page 14/15
+    # MenuBtn Page Up/Down & Encoder redraw hook (0x0DA72)
     s6b_ui.mark("s6b_disp")
     s6b_ui.bcc8(0x55, "s6b_chk_l3")
     s6b_ui.bcc8(0x46, "s6b_draw_page")
     s6b_ui.jmp24("ORIG_49B2")
 
-    # Render Page 14 ("LFO 3 Unipolar" / "OFF"|"ON ") or Page 15 ("LFO 3 Init Phase" / "0..127")
+    # Render virtual page r0l in {2=Filter Model, 3=Overdrive Type, 14=LFO 3 Unipolar, 15=LFO 3 Init Phase}
     s6b_ui.mark("s6b_draw_page")
-    s6b_ui.emit(0xA8, 0x0E)                                        # Page 14?
+    s6b_ui.emit(0xA8, 0x02)                                        # Filter Page 2 (Filter Model)?
+    s6b_ui.bcc8(0x46, "dr_chk3")
+    s6b_ui.movl_imm(6, "STR_FILT_MOD")
+    s6b_ui.jsr24("LCD_PRINT_L1")
+    s6b_ui.movl_imm(6, "STR_ANALOG")
+    s6b_ui.emit(0x6A, 0x28, 0x00, 0x01, 0x86, 0x28, 0x73, 0x08)    # patch[0xB2] bit 0
+    s6b_ui.bcc8(0x47, "dr_l2")
+    s6b_ui.movl_imm(6, "STR_DIGITAL")
+    s6b_ui.mark("dr_l2")
+    s6b_ui.jmp24("LCD_PRINT_L2")
+    s6b_ui.mark("dr_chk3")
+    s6b_ui.emit(0xA8, 0x03)                                        # Filter Page 3 (Overdrive Type)?
+    s6b_ui.bcc8(0x46, "dr_chk14")
+    s6b_ui.movl_imm(6, "STR_OD_TYPE")
+    s6b_ui.jsr24("LCD_PRINT_L1")
+    s6b_ui.emit(0x6D, 0xF5)                                        # push.w r5
+    s6b_ui.emit(0x6A, 0x2D, 0x00, 0x01, 0x86, 0x28, 0x11, 0x0D, 0xED, 0x03, 0xAD, 0x02)  # r5l = (patch[0xB2]>>1)&3; cmp #2
+    s6b_ui.bcc8(0x43, "dr_odok")
+    s6b_ui.emit(0x18, 0xDD)                                        # clamp >2 -> 0 (Tube)
+    s6b_ui.mark("dr_odok")
+    s6b_ui.movl_imm(6, "STR_OD_TBL")                               # "Tube\0Hard\0Digital\0"
+    s6b_ui.jsr24("NTH_STR")
+    s6b_ui.emit(0x6D, 0x75)                                        # pop.w r5
+    s6b_ui.bcc8(0x40, "dr_l2")
+    s6b_ui.mark("dr_chk14")
+    s6b_ui.emit(0xA8, 0x0E)                                        # LFO 3 Page 14 (Unipolar)?
     s6b_ui.bcc8(0x46, "dr_p15")
     s6b_ui.movl_imm(6, "STR_L3_UNIP")
     s6b_ui.jsr24("LCD_PRINT_L1")
     s6b_ui.movl_imm(6, "STR_STOCK_OFF")                            # "OFF\0" @ 0x0000991E
     s6b_ui.emit(0x6A, 0x28, 0x00, 0x01, 0x86, 0x2B, 0x73, 0x08)    # patch[0xB5] bit 0
-    s6b_ui.bcc8(0x47, "dr_p14_l2")
+    s6b_ui.bcc8(0x47, "dr_l2")
     s6b_ui.movl_imm(6, "STR_STOCK_ON")                             # "ON \0" @ 0x00009922
-    s6b_ui.mark("dr_p14_l2")
-    s6b_ui.jmp24("LCD_PRINT_L2")                                   # clears Line 2 & prints OFF/ON!
+    s6b_ui.bcc8(0x40, "dr_l2")
     s6b_ui.mark("dr_p15")
     s6b_ui.movl_imm(6, "STR_L3_PHASE")
     s6b_ui.jsr24("LCD_PRINT_L1")
@@ -2755,6 +3008,84 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
     s6b_ui.jsr24("LCD_LINE2_POS")                                  # cursor Line 2 Col 0
     s6b_ui.emit(0x6A, 0x2E, 0x00, 0x01, 0x86, 0x32, 0xEE, 0x7F)    # r6l = patch[0xBC] & 0x7F (0..127)
     s6b_ui.jmp24("LCD_PRINT_U8")                                   # tail-call!
+
+    # Relocated & Expanded MenuBtn 2 + 3 Encoder Edit Hook (0x0DA1A; frees 96 B in S6_Env2Cave_RateEnc!)
+    s6b_ui.mark("s6b_enc")
+    s6b_ui.bsr16("s6b_chk_l3")
+    s6b_ui.bcc8(0x46, "enc_virt")
+    s6b_ui.emit(0xF8, 0x01, 0x6A, 0xA8, 0x00, 0x01, 0xD3, 0x03)    # exact displaced 0x0DA1A..0x0DA21
+    s6b_ui.jmp24("MENUBTN_ENC_CONT")                               # jmp @0x0000DA22 (100% stock!)
+    s6b_ui.mark("enc_virt")
+    s6b_ui.emit(0xF9, 0x01, 0x6A, 0xA9, 0x00, 0x01, 0xD3, 0x03)    # @0x1D303 = 1
+    s6b_ui.emit(0x0C, 0xEE)                                        # delta r6l == 0?
+    s6b_ui.bcc16(0x70, "enc_dn")
+    s6b_ui.emit(0xA8, 0x02)                                        # Filter Page 2 (Model)?
+    s6b_ui.bcc8(0x46, "enc_chk3")
+    s6b_ui.emit(0x6A, 0x29, 0x00, 0x01, 0x86, 0x28, 0x0C, 0xEE)    # r1l = patch[0xB2]; test delta sign
+    s6b_ui.bcc8(0x4B, "enc_fmod0")
+    s6b_ui.emit(0x70, 0x09)                                        # bset #0, r1l (Digital)
+    s6b_ui.bcc8(0x40, "enc_sb2")
+    s6b_ui.mark("enc_fmod0")
+    s6b_ui.emit(0x72, 0x09)                                        # bclr #0, r1l (Analog)
+    s6b_ui.mark("enc_sb2")
+    s6b_ui.emit(0x6A, 0xA9, 0x00, 0x01, 0x86, 0x28)                # store patch[0xB2]
+    s6b_ui.bcc8(0x40, "enc_tx")
+    s6b_ui.mark("enc_chk3")
+    s6b_ui.emit(0xA8, 0x03)                                        # Filter Page 3 (Overdrive Type)?
+    s6b_ui.bcc8(0x46, "enc_chk14")
+    s6b_ui.emit(0x6A, 0x21, 0x00, 0x01, 0x86, 0x28, 0x0C, 0x19)    # r1h = patch[0xB2]; r1l = r1h
+    s6b_ui.emit(0x11, 0x09, 0xE9, 0x03, 0x08, 0xE9)                # r1l = ((r1l>>1)&3) + delta
+    s6b_ui.bcc8(0x4A, "enc_odpos")
+    s6b_ui.emit(0xF9, 0x00)                                        # clamp 0 (Tube)
+    s6b_ui.bcc8(0x40, "enc_odpk")
+    s6b_ui.mark("enc_odpos")
+    s6b_ui.emit(0xA9, 0x02)                                        # <= 2?
+    s6b_ui.bcc8(0x43, "enc_odpk")
+    s6b_ui.emit(0xF9, 0x02)                                        # clamp 2 (Digital Wrap)
+    s6b_ui.mark("enc_odpk")
+    s6b_ui.emit(0x10, 0x09, 0xE1, 0xF9, 0x14, 0x91)                # r1l<<=1; r1h&=0xF9; r1h|=r1l
+    s6b_ui.emit(0x6A, 0xA1, 0x00, 0x01, 0x86, 0x28)                # store patch[0xB2]
+    s6b_ui.bcc8(0x40, "enc_tx")
+    s6b_ui.mark("enc_chk14")
+    s6b_ui.emit(0xA8, 0x0E)                                        # LFO 3 Page 14 (Unipolar) or 15 (Phase)?
+    s6b_ui.bcc8(0x46, "enc_p15")
+    s6b_ui.emit(0x6A, 0x29, 0x00, 0x01, 0x86, 0x2B, 0x0C, 0xEE)    # r1l = patch[0xB5]; test delta sign
+    s6b_ui.bcc8(0x4B, "enc_off")
+    s6b_ui.emit(0x70, 0x09)                                        # bset #0, r1l (ON / Unipolar)
+    s6b_ui.bcc8(0x40, "enc_sb5")
+    s6b_ui.mark("enc_off")
+    s6b_ui.emit(0x72, 0x09)                                        # bclr #0, r1l (OFF / Bipolar)
+    s6b_ui.mark("enc_sb5")
+    s6b_ui.emit(0x6A, 0xA9, 0x00, 0x01, 0x86, 0x2B)                # store patch[0xB5]
+    s6b_ui.bcc8(0x40, "enc_tx")
+    s6b_ui.mark("enc_p15")
+    s6b_ui.emit(0x6A, 0x29, 0x00, 0x01, 0x86, 0x32, 0xE9, 0x7F)    # r1l = patch[0xBC] & 0x7F
+    s6b_ui.emit(0x08, 0xE9)                                        # add.b r6l, r1l
+    s6b_ui.bcc8(0x4A, "enc_sbc")
+    s6b_ui.emit(0x0C, 0xEE)
+    s6b_ui.bcc8(0x4A, "enc_c7f")
+    s6b_ui.emit(0xF9, 0x00)
+    s6b_ui.bcc8(0x40, "enc_sbc")
+    s6b_ui.mark("enc_c7f")
+    s6b_ui.emit(0xF9, 0x7F)
+    s6b_ui.mark("enc_sbc")
+    s6b_ui.emit(0x6A, 0xA9, 0x00, 0x01, 0x86, 0x32)                # store patch[0xBC]
+    s6b_ui.mark("enc_tx")
+    s6b_ui.bsr16("s6_lfo3_send")                                   # stream X:$0500..$0509 (LFO 3 + Filter Char!)
+    s6b_ui.mark("enc_dn")
+    s6b_ui.bcc16(0x00, "s6b_disp")                                 # redraw virtual page cleanly!
+
+    # Filter Menu Page 2 & 3 strings (53 B; "Digital\0" shared between Model & Overdrive Type!)
+    s6b_ui.mark("STR_FILT_MOD")
+    s6b_ui.emit(*b"Filter Model\x00")                              # 13 B
+    s6b_ui.mark("STR_OD_TYPE")
+    s6b_ui.emit(*b"Overdrive Type\x00")                            # 15 B
+    s6b_ui.mark("STR_ANALOG")
+    s6b_ui.emit(*b"Analog\x00")                                    # 7 B
+    s6b_ui.mark("STR_OD_TBL")
+    s6b_ui.emit(*b"Tube\x00Hard\x00")                              # 10 B
+    s6b_ui.mark("STR_DIGITAL")
+    s6b_ui.emit(*b"Digital\x00")                                   # 8 B (shared!)
 
     # 1. Env3 skip + Env 1 PADR caller @ 0x12D6A (16 / 16 B)
     env3_skip = H8Asm(STAGE6_ENV3_SKIP_ADDR, 16, "S6_Env3Skip")
@@ -2812,6 +3143,7 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
 
     s6_e2c = H8Asm(STAGE6_ENV2_CAVE_ADDR, 172, "S6_Env2Cave_RateEnc")
     # 5a. Shared stock LFO free-rate converter (r0h = 0..127 -> er1 = Q23<<8 phase inc, 60 B)
+    #     (s6b_enc relocated to S6b_Osc3Cave_Menu3 in v1.6.0a -> frees 97 B at 0x12F75..0x12FD5!)
     s6_e2c.mark("lfo_calc_rate")
     s6_e2c.emit(0xF8, 0x00, 0x6D, 0xF0, 0x11, 0x10)       # r0l=0; push.w r0; shlr.w r0
     s6_e2c.emit(0x79, 0x08, 0xAA, 0xAB, 0x52, 0x80)       # e0=0xAAAB; mulxu.w e0, er0
@@ -2826,46 +3158,6 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
     s6_e2c.emit(0x10, 0x02, 0x10, 0x02, 0x0D, 0x81)       # shll.b r2h x2; r1=e0
     s6_e2c.emit(0x52, 0x21, 0x52, 0x20, 0x0D, 0x80)       # mulxu r2,er1; mulxu r2,er0; r0=e0
     s6_e2c.emit(0x19, 0x88, 0x0A, 0x81, 0x10, 0x31, 0x54, 0x70)  # e0=0; er1+=er0; shll.l er1; rts
-
-    # 5b. Stage 6b MenuBtn 3 Encoder Edit Hook (0x0DA1A): Page 14 Unipolar (patch[0xB5] b0) / Page 15 Phase (patch[0xBC] 0..127)
-    s6_e2c.mark("s6b_enc")
-    s6_e2c.bsr16("s6b_chk_l3")                            # r0l = 14/15 (Z=0) if MenuBtn 3 P14/15, else 0 (Z=1); preserves r6l!
-    s6_e2c.bcc8(0x46, "enc_l3")
-    s6_e2c.emit(0xF8, 0x01, 0x6A, 0xA8, 0x00, 0x01, 0xD3, 0x03)  # exact displaced 0x0DA1A..0x0DA21
-    s6_e2c.jmp24("MENUBTN_ENC_CONT")                      # jmp @0x0000DA22 (100% stock!)
-    s6_e2c.mark("enc_l3")
-    s6_e2c.emit(0xF9, 0x01, 0x6A, 0xA9, 0x00, 0x01, 0xD3, 0x03)  # @0x1D303 = 1
-    s6_e2c.emit(0x0C, 0xEE)                               # delta r6l == 0?
-    s6_e2c.bcc8(0x47, "enc_dn")
-    s6_e2c.emit(0xA8, 0x0E)                               # Page 14 (Unipolar) or 15 (Phase)?
-    s6_e2c.bcc8(0x46, "enc_p15")
-    # Page 14: patch[0xB5] bit 0 (delta > 0 -> 1 ON, delta < 0 -> 0 OFF)
-    s6_e2c.emit(0x6A, 0x29, 0x00, 0x01, 0x86, 0x2B, 0x0C, 0xEE)  # r1l = patch[0xB5]; test sign of r6l
-    s6_e2c.bcc8(0x4B, "enc_off")
-    s6_e2c.emit(0x70, 0x09)                               # bset #0, r1l (ON / Unipolar)
-    s6_e2c.bcc8(0x40, "enc_sb5")
-    s6_e2c.mark("enc_off")
-    s6_e2c.emit(0x72, 0x09)                               # bclr #0, r1l (OFF / Bipolar)
-    s6_e2c.mark("enc_sb5")
-    s6_e2c.emit(0x6A, 0xA9, 0x00, 0x01, 0x86, 0x2B)       # store patch[0xB5]
-    s6_e2c.bcc8(0x40, "enc_tx")
-    # Page 15: patch[0xBC] 0..127 clamped
-    s6_e2c.mark("enc_p15")
-    s6_e2c.emit(0x6A, 0x29, 0x00, 0x01, 0x86, 0x32, 0xE9, 0x7F)  # r1l = patch[0xBC] & 0x7F
-    s6_e2c.emit(0x08, 0xE9)                               # add.b r6l, r1l
-    s6_e2c.bcc8(0x4A, "enc_sbc")                          # bpl -> valid 0..127!
-    s6_e2c.emit(0x0C, 0xEE)                               # test sign of delta r6l
-    s6_e2c.bcc8(0x4A, "enc_c7f")                          # bpl -> clamp 127
-    s6_e2c.emit(0xF9, 0x00)                               # clamp 0
-    s6_e2c.bcc8(0x40, "enc_sbc")
-    s6_e2c.mark("enc_c7f")
-    s6_e2c.emit(0xF9, 0x7F)                               # clamp 127
-    s6_e2c.mark("enc_sbc")
-    s6_e2c.emit(0x6A, 0xA9, 0x00, 0x01, 0x86, 0x32)       # store patch[0xBC]
-    s6_e2c.mark("enc_tx")
-    s6_e2c.bsr16("s6_lfo3_send")                          # stream X:$0500/$0501/$0502/$0504/$0507/$0508!
-    s6_e2c.mark("enc_dn")
-    s6_e2c.bcc16(0x00, "s6b_disp")                        # redraw Page 14 or 15 cleanly!
     s6_e2c.mark("STR_L3_UNIP")
     s6_e2c.emit(*b"LFO 3 Unipolar\x00")                   # 15 B
 
@@ -3005,6 +3297,7 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
         osc_drv,
         osc3_entry,
         s6b_send,
+        s7_ft_str,
         s6b_ui,
         env3_skip,
         s6_env3,
@@ -3024,8 +3317,8 @@ def build_stage6_lfo3_caves() -> tuple[dict[str, tuple[int, int, bytes]], dict[s
     return {b.name: (b.base, b.limit, b.resolve(all_syms)) for b in blocks}, all_syms
 
 
-def apply_stage6_lfo3(rom: bytearray) -> dict[str, int]:
-    """Apply Stage 6 (v1.4.8) + Stage 6b (v1.4.9) Global LFO 3 + 3rd LED + MenuBtn 3 Pages 14 & 15."""
+def apply_stage6_lfo3(rom: bytearray, stage2_syms: dict[str, int]) -> dict[str, int]:
+    """Apply Stage 6/6b (LFO 3) + v1.6.0a (Filter Menu P2/P3, 12 dB Notch button/LCD/graphic)."""
     # Strict stock-ROM assertions before touching a single byte
     assert bytes(rom[STAGE6_OSC1_SYNC_BR : STAGE6_OSC1_SYNC_BR + 12]) == bytes.fromhex(
         "5C00 294E 7860 6A21 0000 0080"
@@ -3052,7 +3345,14 @@ def apply_stage6_lfo3(rom: bytearray) -> dict[str, int]:
     assert bytes(rom[0x134E8:0x134EC]) == bytes.fromhex("7904 0071"), (
         "Unexpected stock bytes at Note-On VX_ENV1_PEAK 0x134E8"
     )
+    assert rom[STAGE6B_MB2_CNT_ADDR] == 0x02, "Unexpected stock MenuBtn 2 (Filter) page count at 0x0D85E"
     assert rom[STAGE6B_MB3_CNT_ADDR] == 0x0E, "Unexpected stock MenuBtn 3 page count at 0x0D85F"
+    assert bytes(rom[STAGE7_FT_MAX_HOOK : STAGE7_FT_MAX_HOOK + 8]) == bytes.fromhex("7860 6A21 0000 0012"), (
+        "Unexpected stock opcode at Filter Type step-max site 0x073B2"
+    )
+    assert bytes(rom[STAGE7_FT_STR_PTR : STAGE7_FT_STR_PTR + 2]) == bytes.fromhex("98D0"), (
+        "Unexpected stock Filter Type string formatter ptr at 0x0DAA6"
+    )
     assert bytes(rom[STAGE6B_MB3_ENT_HOOK : STAGE6B_MB3_ENT_HOOK + 8]) == bytes.fromhex("5E00 4964 5A00 49B2"), (
         "Unexpected stock bytes at MenuBtn on_enter 0x0D954"
     )
@@ -3098,7 +3398,7 @@ def apply_stage6_lfo3(rom: bytearray) -> dict[str, int]:
     assert bytes(rom[STAGE6_SPEED_KNOB_PTR : STAGE6_SPEED_KNOB_PTR + 4]) == bytes.fromhex("0000 B704")
     assert bytes(rom[STAGE6_DELAY_KNOB_PTR : STAGE6_DELAY_KNOB_PTR + 4]) == bytes.fromhex("0000 B704")
 
-    caves, s6_syms = build_stage6_lfo3_caves()
+    caves, s6_syms = build_stage6_lfo3_caves(stage2_syms)
 
     # 1. Patch 3 base-register nibbles inside LFO 1 body (er6 -> er4 for +3 stride on LFO 2: 0x48/49/4A -> 0x4B/4C/4D)
     rom[0x1301F] = 0x40
@@ -3136,7 +3436,8 @@ def apply_stage6_lfo3(rom: bytearray) -> dict[str, int]:
     rom[STAGE6_SPEED_KNOB_PTR : STAGE6_SPEED_KNOB_PTR + 4] = s6_syms["s6_lfo_knob"].to_bytes(4, "big")
     rom[STAGE6_DELAY_KNOB_PTR : STAGE6_DELAY_KNOB_PTR + 4] = s6_syms["s6_lfo_knob"].to_bytes(4, "big")
 
-    # 7. Stage 6b MenuBtn 3 hooks (LFO Edit submenu: 14 -> 16 pages, wrap 15<->0, virtual Pages 14 & 15)
+    # 7. Stage 6b + v1.6.0a MenuBtn 2 (Filter P2/P3) & MenuBtn 3 (LFO 3 P14/P15) + 12 dB Notch hooks
+    rom[STAGE6B_MB2_CNT_ADDR] = 0x04
     rom[STAGE6B_MB3_CNT_ADDR] = 0x10
     rom[STAGE6B_MB3_ENT_HOOK : STAGE6B_MB3_ENT_HOOK + 4] = bytes([0x5A]) + s6_syms["s6b_enter_disp"].to_bytes(3, "big")
     rom[STAGE6B_MB3_ENC_HOOK : STAGE6B_MB3_ENC_HOOK + 8] = (
@@ -3146,6 +3447,13 @@ def apply_stage6_lfo3(rom: bytearray) -> dict[str, int]:
         bytes([0x5A]) + s6_syms["s6b_page_wrap"].to_bytes(3, "big") + bytes([0x00, 0x00])
     )
     rom[STAGE6B_MB3_DISP_HOOK : STAGE6B_MB3_DISP_HOOK + 4] = bytes([0x5E]) + s6_syms["s6b_disp"].to_bytes(3, "big")
+    # 12 dB Notch: 0x073B2 button max=3 hook, 0x0DAA6 <0x10000 string ptr, C13 flp -> s7_filt_notch
+    rom[STAGE7_FT_MAX_HOOK : STAGE7_FT_MAX_HOOK + 8] = (
+        bytes([0x5E]) + s6_syms["s7_filt_type_max"].to_bytes(3, "big") + bytes([0x00, 0x00, 0x00, 0x00])
+    )
+    rom[STAGE7_FT_STR_PTR : STAGE7_FT_STR_PTR + 2] = s6_syms["s7_filt_type_str"].to_bytes(2, "big")
+    flp_addr = stage2_syms["flp"]
+    rom[flp_addr : flp_addr + 4] = bytes([0x5A]) + s6_syms["s7_filt_notch"].to_bytes(3, "big")
 
     summary = ", ".join(f"{n}@0x{b:05X}[{len(p)}/{l}B]" for n, (b, l, p) in caves.items())
     print(
@@ -3225,7 +3533,7 @@ def build_patched_rom(
     stage2_syms = apply_wave_glyph_lcd_hook(rom)
     apply_distortion_menu_page2(rom)
     apply_stage4_and_stage5(rom, stage2_syms, ver_str)
-    apply_stage6_lfo3(rom)
+    apply_stage6_lfo3(rom, stage2_syms)
     if preview_glyphs:
         print(format_wave_glyph_preview())
 

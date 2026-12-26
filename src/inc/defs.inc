@@ -220,6 +220,7 @@ X_LFO3_DELAY    equ     $0505       ; Delay rate (0; Y_LFO3_DLY boot-init $7FFFF
 X_LFO3_DSYNC    equ     $0506       ; Delay sync rate (0)
 X_LFO3_DEPTH    equ     $0507       ; Scale / Depth 0..$7FFE00 (patch[0xAF], offset $04CB+$3C)
 X_LFO3_DEST     equ     $0508       ; Destination 0..6 (patch[0xB4], offset $04CC+$3C)
+X_FILT_CHAR     equ     $0509       ; v1.6.0a Filter Character (patch[0xB2]: b0=Model 0Analog/1Digital, b1..2=OD 0Tube/1Hard/2Wrap)
 X_DIST_TYPE     equ     $050c       ; Repurposed Part 1 Rev Type (ws[7], $0002A0..$000E4E) -> 4-Mode Dist Selector!
 X_PAN_SPREAD    equ     $0519       ; Repurposed Part 1 Delay Width ($04DD+$3C; H8S FX+0x20/patch[0xD8], Init=0) -> Pan Spread (0..$7FFE00)
 X_PAN_RATE      equ     $051a       ; Synth Pan Mod Rate (free; 0 when Rate==0 or Sync!=Off)
@@ -398,7 +399,7 @@ VS_FILT_K       equ     $37         ; ZDF resonance: 24dB k/4 [0..0.995] or 12dB
 VS_FILT_GAIN    equ     $38         ; Pre-filter input gain (Q-Normalize x Drive)
 VS_FILT_DRIVE   equ     $39         ; Nonlinear overdrive curve amount (0..$7FFFFF)
 VS_FILT_COMP    equ     $3a         ; Roland/Prophet resonance passband makeup / comp
-VS_FILT_MODE    equ     $3b         ; Bits: b0..1=Type(0LP/1BP/2HP), b2=12dB, b3=NL, b4=Move
+VS_FILT_MODE    equ     $3b         ; b0..1=Type(0LP/1BP/2HP/3Notch), b2=12dB, b3=NL_FB, b4=Byp, b5=DigModel, b6..7=ODType, b8=ODActive
 VS_FILT_G1      equ     $3c         ; Hoisted G=g/(1+g) [24dB] or a1=1/(1+g*(g+2R)) [12dB]
 VS_FILT_DEN     equ     $3d         ; Hoisted 1/(1+k*G^4) [24dB] or a2=g*a1 [12dB]
 VS_LFO1_SH      equ     $3e         ; Per-voice LFO 1 latched S&H value
