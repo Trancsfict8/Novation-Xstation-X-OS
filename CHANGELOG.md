@@ -5,6 +5,30 @@ Per [`docs/RULES.md`](docs/RULES.md), `CHANGELOG.md` is updated **only on hardwa
 
 ---
 
+## [1.5.2] — 2026-12-26 (Hardware-Verified)
+
+Major DSP56367 P-RAM compaction, cycle-budget optimization, H8S/2320 ROM cave reclamation, audio edge-case fixes, and unified ROM builder release.  
+**Build footprint:** `3,478 / 3,660` P-words (`95.0%`, **`182`w Main Tail free** — **`+178`w reclaimed** vs `v1.5.1`, `0` undecoded Ghidra words, `0` `lra` instructions), **25** safe in-place LCD overrides, **`1,422 B`** remaining H8S cave reserve (**`+1,186 B`** reclaimed: `366 B < 0x10000` + `1,056 B >= 0x10000`, [`docs/CAVES.md`](docs/CAVES.md)), `CGRAM 0x07` free, permanent Bootloader Guardrail (`0x00000..0x03FFF`) **PASS**, SysEx flash tag `RCVE 1.5.02` (`00 0d 02 00 00`), Global screen `XStation XOS` / `1.5.2`, Grand Checksum `0x039179519`.
+
+### Changed
+- **DSP56367 P-RAM Compaction & Cycle Reduction (`+178`w reclaimed → `182`w free, `-253` to `-742` cyc/block, 100% bit-exact audio & boot LUTs):**
+  - Compacted IVT1 (`P:$0002..$003D`) & IVT2 (`P:$0040..$00FF`) to relocate `bio_clr_256` (`6w`) and `owf_fold_1` (`12w`) out of `P:$0100+`, and loop-rolled `DMA1..3` TX boot init (`do #$03`) alongside boot-only compaction in `hw_init.inc`, `hi08.inc`, and `osc_engine.inc`.
+  - Promoted frequently accessed audio scalars (`Y_VOL_MAIN_CUR/STEP`, `Y_VOL_PH_CUR`, `Y_PAN_VAL`, `Y_FX_DIST_CUR`) to zero-page (`Y:$003B..$003F`), applied atomic `bclr`/`bset` on `Y_BLOCK_READY`, 1-word `movep` on DAX registers, and short `#<imm8` / `x:<X_TEMPO_RATE` encodings across `fx_dist.inc`, `filter_zdf.inc`, and `osc_engine.inc`, and removed 6 dead `Y_FX_EQ_*` equates.
+  - Hoisted `inc2` and replaced Hard Sync phase-wrap detection in `voice_audio.inc` with an `a2` wrap-bit check (**`-742` cyc/block**), converted `osc_w9_fatsaw` to nested hardware `do #$02`, and MSB-aligned DSP-private `VS_FLAGS` (`b0..6` → `b16..22`, **`-48` cyc/block**).
+- **H8S/2320 ROM Cave Expansion (`+1,186 B` net reclaimed → `1,422 B` free, `docs/CAVES.md`):**
+  - Deduplicated the 630-byte Osc 1/2/3 HI08 body (`0x12244..0x124B9`) via shared `S6_OscDedup_Drv` (`0x124C2`, `64 B`) and `osc_lin_rd`, relocating `S6b_Osc2Cave_Send` & `S6b_Osc3Cave_Menu3` to open **`397 B`** + **`448 B`** contiguous `>= 0x10000` mega-caves (`+816 B` net, verified `60/60` Note-On & Dirty-Bit bit-for-bit HI08 parity vs `stock_rom.bin`).
+  - Unlinked bypassed `Delay_P1`/`Reverb_P1` (`+152 B < 0x10000`; pruned 4 unlinked entries from `config/lcd_overrides.json` → `25`), skipped bypassed Note-On `VX_ENV3_PEAK` writer (`0x134AC`, `+56 B >= 0x10000`), and registered verified 0-XREF dead caves (`+100 B < 0x10000`, `+62 B >= 0x10000`).
+- **Unified ROM Builder (`scripts/build_and_pack.py`, `patcher/xos_patcher.py`):**
+  - Extracted shared `build_patched_rom()` in `scripts/build_and_pack.py` and wired `patcher/xos_patcher.py` directly to it so CLI and GUI patchers share a single ROM-patching pipeline (verified 100% byte-identical `.syx`).
+
+### Fixed
+- **Distortion Drive-Smoother Saturation (`src/inc/fx_dist.inc`):**
+  - Added `move x0,a` after clamping combined `Dist Level + LFO 3 Dist Drv` so drive modulation above `1.0` saturates cleanly without overshooting or wrapping the drive smoother.
+- **3-Band EQ Bypass State Clear (`src/inc/fx_eq.inc`):**
+  - Added `rep #$08` clear of `Y_FX_EQ_L/R` integrator state on 0 dB True Bypass so re-engaging EQ after bypass produces zero stale-state transient.
+
+---
+
 ## [1.5.1] — 2026-12-24 (Hardware-Verified)
 
 DSP stability/audio-cleanliness maintenance release + H8S idle-telemetry and boot-emblem polish.  

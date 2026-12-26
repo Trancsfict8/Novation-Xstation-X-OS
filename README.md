@@ -6,7 +6,7 @@ A clean-room, open-source **Motorola DSP56367** synthesis and effects engine + d
 
 ## What Changed From Stock (`XS3003 OS`)
 
-| Subsystem | Stock `XS3003 OS` | **X-Station X-OS (v1.5.1)** |
+| Subsystem | Stock `XS3003 OS` | **X-Station X-OS (v1.5.2)** |
 |---|---|---|
 | **Audio Engine Architecture** | Sample-by-sample ISR | **16-sample ping-pong ESAI DMA block engine** (`0.33 ms` latency @ 48 kHz) with minimal 2.1% ISR overhead, fast **`3.0 ms`** Two-Tier CPU Guard, `+12 dB` pre-FX bus gain, and **`-3 dBFS` stereo brickwall safety limiter** |
 | **Oscillators (8-Voice Poly)** | Basic VA + static ROM waves | **17-slot modern oscillator engine**: Sine wavefold, Tri phase-tilt, Saw parabolic bend (**Osc Character**), PolyBLEP PWM, **JP-8000 7-Saw Supersaw (`SSAW7`)**, **Fat Saw**, West-Coast Wavefolder, Thru-Zero Linear FM, 5 Morphing Spectral Wavetables, Hard Sync, Ring Mod |
@@ -20,7 +20,7 @@ A clean-room, open-source **Motorola DSP56367** synthesis and effects engine + d
 > **Stock X-Station factory presets are not 100% compatible with X-OS** due to the custom VA oscillator core, analog RC envelopes, `+12 dB` gain staging, ZDF filter response, and focused Synth FX architecture (Delay, Chorus, Reverb, and Compressor bypassed). Note that Init patches default `Dist Mix    :` to `0`, so raise `Dist Mix    :` > 0 on **Distortion Page 1** to engage Distortion. For best results, **start from an Init patch** when designing sounds on X-OS.
 
 > **Why Delay, Chorus, Reverb, and Audio Input 2 (Part 0) FX Are Excluded:**  
-> The DSP56367 Stage 2 slot is strictly capped at **3,660 P-words** (`3,656 / 3,660` used in v1.5.1, `4w` free) and **3,625 cycles/sample @ 48 kHz**. X-OS intentionally dedicates that P-RAM and cycle budget to **8-voice modern oscillators (incl. 7-saw `SSAW7` & Osc Character morphs), analog RC envelopes, true ZDF nonlinear filtering, Global LFO 3 + `Entropy`, and 4-mode 96 kHz 2× oversampled stereo distortion with parallel Dry/Wet mix + stereo TPT EQ** rather than spreading it thin across time-based FX or external input FX.
+> The DSP56367 Stage 2 slot is strictly capped at **3,660 P-words** (`3,478 / 3,660` used in v1.5.2, `182w` free) and **3,625 cycles/sample @ 48 kHz**. X-OS intentionally dedicates that P-RAM and cycle budget to **8-voice modern oscillators (incl. 7-saw `SSAW7` & Osc Character morphs), analog RC envelopes, true ZDF nonlinear filtering, Global LFO 3 + `Entropy`, and 4-mode 96 kHz 2× oversampled stereo distortion with parallel Dry/Wet mix + stereo TPT EQ** rather than spreading it thin across time-based FX or external input FX.
 
 ---
 
@@ -59,7 +59,7 @@ A clean-room, open-source **Motorola DSP56367** synthesis and effects engine + d
     - **Page 2 (Menu LED ON):** Dedicated **`Pan Spread  :`** (`0..127`, Init `0`, spreads alternating voices L/R simultaneously alongside stock **Pan Mod LFO**) and **`Output Level:`** mirror.
 - **Live Idle-Screen Telemetry (`12.5 Hz`) & Custom 20×16 `X-OS` Boot Logo:**
   - Synth Idle Line 1 (`X-OS  [C][V][!]    000`) shows a live **1-cell vertical CPU bar meter** (bottom-to-top fill with alternating `#.#.#` top-10% ceiling indicator), **`0..8` Active Voice Stack Meter**, and **400 ms sticky Lightning Bolt** on H8S voice steal or fast `3.0 ms` DSP Two-Tier CPU Guard (`72% / 80%`).
-  - Power-on displays a balanced 20×16 **`X-OS`** pixel emblem and live firmware version (`X-STATION / X-OS 1.5.1`).
+  - Power-on displays a balanced 20×16 **`X-OS`** pixel emblem and live firmware version (`X-STATION / X-OS 1.5.2`).
 
 ---
 
@@ -146,24 +146,24 @@ python scripts/dsp_sim.py --check
 Place your stock `XS3003 OS.syx` in the repository root, then run:
 ```powershell
 # Assemble src/main.asm, inject Stage 2 DSP image, apply LCD overrides & H8S UI hooks, and pack .syx
-python scripts/build_and_pack.py -o dist/xstation_xos_v1.5.1.syx
+python scripts/build_and_pack.py -o dist/xstation_xos_v1.5.2.syx
 
 # With optional Ghidra Headless round-trip disassembly verification
-python scripts/build_and_pack.py --verify-ghidra -o dist/xstation_xos_v1.5.1.syx
+python scripts/build_and_pack.py --verify-ghidra -o dist/xstation_xos_v1.5.2.syx
 ```
-The packer verifies that the assembled DSP image fits within the `3,660`-word slot, enforces byte-for-byte protection of `0x00000..0x03FFF`, validates all per-packet and grand SysEx checksums via a full unpack round-trip, and writes the flashable SysEx file to `dist/xstation_xos_v1.5.1.syx`.
+The packer verifies that the assembled DSP image fits within the `3,660`-word slot, enforces byte-for-byte protection of `0x00000..0x03FFF`, validates all per-packet and grand SysEx checksums via a full unpack round-trip, and writes the flashable SysEx file to `dist/xstation_xos_v1.5.2.syx`.
 
 #### 3. Customizing Assembly or LCD Wave Labels
 - **DSP Modules:** Edit modular assembly files in `src/inc/` (`osc_engine.inc`, `filter_zdf.inc`, `voice_ctrl.inc`, `fx_dist.inc`, `fx_eq.inc`, `defs.inc`). `build_and_pack.py` prints a per-file P-word budget on every build.
 - **LCD Wave Labels:** Edit `config/lcd_overrides.json` (enforces strict ASCII length and null-terminator preservation).
-- **Flashing to Hardware:** Either use `patcher/xos_patcher.py` (or the standalone `.exe`) or transmit `dist/xstation_xos_v1.5.1.syx` via MIDI-OX / SysEx Librarian using the USB or 5-pin DIN instructions above.
+- **Flashing to Hardware:** Either use `patcher/xos_patcher.py` (or the standalone `.exe`) or transmit `dist/xstation_xos_v1.5.2.syx` via MIDI-OX / SysEx Librarian using the USB or 5-pin DIN instructions above.
 
 ---
 
 ## Documentation
-- **[CHANGELOG.md](CHANGELOG.md)** — Release history for all hardware-verified `main` releases (`v1.0.0`, `v1.2.2`, `v1.3.1`, `v1.5.0`).
+- **[CHANGELOG.md](CHANGELOG.md)** — Release history for all hardware-verified `main` releases (`v1.0.0`, `v1.2.2`, `v1.3.1`, `v1.5.0`, `v1.5.1`, `v1.5.2`).
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — Full technical architecture, memory map, DMA block engine, oscillator/envelope/ZDF/LFO 3/FX DSP math, and H8S UI hook summary.
-- **[docs/CAVES.md](docs/CAVES.md)** — Single source of truth for all H8S/2320 ROM caves (`192 B` free reserve), hook sites, HD44780 CGRAM slots (`0x00..0x08`), custom SRAM, and native patch-byte allocations.
+- **[docs/CAVES.md](docs/CAVES.md)** — Single source of truth for all H8S/2320 ROM caves (`1,422 B` free reserve), hook sites, HD44780 CGRAM slots (`0x00..0x08`), custom SRAM, and native patch-byte allocations.
 - **[docs/bootloader_map.md](docs/bootloader_map.md)** — Verified H8S/2320 bootloader sector byte map (`0x00000..0x03FFF`) enforced on every build.
 - **[docs/RULES.md](docs/RULES.md)** — Engineering invariants, `VERSION` single-source-of-truth rules, and hardware-verified release workflow.
 - **[docs/param_map.md](docs/param_map.md)** — Verified H8S ↔ DSP56367 X-RAM/Y-RAM parameter & knob map (including Part 1 Synth FX & LFO 3 `X:$04E2..$051D`).

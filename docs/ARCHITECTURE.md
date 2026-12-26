@@ -104,7 +104,7 @@ All 17 waveforms (`0..16`) execute as branchless `DO #$10` block kernels via an 
 ## 5. Analog RC Envelopes, ZDF Filter & Global LFO 3 (`src/inc/voice_ctrl.inc`, `src/inc/filter_zdf.inc`)
 
 - **Analog RC-Charge / Exponential Envelopes (Env 1 & Env 2):**
-  - **Attack:** Authentic RC charging curve targeting an overshoot rail (`0.7 ms` instant minimum, `227 ms` @ 12 o'clock, `8.06 s` max, smooth velocity scaling) with click-free retrigger/voice-steal pickup.
+  - **Attack:** Authentic RC charging curve targeting an overshoot rail (`1.33 ms` click-free instant minimum, `227 ms` @ 12 o'clock, `8.06 s` max, smooth velocity scaling) with click-free retrigger/voice-steal pickup.
   - **Decay & Release:** Musical power-law exponential curves (`6.3 ms` min, `251 ms` @ 12 o'clock, `8.84 s` max) with anti-stall minimum step floor for clean Sustain-Up tracking and exact zero-reaching Release.
 - **ZDF Nonlinear Filter (`filter_zdf.inc`):**
   - **24 dB Roland/Prophet 4-Pole ZDF Ladder (LP/BP/HP):** Exact `(1 - G) * S` TPT feedback with Q21 headroom, block-hoisted `inv_den` via `Y:$0800`, conditional linear / single-point unity cubic overdrive (`fz_sat` in IVT Pocket 1).
