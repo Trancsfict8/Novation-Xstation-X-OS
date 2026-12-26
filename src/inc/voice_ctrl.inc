@@ -70,12 +70,15 @@ cub_pan_st:
 
         ; --- 2b. Stage 6 Global LFO 3 & Pre-Decoded 7-Slot Router (Y:$0034..$003A) ---
         ; Reuses vc_lfo_step unmodified (all 32 factory shapes; x1=0 guards Cross-LFO FM).
+        ; Anchor r5 so r5+VS_MM_LFOA reads permanently-zero X_MM_ZERO+1 during global LFO 3!
+        move    #>X_MM_ZERO-VS_MM_LFOR,r5
         move    #>X_LFO3_WAVE,r1
         move    #<Y_LFO3_PH,r2
         move    #<Y_LFO3_GATE,r3
         move    #>X_LFO3_SH,r6
         move    #<0,x1
-        jsr     <vc_lfo_step            ; a = ±0.5 * X_LFO3_DEPTH
+        jsr     <vc_lfo_step            ; a = ±0.5 * X_LFO3_DEPTH; y0 = raw pre-depth ±0.5!
+        move    y0,y:>Y_MM_LFO3         ; v1.6.0b Mod Matrix raw LFO 3 source (active even if LFO3 Depth==0!)
         move    #<Y_L3_CUT,r2
         move    #<0,x0
         rep     #$07
@@ -370,6 +373,51 @@ vc_env2:
         jsr     <vc_lfo_step
         move    a,y:(r4+VY_LFO2_OUT)
 
+        ; --- 4d2. v1.6.0b 3-Slot Modulation Matrix (fs/16, 8 Sources -> 10 Destinations) ---
+        ; Zero 10-word zero-page bus Y:$0000..$0009; fast-skip DO #$03 if X_MM_ANY == 0!
+        move    #<Y_MM_DST,r2
+        move    #<0,x0
+        move    #>X_MM_ANY,r1
+        rep     #$0a
+        move    x0,y:(r2)+
+        move    x:(r1)+,a               ; X_MM_ANY (r1 auto-inc -> X_MM_SLOTS!)
+        tst     a
+        jeq     <vc_mm_commit
+        ; Stage 5 per-voice sources (Env1, Env2, LFO1, LFO2, Vel) -> Y:$006A..$006E
+        move    r4,a
+        add     #<VY_ENV1_LVL,a
+        move    a1,r6
+        move    #>Y_MM_VSRCS,r2
+        nop
+        do      #$04,vc_mm_src_end
+        move    y:(r6)+,x0
+        move    x0,y:(r2)+
+vc_mm_src_end:
+        move    x:(r0+VX_VEL),x0
+        move    x0,y:(r2)+
+        ; 3-slot bipolar MAC loop (0 stalls, automatic multi-slot stacking!)
+        move    #>Y_MM_SRCS,r6
+        move    #<Y_MM_DST,r2
+        do      #$03,vc_mm_slot_end
+        move    x:(r1)+,n6              ; src_off (0..8 -> Y:$0066..$006E)
+        move    x:(r1)+,n2              ; dst_id  (0..9 -> Y:$0000..$0009)
+        move    x:(r1)+,x0              ; signed depth_q23 (-1.0..+0.984, 0=Off)
+        move    y:(r6+n6),y0
+        move    y:(r2+n2),a
+        mac     x0,y0,a
+        move    a,y:(r2+n2)
+vc_mm_slot_end:
+vc_mm_commit:
+        ; Commit 1-block persistent destinations (LFO1+2 Rate/Amt, Amp Dec/Rel) -> X_VSTATE+$26..$28
+        move    #<Y_MM_LFORATE,r6       ; Hoisted before r1 calc -> hides AGU latency on r6 & r1!
+        move    r5,a
+        add     #<VS_MM_LFOR,a
+        move    a1,r1
+        move    y:(r6)+,a
+        move    a,x:(r1)+       y:(r6)+,b
+        move    b,x:(r1)+       y:(r6)+,a
+        move    a,x:(r1)+
+
         ; --- 4e. Stage 3 ZDF Filter Control (Full Stock Menu Parity + Hoisting) ---
         jsr     <vc_calc_filter
 
@@ -535,6 +583,13 @@ ves_rel:
         move    x:(r1+$03),a            ; raw H8S rel
 ves_dr_bias:
         move    #<$67,y1                ; Dec/Rel bias = $670000 (251 ms @ 64, 8.84 s @ 127)
+        jset    #$04,x1,ves_dr_nomm     ; v1.6.0b Dest 9: Amp Env 1 only (Env 2 x1=$10 skips!)
+        move    x:(r5+VS_MM_DR),b
+        asr     #$02,b,b                ; ±4 octaves (16x longer / 16x shorter Dec/Rel!)
+        sub     y1,b
+        neg     b                       ; $670000 - (mod >> 2), hardware-saturated!
+        move    b,y1
+ves_dr_nomm:
         move    #<0,x0                  ; Y_TMP2 = 0 (not attacking)
         move    x0,y:<Y_TMP2
         jmp     <ves_do_remap
@@ -636,14 +691,17 @@ vc_lfo_step:
         move    x:(r1)+,x0              ; +$03: VX_LFOx_SYNC
         move    x:<X_TEMPO_RATE,y1
         mac     x0,y1,a
-        ; Stage 6 Dest 6 (Cross-LFO FM): LFO 3 -> LFO 1/2 rate (x1==0 skips LFO 3 self-FM!)
+        ; Stage 6 Dest 6 (Cross-LFO FM) + v1.6.0b Dest 7 (LFO 1+2 Rate; x1==0 skips LFO 3!)
         move    x1,b
         tst     b
         jeq     <vls_no_fm
-        move    y:<Y_L3_FM,y0
+        move    y:<Y_L3_FM,b
+        move    x:(r5+VS_MM_LFOR),y0
+        add     y0,b
+        move    b,y0
         move    a,x0
         mac     x0,y0,a
-        mac     x0,y0,a                 ; rate *= clamp(1 + 2*Y_L3_FM, 0, 2)
+        mac     x0,y0,a                 ; rate *= clamp(1 + 2*(Y_L3_FM + VS_MM_LFOR), 0, 2)
         clr     a ifmi
 vls_no_fm:
         ; Gate Delay hold: if VY_LFOx_DLY (r2+$02) < 0, freeze phase advance!
@@ -844,9 +902,12 @@ vls_scale:
 vls_dly_mute:
         clr     a
 vls_mul_scale:
-        move    a,y0
+        move    a,y0                    ; Preserved across return for raw pre-depth LFO 3!
         move    x:(r1+$03),x0           ; +$07: VX_LFOx_SCALE
         mpy     y0,x0,a
+        move    x:(r5+VS_MM_LFOA),y1    ; v1.6.0b Dest 8: LFO 1+2 Amount (0 for LFO 3 via X_MM_ZERO!)
+        move    a,x0
+        mac     x0,y1,a                 ; a = a * clamp(1 + VS_MM_LFOA, 0, 2)
         rts
 
 ; -----------------------------------------------------------------------------
@@ -935,6 +996,8 @@ vc_calc_filter:
         nop
         nop
         move    x:(r1)+,a               ; +$31: VX_FILT_DRIVE
+        move    y:<Y_MM_DRV,x0          ; v1.6.0b Dest 3: Filter Overdrive
+        add     x0,a
         tst     a
         clr     a ifmi
         move    a,x:(r5+VS_FILT_DRIVE)
@@ -949,6 +1012,8 @@ vcf_qn_ok:
 
         move    x:(r1)+,a               ; +$33: VX_FILT_RES (inverted damping; $59CB00 at hw Res=0)
         move    y:<Y_L3_RES,x0          ; Stage 6 Dest 1 (Flt Res) / Entropy (-a>>3)
+        sub     x0,a
+        move    y:<Y_MM_RES,x0          ; v1.6.0b Dest 2: Filter Resonance
         sub     x0,a
         clr     a ifmi
         move    a,x0
@@ -1006,6 +1071,8 @@ vcf_bsm_st:
         move    y:(r4+VY_PORTA_DELTA),y0
         mac     x0,y0,a
         move    y:<Y_L3_CUT,x0          ; Stage 6 Dest 0 (Flt Cut) / Entropy (+a>>3)
+        add     x0,a
+        move    y:<Y_MM_CUT,x0          ; v1.6.0b Dest 1: Filter Cutoff
         add     x0,a
         ; Save (eff_cutoff >> 1) before clamp for exact Wide-Open LP Bypass check (fc == 127)
         tfr     a,b
@@ -1316,6 +1383,8 @@ vco_pw_lfo:
         move    x:(r1+$03),x0
         move    y:(r4+VY_LFO2_OUT),y0
         mac     x0,y0,a
+        move    y:<Y_MM_PW,x0           ; v1.6.0b Dest 4: Osc Character (OSC_PW across Osc 1-3)
+        add     x0,a
         asl     a
         move    a,x0
         move    #>$733333,y0            ; 0.90 Q23 -> 5%..95% PWM
@@ -1341,8 +1410,15 @@ vco_pw_lfo:
         move    x:(r1+$09),x0
         move    y:>Y_SM_BREATH,y0
         mac     x0,y0,a
-        ; Stage 6 Dest 4 (Entropy): opposing Osc 1 (+Y_L3_DETUNE) vs Osc 2 (-Y_L3_DETUNE) drift
+        move    y:<Y_MM_PITCH,b         ; v1.6.0b Dest 5: All-Osc Pitch (±2 oct Env/Vel/MW, ±1 oct LFO)
+        asr     #$03,b,b
+        add     b,a
+        ; Stage 6 Dest 4 (Entropy) + v1.6.0b Dest 6 (Unison/Opposing Detune): Osc 1 (+det), Osc 2 (-det), Osc 3 (0)
+        move    y:<Y_MM_DETUNE,b
+        asr     #$06,b,b
         move    y:<Y_L3_DETUNE,x0
+        add     x0,b
+        move    b,x0
         move    r6,b
         move    r5,y0
         sub     y0,b

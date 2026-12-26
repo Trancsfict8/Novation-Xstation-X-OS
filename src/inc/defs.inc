@@ -168,6 +168,7 @@ VX_FILT_SLOPE   equ     $3c         ; Filter Slope: $03=12 dB/oct SVF, $00..$02=
 VX_FM_BASE      equ     $3d         ; FM Level Osc 2 -> Osc 3 base (Q23)
 VX_FM_ENV2      equ     $3e         ; FM Level Mod Env (Env 2) depth
 VX_FM_LFO2      equ     $3f         ; FM Level LFO 2 depth
+VX_VEL          equ     $40         ; v1.6.0b Raw Note-On MIDI Velocity (0..$7F0000, was bypassed VX_ENV3_PEAK)
 
 VX_ENV1_PEAK    equ     $43         ; Amp Env (Env 1) velocity-scaled target peak
 VX_ENV1_ATK     equ     $44         ; Amp Env attack rate
@@ -222,6 +223,9 @@ X_LFO3_DEPTH    equ     $0507       ; Scale / Depth 0..$7FFE00 (patch[0xAF], off
 X_LFO3_DEST     equ     $0508       ; Destination 0..6 (patch[0xB4], offset $04CC+$3C)
 X_FILT_CHAR     equ     $0509       ; v1.6.0a Filter Character (patch[0xB2]: b0=Model 0Analog/1Digital, b1..2=OD 0Tube/1Hard/2Wrap)
 X_DIST_TYPE     equ     $050c       ; Repurposed Part 1 Rev Type (ws[7], $0002A0..$000E4E) -> 4-Mode Dist Selector!
+; v1.6.0b 3-Slot Mod Matrix HI08 Parameter Block in Bypassed Part 1 Reverb/Delay X-RAM (X:$050D..$0516)
+X_MM_ANY        equ     $050d       ; Non-zero iff any of Slots 1..3 has Depth != 0 (H8S precomputed fast-skip!)
+X_MM_SLOTS      equ     $050e       ; 3 slots x 3 words ($050E..$0516): [src_off(0..8), dst_id(0..9), depth_q23]
 X_PAN_SPREAD    equ     $0519       ; Repurposed Part 1 Delay Width ($04DD+$3C; H8S FX+0x20/patch[0xD8], Init=0) -> Pan Spread (0..$7FFE00)
 X_PAN_RATE      equ     $051a       ; Synth Pan Mod Rate (free; 0 when Rate==0 or Sync!=Off)
 X_PAN_SYNC      equ     $051b       ; Synth Pan Mod Sync Rate mult (0 when Sync==Off)
@@ -288,6 +292,11 @@ Y_SM_MON_B      equ     $0065
 Y_SM_MOD_WHEEL  equ     $0066
 Y_SM_AFTERTOUCH equ     $0067
 Y_SM_BREATH     equ     $0068
+; v1.6.0b Mod Matrix Zero-Copy Source Bus (Y:$0066..$006E; $68 Breath untouched, $69..$6E verified 0 H8S hits!)
+;   +0($66)=MW, +1($67)=AT, [+2($68)=Breath], +3($69)=LFO3(raw), +4..$7($6A..$6D)=Env1/Env2/LFO1/LFO2, +8($6E)=Vel
+Y_MM_SRCS       equ     $0066
+Y_MM_LFO3       equ     $0069       ; Global raw pre-depth LFO 3 output (±0.5 Q23)
+Y_MM_VSRCS      equ     $006a       ; Per-voice source staging ($6A..$6E)
 
 Y_VOICE_BASE    equ     $0077       ; Voice 0..7 Y-RAM state (stride $15)
 Y_VOICE_STRIDE  equ     $0015
@@ -385,7 +394,10 @@ VS_FS2_PH0      equ     $22         ; Osc 2 Virus FatSaw phase A ($22) & phase B
 VS_FS2_PH1      equ     $23
 VS_FS3_PH0      equ     $24         ; Osc 3 Virus FatSaw phase A ($24) & phase B ($25)
 VS_FS3_PH1      equ     $25
-; +$26..+$2D (8 words/voice) free inside X_VSTATE (SSAW7 phases moved to X_SS_PH_BASE!)
+VS_MM_LFOR      equ     $26         ; v1.6.0b Mod Matrix per-voice LFO 1+2 Rate mod (1-block latency)
+VS_MM_LFOA      equ     $27         ; v1.6.0b Mod Matrix per-voice LFO 1+2 Amount mod (1-block latency)
+VS_MM_DR        equ     $28         ; v1.6.0b Mod Matrix per-voice Amp Env 1 Decay/Release mod (1-block latency)
+; +$29..+$2D (5 words/voice) free inside X_VSTATE (SSAW7 phases moved to X_SS_PH_BASE!)
 VS_AMP_R_CUR    equ     $2e         ; Right-ch smoothed voice amplitude (VS_AMP_CUR = Left)
 VS_AMP_R_STEP   equ     $2f         ; Right-ch 16-sample amplitude ramp step
 VS_NOISE_Z2     equ     $30         ; Colored noise 2nd-pole state z2
@@ -408,6 +420,7 @@ VS_LFO2_SH      equ     $3f         ; Per-voice LFO 2 latched S&H value
 ; X:$2200..$2204: Boot-initialized 3-Band TPT EQ constants (0-wait X-RAM for parallel moves!)
 X_EQ_CONSTS     equ     $2200       ; [G_lo, G_hi, a1, a2, a3] (X:$2200..$2204)
 X_LFO3_SH       equ     $2205       ; Global LFO 3 latched S&H value (0-wait X-RAM)
+X_MM_ZERO       equ     $2206       ; Permanently-zero 2-word anchor (X:$2206..$2207) for LFO 3 r5+VS_MM_LFOR/A!
 ; Dedicated 7-Saw Supersaw phase + HPF state: X:$2210 + v*$10 (8 voices x 16 = 128w: $2210..$228F)
 ;   +$00..+$06 = Osc 1 PH0..6, +$07 = Osc 1 HPF; +$08..+$0E = Osc 2 PH0..6, +$0F = Osc 2 HPF
 X_SS_PH_BASE    equ     $2210
@@ -424,6 +437,19 @@ X_WT_BASE       equ     $040000     ; 5 Morphing Spectral Wavetables x 4 frames 
 Y_SS_INC_BASE   equ     $0400
 Y_SS_INC_STRIDE equ     $0010
 Y_FILT_BASE_SM  equ     $0480       ; Per-voice smoothed VX_FILT_CUTOFF (8 words: Y:$0480..$0487)
+
+; v1.6.0b Zero-Page Mod Matrix Destination Bus (Y:$0000..$0009 — verified 0 H8S/DSP hits in Y:$0000..$000F!)
+; Enables 1-word / 1-cycle short-address `y:<Y_MM_...` taps across all 10 destinations!
+Y_MM_DST        equ     $0000       ; Dest 0: Off (dummy sink)
+Y_MM_CUT        equ     $0001       ; Dest 1: Filter Cutoff
+Y_MM_RES        equ     $0002       ; Dest 2: Filter Resonance
+Y_MM_DRV        equ     $0003       ; Dest 3: Filter Overdrive
+Y_MM_PW         equ     $0004       ; Dest 4: Osc Character (OSC_PW across Osc 1-3)
+Y_MM_PITCH      equ     $0005       ; Dest 5: All-Osc Pitch (±2 oct Env/Vel/MW, ±1 oct LFO)
+Y_MM_DETUNE     equ     $0006       ; Dest 6: Unison / Opposing Detune (Osc 1 +Δ, Osc 2 -Δ, Osc 3 0)
+Y_MM_LFORATE    equ     $0007       ; Dest 7: Combined LFO 1+2 Rate
+Y_MM_LFOAMT     equ     $0008       ; Dest 8: Combined LFO 1+2 Amount
+Y_MM_DR         equ     $0009       ; Dest 9: Amp Env 1 Decay / Release
 
 ; Clean-room zero-page hot scratch (Y:$0010 .. Y:$002A — verified untouched by H8S!)
 ; Enables 1-word / 1-cycle short-address moves (`y:<...`) across all ISR & block loops!

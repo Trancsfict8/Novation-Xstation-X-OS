@@ -2682,8 +2682,8 @@ STAGE6_OSC1_LIN_HOOK  = 0x1248E   # Stock: 78 30 6A 21 00 00 00 0E -> bsr osc_li
 STAGE6_OSC2_DRV_ADDR  = 0x124C2   # 64 B: osc2_entry (6) + osc1_enter (8) + osc_common_run (32? 34) + osc_lin_rd (16/18) -> 64 B!
 STAGE6B_OSC2_CAVE     = 0x12502   # 566 B contiguous (0x12502..0x12737) -> S6b_Osc2Cave_Send (169 B, 396 B free @ 0x125AC!)
 STAGE6_OSC3_ENTRY     = 0x12740   # 8 B: osc3_entry (er3 = 2; bra osc_common_run)
-STAGE6B_OSC3_CAVE     = 0x12748   # 622 B contiguous (0x12748..0x129B5) -> S6b_Osc3Cave_Menu3 (174 B, 448 B free @ 0x127F6!)
-STAGE6_ENV3_PEAK_SKIP = 0x134AC   # Stock: 79 04 00 6E (Note-On VX_ENV3_PEAK) -> bra 0x134E8 (frees 56 B @ 0x134B0..0x134E7!)
+STAGE6B_OSC3_CAVE     = 0x12748   # 622 B contiguous (0x12748..0x129B5) -> S6b_Osc3Cave_Menu3 + v1.6.0b mm_enc_turn
+STAGE6_VEL_HOOK       = 0x13478   # 60 B (0x13478..0x134B3, stock bypassed VX_ENV3_PEAK; 0x134B4..0x134EF VX_ENV1_PEAK restored!)
 STAGE6B_MB2_CNT_ADDR  = 0x0D85E   # Stock: 0x02 (2 pages) -> 0x04 (4 pages: +Filter Model, +Overdrive Type)
 STAGE6B_MB3_CNT_ADDR  = 0x0D85F   # Stock: 0x0E (14 pages) -> 0x10 (16 pages: 0..15)
 STAGE6B_MB3_ENT_HOOK  = 0x0D954   # Stock: 5E 00 49 64 (jsr @0x04964) -> jmp @s6b_enter_disp
@@ -2693,6 +2693,18 @@ STAGE6B_MB3_DISP_HOOK = 0x0DA72   # Stock: 5E 00 49 B2 (jsr @0x049B2) -> jsr @s6
 STAGE7_FT_MAX_HOOK    = 0x073B2   # Stock: 78 60 6A 21 00 00 00 12 (mov.b @(0x12,er6),r1h) -> jsr @s7_filt_type_max
 STAGE7_FT_STR_PTR     = 0x0DAA6   # Stock: 98 D0 (Filter Type LCD enum ptr) -> A5 A0 (Delay_P1 <0x10000!)
 STAGE7_DELAY_P1_CAVE  = 0x0A5A0   # Unlinked Delay_P1 cave (82 B cap: 0x0A5A0..0x0A5F1, < 0x10000!)
+# v1.6.0b 3-Slot Modulation Matrix H8S hooks & verified caves:
+STAGE7B_MM_REVP1_CAVE = 0x0A6AE   # 60 B (<0x10000, unlinked Reverb_P1 A): MM_DESC (20B) + 3x4B tramps + LUTs/strings
+STAGE7B_MM_REVP1B_CV  = 0x0A6EE   # 10 B (<0x10000, unlinked Reverb_P1 B): STR_MM_ARROW (" ->\0")
+STAGE7B_MM_09BA6_CAVE = 0x09BA6   # 36 B (<0x10000, Dead09BA6): mm_get_slot_ptrs (36/36 B)
+STAGE7B_MM_09EC2_CAVE = 0x09EC2   # 54 B (<0x10000, Dead09EC2): MM_SRC_NAMES (32B) + mm_put_star (20B)
+STAGE7B_MM_087A2_CAVE = 0x087A2   # 52 B (<0x10000, Dead087A2): mm_control_knob entry & in-Matrix fast path
+STAGE7B_MM_CHORT_CAVE = 0x0A860   # 38 B (<0x10000, S5_ChorMega tail): mm_sel_install (install MM_DESC + blink LED)
+STAGE7B_MM_15EDA_CAVE = 0x15EDA   # 32 B (>=0x10000, Dead15EDA): mm_ctrl_popup (live Idle Quick-Depth popup)
+STAGE7B_MM_16A06_CAVE = 0x16A06   # 30 B (>=0x10000, Dead16A06): mm_popup_ret (0x080F6 normal-knob auto-return)
+STAGE7B_MM_SEL_PTR    = 0x0B51A   # Stock: 00 00 72 78 (cid 0x87 lower-right Select button)
+STAGE7B_MM_CTRL_PTR   = 0x0B60A   # Stock: 00 00 7F 98 (cid 0x88 lower-right Control knob)
+STAGE7B_MM_POPUP_HOOK = 0x080F6   # Stock: 6A 2E 00 01 F2 94 5A 00 D9 5C (POPUP_ARM menu return)
 
 STAGE6_ENV3_SKIP_ADDR = 0x12D6A   # 16 B skip (mov.w #0x71,r4; bsr 0x11C4A; bsr 0x12E00; bra 0x12EC2)
 STAGE6_ENV3_CAVE_ADDR = 0x12D7A   # 134 B contiguous (0x12D7A..0x12DFF)
@@ -2735,6 +2747,9 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     str_base = STAGE6_ENV3_CAVE_ADDR
     ext = {
         "HI08_VOICE_PTR":   0x00011C4A,
+        "HI08_VOICE_WR":    0x00011CBC,
+        "GET_VSTATE_ER3":   0x0001488C,
+        "NOTEON_ENV1_PK":   0x000134B4,
         "HI08_INIT":        0x00014B18,
         "HI08_WR_X":        0x00014B3C,
         "HI08_WR_WORD":     0x00014B92,
@@ -2746,8 +2761,12 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
         "ENV1_SUS_CONT":    0x00012EC2,
         "ENV2_SUS_CONT":    0x00012FD6,
         "LFO_RATE_CONT":    0x00013088,
+        "ORIG_4836":        0x00004836,
         "ORIG_4964":        0x00004964,
         "ORIG_49B2":        0x000049B2,
+        "ORIG_70E0":        0x000070E0,
+        "ORIG_7278":        0x00007278,
+        "ORIG_7F98":        0x00007F98,
         "ORIG_98D0":        0x000098D0,
         "ORIG_B6E8":        0x0000B6E8,
         "ORIG_B704":        0x0000B704,
@@ -2755,6 +2774,7 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
         "ORIG_B988":        0x0000B988,
         "ORIG_B992":        0x0000B992,
         "ORIG_BAF6":        0x0000BAF6,
+        "ORIG_D95C":        0x0000D95C,
         "MENUBTN_ENC_CONT": 0x0000DA22,
         "MENUBTN_STORE":    0x0000DA66,
         "MENUBTN_RTS":      0x0000DA76,
@@ -2765,8 +2785,10 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
         "LCD_PRINT_STR":    0x00007B6C,
         "LCD_PUTCH":        0x00007B24,
         "LCD_CLR_L2":       0x00006E4C,
+        "LCD_LINE1_POS":    0x00006E58,
         "LCD_LINE2_POS":    0x00006E60,
         "LCD_PRINT_U8":     0x00008946,
+        "LCD_PRINT_S8":     0x0000895A,
         "NTH_STR":          0x0000922C,
         "LFO_WAVE_STR":     0x00009776,
         "STR_STOCK_OFF":    0x0000991E,  # Stock ROM "OFF\0"
@@ -2779,6 +2801,7 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
         "STR_DEST_TBL":     str_base + 49,
         "C13_FLP_CONT":     stage2_syms["flp_cont"],
         "C13_FPL":          stage2_syms["fpl"],
+        "SHR4_R0L":         stage2_syms["shr4_r0l"],
     }
 
     # 0a. Full 630-byte Osc 1/2/3 HI08 Body Deduplication (0x12244..0x124B9 shared across Osc 1/2/3!)
@@ -2857,6 +2880,8 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     # v1.6.0a Filter Character -> X:$0509 (patch[0xB2] & 0x07 @ 0x18628; r4 already == 0x0509!)
     s6b_send.emit(0x1A, 0x91, 0x6A, 0x21, 0x00, 0x01, 0x86, 0x28, 0xE1, 0x07)  # er1=0; r1h=patch[0xB2]&7
     s6b_send.bsr16("HI08_WR_X")
+    # v1.6.0b 3-Slot Mod Matrix -> X:$050D..$0516 (chained so boot, patch recall & live edits auto-stream!)
+    s6b_send.bsr16("mm_hi08_send")
     s6b_send.emit(0x01, 0x00, 0x6D, 0x75, 0x6D, 0x74, 0x6D, 0x72, 0x54, 0x70)  # pop.l er5; pop.w r4; pop.w r2; rts
     s6b_send.mark("STR_L3_PHASE")
     s6b_send.emit(*b"LFO 3 Init Phase\x00\x00")           # 17 B + 1 B even pad
@@ -2895,7 +2920,102 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_send.mark("fn_plot")
     s6b_send.jmp24("C13_FPL")                             # -> plot_vline in C13!
 
-    # 0b2. v1.6.0a Filter Type "NOTCH    " String + 0x0DAA6 Wrapper in unlinked Delay_P1 (< 0x10000: 26 / 82 B!)
+    # v1.6.0b Mod Matrix HI08 Streamer (X:$050D X_MM_ANY + X:$050E..$0516 3x3 unpacked slots)
+    # Called from s6_lfo3_send (er5 = 0x600000 already initialized!). Preserves er3, er5, er6!
+    s6b_send.mark("mm_hi08_send")
+    s6b_send.emit(0x01, 0x00, 0x6D, 0xF3)                 # push.l er3
+    # Compute X_MM_ANY = (patch[0x8B] | patch[0x47] | patch[0x60]) & 0x7F -> X:$050D (auto-inc r4 -> 0x050E!)
+    s6b_send.emit(0x1A, 0x91)                             # er1 = 0
+    s6b_send.emit(0x6A, 0x21, 0x00, 0x01, 0x86, 0x01)     # r1h = patch[0x8B] (M1 depth)
+    s6b_send.emit(0x6A, 0x28, 0x00, 0x01, 0x85, 0xBD, 0x14, 0x81)  # r1h |= patch[0x47] (M2 depth)
+    s6b_send.emit(0x6A, 0x28, 0x00, 0x01, 0x85, 0xD6, 0x14, 0x81, 0xE1, 0x7F)  # r1h |= patch[0x60]; &= 0x7F
+    s6b_send.emit(0x79, 0x04, 0x05, 0x0D)                 # r4 = 0x050D (X_MM_ANY)
+    s6b_send.bsr16("HI08_WR_X")                           # write X_MM_ANY; r4 auto-inc -> 0x050E!
+    # Loop i = 0..2 over MM_SLOT_OFFS[2*i..2*i+1] -> stream [src_off, dst_id, depth_q23]
+    s6b_send.movl_imm(3, "MM_SLOT_OFFS")                  # er3 = &MM_SLOT_OFFS (6 B)
+    s6b_send.emit(0xF2, 0x03)                             # r2h = 3 slots
+    s6b_send.mark("mm_tx_lp")
+    s6b_send.emit(0x1A, 0x80, 0x6C, 0x38, 0x7A, 0x10, 0x00, 0x01, 0x85, 0x76)  # er0 = 0x18576 + cfg_off
+    s6b_send.emit(0x68, 0x0A)                             # r2l = patch[cfg_off] (packed (src<<4)|dst)
+    # Word 0: src_off = MM_SRC_DSP_LUT[(cfg >> 4) & 7] (reuses C7 SHR4_R0L!)
+    s6b_send.emit(0x1A, 0x80, 0x0C, 0xA8)
+    s6b_send.jsr24("SHR4_R0L")
+    s6b_send.emit(0xE8, 0x07)
+    s6b_send.emit(0x7A, 0x10)                             # add.l #MM_SRC_DSP_LUT, er0
+    s6b_send.fixups.append((len(s6b_send.buf), "MM_SRC_DSP_LUT", 4))
+    s6b_send.emit(0, 0, 0, 0)
+    s6b_send.emit(0x1A, 0x91, 0x68, 0x01)                 # er1 = 0; r1h = src_off (0..8)
+    s6b_send.bsr16("HI08_WR_X")
+    # Word 1: dst_id = cfg & 0x0F (clamp >9 -> 0)
+    s6b_send.emit(0x1A, 0x91, 0x0C, 0xA1, 0xE1, 0x0F, 0xA1, 0x09)  # er1=0; r1h=cfg&0xF; cmp #9
+    s6b_send.bcc8(0x43, "mm_dok")                         # bls mm_dok
+    s6b_send.emit(0x18, 0x11)                             # clamp >9 -> 0 (OFF)
+    s6b_send.mark("mm_dok")
+    s6b_send.bsr16("HI08_WR_X")
+    # Word 2: depth_q23 = (s7(patch[dep_off]) << 17) -> top byte r1h = (dep & 0x7F) << 1 -> e1=r1; r1h=0!
+    s6b_send.emit(0x1A, 0x80, 0x6C, 0x38, 0x7A, 0x10, 0x00, 0x01, 0x85, 0x76)  # er0 = 0x18576 + dep_off
+    s6b_send.emit(0x68, 0x01, 0x10, 0x01, 0x18, 0x99, 0x0D, 0x19, 0x18, 0x11)  # r1h=dep<<1; r1l=0; e1=r1; r1h=0
+    s6b_send.bsr16("HI08_WR_X")
+    s6b_send.emit(0x1A, 0x02)                             # dec.b r2h
+    s6b_send.bcc8(0x46, "mm_tx_lp")
+    s6b_send.emit(0x01, 0x00, 0x6D, 0x73, 0x54, 0x70)     # pop.l er3; rts
+
+    # v1.6.0b Shared Matrix LCD Renderer (Line 1: "M1:*ENV2 -> DETU", Line 2: " Depth: +36" / "*Depth: OFF")
+    # mm_draw_menu: shows '*' cursor (r4l=1); mm_draw_common: caller sets r4l (1=Menu, 0=Live Control Popup)
+    s6b_send.mark("mm_draw_menu")
+    s6b_send.emit(0xFC, 0x01)                             # mov.b #1, r4l (show '*' cursor)
+    s6b_send.mark("mm_draw_common")
+    s6b_send.emit(0x01, 0x00, 0x6D, 0xF2, 0x01, 0x00, 0x6D, 0xF3, 0x01, 0x00, 0x6D, 0xF5)  # push er2,er3,er5
+    s6b_send.jsr24("mm_get_slot_ptrs")                    # er2=&cfg, er3=&dep (preserves r4l!)
+    s6b_send.jsr24("LCD_LINE1_POS")                       # Line 1 Col 0
+    s6b_send.emit(0xFE, 0x4D)                             # 'M'
+    s6b_send.jsr24("LCD_PUTCH")
+    s6b_send.emit(0x6A, 0x0E, 0xF4, 0x0C, 0x8E, 0x31)     # '1' + mm_slot
+    s6b_send.jsr24("LCD_PUTCH")
+    s6b_send.emit(0xFE, 0x3A)                             # ':'
+    s6b_send.jsr24("LCD_PUTCH")
+    s6b_send.emit(0xF8, 0x00)                             # field 0 = *SRC
+    s6b_send.jsr24("mm_put_star")
+    # 4-char SRC name: er5 = MM_SRC_NAMES + 4*((@er2 >> 4) & 7)
+    s6b_send.emit(0x1A, 0xD5, 0x68, 0x2D, 0x11, 0x0D, 0x11, 0x0D, 0xED, 0x1C)  # r5l = ((@er2>>2) & 0x1C) = 4*src!
+    s6b_send.emit(0x7A, 0x15)                             # add.l #MM_SRC_NAMES, er5
+    s6b_send.fixups.append((len(s6b_send.buf), "MM_SRC_NAMES", 4))
+    s6b_send.emit(0, 0, 0, 0)
+    s6b_send.jsr24("mm_put4")
+    # " ->" (3 chars: Cols 8..10 via STR_MM_ARROW!)
+    s6b_send.movl_imm(6, "STR_MM_ARROW")
+    s6b_send.jsr24("LCD_PRINT_STR")
+    s6b_send.emit(0xF8, 0x01)                             # field 1 = *DST (Col 11)
+    s6b_send.jsr24("mm_put_star")
+    # 4-char DST name: er5 = MM_DST_NAMES + 4*(@er2 & 0x0F, clamp >9 -> 0)
+    s6b_send.emit(0x1A, 0xD5, 0x68, 0x2D, 0xED, 0x0F, 0xAD, 0x09)
+    s6b_send.bcc8(0x43, "mmd_ok")
+    s6b_send.emit(0x18, 0xDD)
+    s6b_send.mark("mmd_ok")
+    s6b_send.emit(0x10, 0x0D, 0x10, 0x0D)                 # r5l = 4 * dst
+    s6b_send.emit(0x7A, 0x15)                             # add.l #MM_DST_NAMES, er5
+    s6b_send.fixups.append((len(s6b_send.buf), "MM_DST_NAMES", 4))
+    s6b_send.emit(0, 0, 0, 0)
+    s6b_send.jsr24("mm_put4")
+    # Line 2: LCD_CLR_L2 (0x06E4C, zero bleed!) + "*Depth: " + "OFF" / signed -64..+63!
+    s6b_send.jsr24("LCD_CLR_L2")
+    s6b_send.jsr24("LCD_LINE2_POS")
+    s6b_send.emit(0xF8, 0x02)                             # field 2 = *Depth
+    s6b_send.jsr24("mm_put_star")
+    s6b_send.movl_imm(6, "STR_MM_DEPTH")                  # "Depth: "
+    s6b_send.jsr24("LCD_PRINT_STR")
+    s6b_send.emit(0x68, 0x3E, 0xEE, 0x7F)                 # r6l = @er3 & 0x7F (0 = OFF!)
+    s6b_send.bcc8(0x46, "mm_s8")
+    s6b_send.movl_imm(6, "STR_MM_OFF")                    # "OFF"
+    s6b_send.jsr24("LCD_PRINT_STR")
+    s6b_send.bcc8(0x40, "mm_dr_dn")
+    s6b_send.mark("mm_s8")
+    s6b_send.emit(0x10, 0x0E, 0x11, 0x8E)                 # shll.b r6l; shar.b r6l (sign-extend 7-bit -> -64..+63!)
+    s6b_send.jsr24("LCD_PRINT_S8")                        # stock 0x0895A signed 3-char printer (+36 / -64)!
+    s6b_send.mark("mm_dr_dn")
+    s6b_send.emit(0x01, 0x00, 0x6D, 0x75, 0x01, 0x00, 0x6D, 0x73, 0x01, 0x00, 0x6D, 0x72, 0x54, 0x70)
+
+    # 0b2. v1.6.0a Filter Type "NOTCH    " + v1.6.0b MM_DST_NAMES & mm_put4 in unlinked Delay_P1 (< 0x10000: 80 / 82 B!)
     s7_ft_str = H8Asm(STAGE7_DELAY_P1_CAVE, 82, "S7_DelayP1_NotchStr")
     s7_ft_str.mark("s7_filt_type_str")
     s7_ft_str.emit(0xAE, 0x03)                            # cmp.b #3, r6l
@@ -2905,7 +3025,153 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s7_ft_str.movl_imm(6, "STR_NOTCH")                    # 3 -> "NOTCH    "
     s7_ft_str.emit(0x54, 0x70)
     s7_ft_str.mark("STR_NOTCH")
-    s7_ft_str.emit(*b"NOTCH    \x00")                     # 10 B (matches 9-char "LOW-PASS " width!)
+    s7_ft_str.emit(*b"NOTCH    \x00")                     # 10 B (ends at 0x0A5BA, even!)
+    # v1.6.0b 10 x 4-char Destination Names (40 B) + mm_put4 helper (14 B) = 54 B -> total 80 / 82 B!
+    s7_ft_str.mark("MM_DST_NAMES")
+    s7_ft_str.emit(*b"OFF CUT RES DRV CHARPITCDETULFRTLFAMAMPD")  # 40 B (ends even!)
+    s7_ft_str.mark("mm_put4")                             # 14 B: print 4 chars from @er5+ via LCD_PUTCH
+    s7_ft_str.emit(0xF0, 0x04)                            # mov.b #4, r0h
+    s7_ft_str.mark("p4_lp")
+    s7_ft_str.emit(0x6C, 0x5E)                            # mov.b @er5+, r6l
+    s7_ft_str.jsr24("LCD_PUTCH")
+    s7_ft_str.emit(0x1A, 0x00)                            # dec.b r0h
+    s7_ft_str.bcc8(0x46, "p4_lp")
+    s7_ft_str.emit(0x54, 0x70)                            # rts
+
+    # 0b3. v1.6.0b MM_DESC (<0x10000) + trampolines + LUTs + strings in Reverb_P1 part A (58 / 60 B!)
+    mm_revp1 = H8Asm(STAGE7B_MM_REVP1_CAVE, 60, "S7b_RevP1_MMDesc")
+    mm_revp1.mark("MM_DESC")                              # 20 B screen descriptor (< 0x10000!)
+    mm_desc_base = STAGE7B_MM_REVP1_CAVE
+    for w in (
+        0x0000,               # +0x00 line1_str
+        0x0000,               # +0x02 prev_page
+        0x0000,               # +0x04 next_page
+        mm_desc_base + 20,    # +0x06 on_enter -> mm_tramp_enter
+        mm_desc_base + 24,    # +0x08 on_page_btn -> mm_tramp_page (@0x190EC)
+        mm_desc_base + 28,    # +0x0A on_encoder -> mm_tramp_enc (@0x190F4)
+        0x6658,               # +0x0C on_write -> stock WRITE (@0x190F8)
+        0x0000,               # +0x0E line2_str
+        0x4FBC,               # +0x10 on_prog_btn -> stock Prog Up/Down (@0x190F0)
+        0x0000,               # +0x12
+    ):
+        mm_revp1.emit(*w.to_bytes(2, "big"))
+    mm_revp1.jmp24("mm_draw_menu")                        # +20 (4 B): mm_tramp_enter
+    mm_revp1.jmp24("mm_page_btn")                         # +24 (4 B): mm_tramp_page
+    mm_revp1.jmp24("mm_enc_turn")                         # +28 (4 B): mm_tramp_enc
+    mm_revp1.mark("MM_SLOT_OFFS")                         # 6 B: M1(7C,8B), M2(D0,47), M3(5F,60)
+    mm_revp1.emit(0x7C, 0x8B, 0xD0, 0x47, 0x5F, 0x60)
+    mm_revp1.mark("MM_SRC_DSP_LUT")                       # 8 B: UI 0..7 -> Y_MM_SRCS($66..$6E) offsets (skips $68!)
+    mm_revp1.emit(6, 7, 3, 4, 5, 8, 1, 0)
+    mm_revp1.mark("STR_MM_DEPTH")                         # 8 B
+    mm_revp1.emit(*b"Depth: \x00")
+    mm_revp1.mark("STR_MM_OFF")                           # 4 B
+    mm_revp1.emit(*b"OFF\x00")
+
+    # 0b3b. Reverb_P1 part B (0x0A6EE..0x0A6F7, 4 / 10 B): STR_MM_ARROW
+    mm_revp1b = H8Asm(STAGE7B_MM_REVP1B_CV, 10, "S7b_RevP1B_Arrow")
+    mm_revp1b.mark("STR_MM_ARROW")                        # 4 B
+    mm_revp1b.emit(*b" ->\x00")
+
+    # 0b3c. Dead09BA6 (0x09BA6..0x09BC9, 36 / 36 B < 0x10000): mm_get_slot_ptrs (er2=&cfg, er3=&dep; preserves r1,r4,r5,r6!)
+    mm_09ba6 = H8Asm(STAGE7B_MM_09BA6_CAVE, 36, "S7b_09BA6_SlotPtrs")
+    mm_09ba6.mark("mm_get_slot_ptrs")
+    mm_09ba6.emit(0x1A, 0x80, 0x6A, 0x08, 0xF4, 0x0C, 0x10, 0x08)  # er0=0; r0l=@0xFFF40C<<1 (0,2,4)
+    mm_09ba6.emit(0x7A, 0x10)                                      # add.l #MM_SLOT_OFFS, er0
+    mm_09ba6.fixups.append((len(mm_09ba6.buf), "MM_SLOT_OFFS", 4))
+    mm_09ba6.emit(0, 0, 0, 0)
+    mm_09ba6.emit(0x1A, 0xA2, 0x6C, 0x0A, 0x7A, 0x12, 0x00, 0x01, 0x85, 0x76)  # er2 = 0x18576 + cfg_off
+    mm_09ba6.emit(0x1A, 0xB3, 0x68, 0x0B, 0x7A, 0x13, 0x00, 0x01, 0x85, 0x76)  # er3 = 0x18576 + dep_off
+    mm_09ba6.emit(0x54, 0x70)                                      # rts
+
+    # 0b4. v1.6.0b MM_SRC_NAMES (32 B) + mm_put_star (20 B) in Dead09EC2 (< 0x10000: 52 / 54 B!)
+    mm_09ec2 = H8Asm(STAGE7B_MM_09EC2_CAVE, 54, "S7b_09EC2_SrcStar")
+    mm_09ec2.mark("MM_SRC_NAMES")                         # 32 B: 8 x 4-char Source Names
+    mm_09ec2.emit(*b"LFO1LFO2LFO3ENV1ENV2VELOAFTTMODW")
+    mm_09ec2.mark("mm_put_star")                          # 20 B: r4l=show_cursor, r0l=field_id -> '*' or ' '
+    mm_09ec2.emit(0xFE, 0x20, 0x0C, 0xCC)                 # r6l=' '; tst r4l
+    mm_09ec2.bcc8(0x47, "ps_go")
+    mm_09ec2.emit(0x6A, 0x00, 0xF4, 0x0D, 0x1C, 0x80)     # r0h=@0xFFF40D (mm_field); cmp r0l, r0h
+    mm_09ec2.bcc8(0x46, "ps_go")
+    mm_09ec2.emit(0xFE, 0x2A)                             # '*'
+    mm_09ec2.mark("ps_go")
+    mm_09ec2.jmp24("LCD_PUTCH")                           # tail-call!
+
+    # 0b5. v1.6.0b mm_control_knob (Dead087A2 <0x10000: 52 / 52 B) + mm_ctrl_popup (Dead15EDA: 22 / 32 B)
+    mm_ctrl = H8Asm(STAGE7B_MM_087A2_CAVE, 52, "S7b_087A2_CtrlKnob")
+    mm_ctrl.mark("mm_control_knob")
+    mm_ctrl.emit(0x6A, 0x28, 0x00, 0x01, 0xD2, 0x88, 0xA8, 0x29)  # Synth Mode?
+    mm_ctrl.bcc16(0x60, "ORIG_7F98")                      # bne.w 0x07F98 (non-Synth -> 100% stock!)
+    mm_ctrl.emit(0x0C, 0x49, 0x89, 0xC0, 0xE9, 0x7F)      # r1l = (r4h - 0x40) & 0x7F (center 64 -> 0x00 OFF!)
+    mm_ctrl.jsr24("mm_get_slot_ptrs")                     # er3 = &patch_dep (preserves r1l!)
+    mm_ctrl.emit(0x68, 0xB9)                              # mov.b r1l, @er3
+    mm_ctrl.jsr24("s6_lfo3_send")                         # stream Mod Matrix HI08 immediately!
+    mm_ctrl.emit(0x01, 0x00, 0x6B, 0x20, 0x00, 0x01, 0x90, 0xD8)  # er0 = @0x190D8
+    mm_ctrl.emit(0x7A, 0x20)                              # cmp.l #MM_DESC, er0
+    mm_ctrl.fixups.append((len(mm_ctrl.buf), "MM_DESC", 4))
+    mm_ctrl.emit(0, 0, 0, 0)
+    mm_ctrl.bcc8(0x46, "ck_pop")                          # outside Matrix -> temporary popup!
+    mm_ctrl.jmp24("mm_draw_menu")                         # inside Matrix -> redraw in-place (cursor untouched!)
+    mm_ctrl.mark("ck_pop")
+    mm_ctrl.jmp24("mm_ctrl_popup")
+
+    # 0b5b. S5_ChorMega tail (0x0A860..0x0A885, 38 B <0x10000): mm_sel_install (install MM_DESC + blink Play/Synth LED!)
+    mm_sinst = H8Asm(STAGE7B_MM_CHORT_CAVE, 38, "S7b_ChorTail_Install")
+    mm_sinst.mark("mm_sel_install")
+    mm_sinst.emit(0x1A, 0x80, 0x01, 0x00, 0x6B, 0xA0, 0x00, 0x01, 0x91, 0x16)  # @0x19116 = 0
+    mm_sinst.emit(0x6B, 0x80, 0xF4, 0x0A)                                      # mov.w r0, @0xFFF40A:16 (zeroes [C][V]!)
+    mm_sinst.emit(0xF8, 0x01)                                                  # r0l = 1 (Play/Synth mode)
+    mm_sinst.movl_imm(5, "MM_DESC")                                            # er5 = MM_DESC (<0x10000!)
+    mm_sinst.jsr24("ORIG_70E0")                                                # install screen & call mm_draw_menu!
+    mm_sinst.emit(0x79, 0x06, 0x00, 0xFA, 0x6B, 0x86, 0x47, 0x30, 0x54, 0x70)  # blink Play/Synth LED (@0x4730:16); rts!
+
+    mm_cpop = H8Asm(STAGE7B_MM_15EDA_CAVE, 32, "S7b_15EDA_CtrlPopup")
+    mm_cpop.mark("mm_ctrl_popup")
+    mm_cpop.jsr24("s6_ui_prep")                           # clean FX menu exit + Synth popup flags
+    mm_cpop.emit(0x19, 0x44, 0x6B, 0x84, 0xF4, 0x0A)      # r4=0; mov.w r4, @0xFFF40A:16 (zeroes [C][V] caches!)
+    mm_cpop.jsr24("mm_draw_common")                       # r4l=0 -> no '*' cursor, L1 slot/route + L2 Depth/OFF!
+    mm_cpop.jmp24("POPUP_ARM")                            # auto-return cleanly without latching Play/Synth LED!
+    mm_cpop.mark("mm_fx_exit")                            # 14 B: exit FX menu LED if open (used by mm_select_btn!)
+    mm_cpop.emit(0x6A, 0x28, 0x00, 0x00, 0xB2, 0x8E)      # mov.b @0xB28E, r0l
+    mm_cpop.bcc8(0x47, "mfe_rts")
+    mm_cpop.jsr24("ORIG_BAF6")
+    mm_cpop.mark("mfe_rts")
+    mm_cpop.emit(0x54, 0x70)                              # rts
+
+    # 0b6. v1.6.0b mm_popup_ret (Dead16A06: 30 / 30 B; hooked at 0x080F6..0x080FF)
+    mm_pret = H8Asm(STAGE7B_MM_16A06_CAVE, 30, "S7b_16A06_PopupRet")
+    mm_pret.mark("mm_popup_ret")
+    mm_pret.emit(0x01, 0x00, 0x6B, 0x20, 0x00, 0x01, 0x90, 0xD8)  # er0 = @0x190D8
+    mm_pret.emit(0x7A, 0x20)                              # cmp.l #MM_DESC, er0
+    mm_pret.fixups.append((len(mm_pret.buf), "MM_DESC", 4))
+    mm_pret.emit(0, 0, 0, 0)
+    mm_pret.bcc8(0x47, "pr_mm")                           # inside Matrix -> return cleanly to Matrix!
+    mm_pret.emit(0x6A, 0x2E, 0x00, 0x01, 0xF2, 0x94)      # displaced 0x080F6: mov.b @0x1F294, r6l
+    mm_pret.jmp24("ORIG_D95C")                            # 100% stock MenuBtn return!
+    mm_pret.mark("pr_mm")
+    mm_pret.jmp24("mm_draw_menu")                         # redraw Matrix (Play/Synth LED blink stays armed!)
+
+    # 0b7. v1.6.0b Raw Note-On Velocity -> VX_VEL (0x13478..0x1348F, 24 B; restores stock 0x134B4 VX_ENV1_PEAK!)
+    #      + mm_page_btn (0x13490..0x134B3, 36 B cap: Bank/Page Up & Down cycles *SRC <-> *DST <-> *Depth)
+    mm_vel_pg = H8Asm(STAGE6_VEL_HOOK, 60, "S7b_VelFix_PageBtn")
+    mm_vel_pg.mark("s6_vel_send")                         # 24 B @ 0x13478
+    mm_vel_pg.bsr16("GET_VSTATE_ER3")                     # er3 = active voice_state
+    mm_vel_pg.emit(0x6E, 0x31, 0x00, 0x06)                # mov.b @(0x6, er3), r1h (raw MIDI vel 0..127)
+    mm_vel_pg.emit(0x18, 0x99, 0x0D, 0x19, 0x18, 0x11)    # r1l=0; e1=r1; r1h=0 -> er1 = vel << 24 (DSP $00..$7F0000)
+    mm_vel_pg.emit(0x79, 0x04, 0x00, 0x6E)                # mov.w #0x006E, r4 (VX_VEL = X:$006E + v*$64)
+    mm_vel_pg.bsr16("HI08_VOICE_WR")                      # write raw vel -> VX_VEL!
+    mm_vel_pg.bcc8(0x40, "NOTEON_ENV1_PK")                # bra.s 0x134B4 (stock VX_ENV1_PEAK patch[0x3D]!)
+    mm_vel_pg.mark("mm_page_btn")                         # 26 B @ 0x13490 (dispatched via MM_DESC+0x08; r6l=+1/-1)
+    mm_vel_pg.emit(0x6A, 0x08, 0xF4, 0x0D, 0x08, 0xE8)    # r0l = @0xFFF40D + r6l
+    mm_vel_pg.bcc8(0x4A, "mp_pos")                        # bpl mp_pos
+    mm_vel_pg.emit(0xF8, 0x02)                            # wrap <0 -> 2 (*Depth)
+    mm_vel_pg.bcc8(0x40, "mp_st")
+    mm_vel_pg.mark("mp_pos")
+    mm_vel_pg.emit(0xA8, 0x03)                            # cmp #3, r0l
+    mm_vel_pg.bcc8(0x45, "mp_st")                         # bcs mp_st
+    mm_vel_pg.emit(0xF8, 0x00)                            # wrap >=3 -> 0 (*SRC)
+    mm_vel_pg.mark("mp_st")
+    mm_vel_pg.emit(0x6A, 0x88, 0xF4, 0x0D)                # @0xFFF40D = r0l
+    mm_vel_pg.jmp24("mm_draw_menu")                       # redraw Matrix with updated '*' cursor!
 
     # 0c. S6b_Osc3Cave @ 0x12748 (622 B cap): MenuBtn 2 (Filter P2/P3) + MenuBtn 3 (LFO 3 P14/P15) + Relocated s6b_enc!
     s6b_ui = H8Asm(STAGE6B_OSC3_CAVE, 622, "S6b_Osc3Cave_Menu3")
@@ -3085,7 +3351,58 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.mark("STR_OD_TBL")
     s6b_ui.emit(*b"Tube\x00Hard\x00")                              # 10 B
     s6b_ui.mark("STR_DIGITAL")
-    s6b_ui.emit(*b"Digital\x00")                                   # 8 B (shared!)
+    s6b_ui.emit(*b"Digital\x00\x00")                               # 8 B (shared!) + 1 B even pad for mm_enc_turn!
+
+    # v1.6.0b Mod Matrix Data/Value Encoder Handler (MM_DESC+0x0A, r6l = signed delta; 110 B in Osc3Cave tail!)
+    s6b_ui.mark("mm_enc_turn")
+    s6b_ui.emit(0xF8, 0x01, 0x6A, 0xA8, 0x00, 0x01, 0xD3, 0x03)    # @0x1D303 = 1
+    s6b_ui.emit(0x0C, 0xEE)                                        # delta r6l == 0?
+    s6b_ui.bcc8(0x46, "me_go")
+    s6b_ui.emit(0x54, 0x70)                                        # rts
+    s6b_ui.mark("me_go")
+    s6b_ui.jsr24("mm_get_slot_ptrs")                               # er2=&cfg, er3=&dep (preserves r6l!)
+    s6b_ui.emit(0x6A, 0x08, 0xF4, 0x0D)                            # r0l = @0xFFF40D (mm_field: 0=SRC, 1=DST, 2=Depth)
+    s6b_ui.bcc8(0x46, "me_chk1")
+    # Field 0 (*SRC): wrap 0..7 in high nibble of @er2 (shift delta << 4 once -> saves 8 B!)
+    s6b_ui.emit(0x68, 0x21, 0x0C, 0xE9)                            # r1h = @er2; r1l = delta
+    s6b_ui.emit(0x10, 0x09, 0x10, 0x09, 0x10, 0x09, 0x10, 0x09)    # r1l = delta << 4
+    s6b_ui.emit(0x08, 0x19, 0xE9, 0x70)                            # r1l = (cfg + (delta<<4)) & 0x70
+    s6b_ui.emit(0xE1, 0x0F, 0x14, 0x91, 0x68, 0xA1)                # @er2 = (dst) | new_src_hi
+    s6b_ui.bcc8(0x40, "me_tx")
+    s6b_ui.mark("me_chk1")
+    s6b_ui.emit(0xA8, 0x01)                                        # Field 1 (*DST)?
+    s6b_ui.bcc8(0x46, "me_dep")
+    # Field 1 (*DST): wrap 0..9 in low nibble of @er2
+    s6b_ui.emit(0x68, 0x21, 0x0C, 0x19, 0xE9, 0x0F, 0x08, 0xE9)    # r1h=@er2; r1l=(dst)+delta
+    s6b_ui.bcc8(0x4A, "me_dp")                                     # bpl
+    s6b_ui.emit(0xF9, 0x09)                                        # <0 -> wrap to 9 (AMPD)
+    s6b_ui.bcc8(0x40, "me_dst")
+    s6b_ui.mark("me_dp")
+    s6b_ui.emit(0xA9, 0x0A)                                        # >= 10?
+    s6b_ui.bcc8(0x45, "me_dst")                                    # bcs (0..9 ok)
+    s6b_ui.emit(0xF9, 0x00)                                        # >=10 -> wrap to 0 (OFF)
+    s6b_ui.mark("me_dst")
+    s6b_ui.emit(0xE1, 0xF0, 0x14, 0x91, 0x68, 0xA1)                # @er2 = (src<<4) | new_dst
+    s6b_ui.bcc8(0x40, "me_tx")
+    # Field 2 (*Depth): sign-extend 7-bit -> 16-bit, add signed delta, clamp [-64..+63], store & 0x7F!
+    s6b_ui.mark("me_dep")
+    s6b_ui.emit(0x68, 0x39, 0x10, 0x09, 0x11, 0x89, 0x17, 0xD1)    # r1 = exts.w(s7(@er3))
+    s6b_ui.emit(0x17, 0xD6, 0x09, 0x61)                            # r6 = exts.w(delta); r1 += r6
+    s6b_ui.emit(0x79, 0x21, 0xFF, 0xC0)                            # cmp.w #-64, r1
+    s6b_ui.bcc8(0x4C, "me_hi")                                     # bge me_hi
+    s6b_ui.emit(0xF9, 0x40)                                        # clamp -64 (7-bit 0x40)
+    s6b_ui.bcc8(0x40, "me_ds")
+    s6b_ui.mark("me_hi")
+    s6b_ui.emit(0x79, 0x21, 0x00, 0x3F)                            # cmp.w #+63, r1
+    s6b_ui.bcc8(0x4F, "me_dm")                                     # ble me_dm
+    s6b_ui.emit(0xF9, 0x3F)                                        # clamp +63 (7-bit 0x3F)
+    s6b_ui.mark("me_dm")
+    s6b_ui.emit(0xE9, 0x7F)                                        # mask 7-bit MIDI-safe!
+    s6b_ui.mark("me_ds")
+    s6b_ui.emit(0x68, 0xB9)                                        # @er3 = new_dep
+    s6b_ui.mark("me_tx")
+    s6b_ui.bsr16("s6_lfo3_send")                                   # stream Mod Matrix HI08!
+    s6b_ui.bcc16(0x00, "mm_draw_menu")                             # redraw Matrix!
 
     # 1. Env3 skip + Env 1 PADR caller @ 0x12D6A (16 / 16 B)
     env3_skip = H8Asm(STAGE6_ENV3_SKIP_ADDR, 16, "S6_Env3Skip")
@@ -3159,7 +3476,38 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6_e2c.emit(0x52, 0x21, 0x52, 0x20, 0x0D, 0x80)       # mulxu r2,er1; mulxu r2,er0; r0=e0
     s6_e2c.emit(0x19, 0x88, 0x0A, 0x81, 0x10, 0x31, 0x54, 0x70)  # e0=0; er1+=er0; shll.l er1; rts
     s6_e2c.mark("STR_L3_UNIP")
-    s6_e2c.emit(*b"LFO 3 Unipolar\x00")                   # 15 B
+    s6_e2c.emit(*b"LFO 3 Unipolar\x00\x00")               # 15 B + 1 B even pad for mm_select_btn!
+
+    # v1.6.0b Select Button Hook (0x0B51A, cid 0x87; 94 B cap in S6_Env2Cave tail!)
+    # Synth Mode (@0x1D288==0x29): enter Matrix + blink Play/Synth LED, or cycle M1->M2->M3->M1!
+    s6_e2c.mark("mm_select_btn")
+    s6_e2c.emit(0x6A, 0x28, 0x00, 0x01, 0xD2, 0x88, 0xA8, 0x29)    # Synth Mode?
+    s6_e2c.bcc8(0x47, "ms_syn")
+    s6_e2c.jmp24("ORIG_7278")                                      # non-Synth -> 100% stock!
+    s6_e2c.mark("ms_syn")
+    s6_e2c.emit(0x01, 0x00, 0x6B, 0x20, 0x00, 0x01, 0x90, 0xD8)    # er0 = @0x190D8
+    s6_e2c.emit(0x7A, 0x20)                                        # cmp.l #MM_DESC, er0
+    s6_e2c.fixups.append((len(s6_e2c.buf), "MM_DESC", 4))
+    s6_e2c.emit(0, 0, 0, 0)
+    s6_e2c.bcc8(0x46, "ms_enter")                                  # outside Matrix -> enter!
+    # Already inside Matrix: cycle mm_slot 0 -> 1 -> 2 -> 0 & redraw!
+    s6_e2c.emit(0x6A, 0x08, 0xF4, 0x0C, 0x0A, 0x08, 0xA8, 0x03)    # r0l = @0xFFF40C + 1; cmp #3
+    s6_e2c.bcc8(0x45, "ms_sok")
+    s6_e2c.emit(0xF8, 0x00)
+    s6_e2c.mark("ms_sok")
+    s6_e2c.emit(0x6A, 0x88, 0xF4, 0x0C)                            # @0xFFF40C = r0l
+    s6_e2c.bcc16(0x00, "mm_draw_menu")
+    # Enter Matrix from outside: exit FX menu LED if open, latch @0x1F292 + save @0x1D28C, install MM_DESC + blink!
+    s6_e2c.mark("ms_enter")
+    s6_e2c.jsr24("mm_fx_exit")                                     # cleanly exit FX menu LED if open!
+    s6_e2c.jsr24("ORIG_4836")                                      # clear @0x1D2D5 popup timer!
+    s6_e2c.emit(0x6A, 0x28, 0x00, 0x01, 0xF2, 0x92)                # already in MenuBtn mode?
+    s6_e2c.bcc8(0x46, "ms_mset")
+    s6_e2c.emit(0x01, 0x00, 0x6B, 0x21, 0x00, 0x01, 0xD2, 0x8C)    # save @0x1D28C -> @0x1F29C for 0x0D986 exit!
+    s6_e2c.emit(0x01, 0x00, 0x6B, 0xA1, 0x00, 0x01, 0xF2, 0x9C)
+    s6_e2c.emit(0xF8, 0x01, 0x6A, 0xA8, 0x00, 0x01, 0xF2, 0x92)    # @0x1F292 = 1
+    s6_e2c.mark("ms_mset")
+    s6_e2c.jmp24("mm_sel_install")                                 # tail-call S5_ChorMega tail (install MM_DESC + blink!)
 
     # 6. Stock LFO 1/2 rate hook @ 0x1304C (8 B) + S6_RatePkt @ 0x13054 (52 B): s6_lfo_sel (42 / 52 B, +10 B spare!)
     rate_call = H8Asm(STAGE6_RATE_CALL_ADDR, 8, "S6_RateCall")
@@ -3298,6 +3646,15 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
         osc3_entry,
         s6b_send,
         s7_ft_str,
+        mm_revp1,
+        mm_revp1b,
+        mm_09ba6,
+        mm_09ec2,
+        mm_ctrl,
+        mm_sinst,
+        mm_cpop,
+        mm_pret,
+        mm_vel_pg,
         s6b_ui,
         env3_skip,
         s6_env3,
@@ -3339,11 +3696,41 @@ def apply_stage6_lfo3(rom: bytearray, stage2_syms: dict[str, int]) -> dict[str, 
     assert bytes(rom[STAGE6_OSC3_ENTRY : STAGE6_OSC3_ENTRY + 8]) == bytes.fromhex(
         "7860 6A21 0000 0082"
     ), "Unexpected stock bytes at Osc 3 body entry 0x12740"
-    assert bytes(rom[STAGE6_ENV3_PEAK_SKIP : STAGE6_ENV3_PEAK_SKIP + 4]) == bytes.fromhex("7904 006E"), (
-        "Unexpected stock bytes at Note-On VX_ENV3_PEAK 0x134AC"
+    assert bytes(rom[STAGE6_VEL_HOOK : STAGE6_VEL_HOOK + 8]) == bytes.fromhex("5C00 1410 7830 6A29"), (
+        "Unexpected stock bytes at Note-On VX_ENV3_PEAK 0x13478"
     )
-    assert bytes(rom[0x134E8:0x134EC]) == bytes.fromhex("7904 0071"), (
-        "Unexpected stock bytes at Note-On VX_ENV1_PEAK 0x134E8"
+    assert bytes(rom[0x134B4:0x134B8]) == bytes.fromhex("5C00 13D4"), (
+        "Unexpected stock bytes at Note-On VX_ENV1_PEAK 0x134B4"
+    )
+    assert bytes(rom[STAGE7B_MM_SEL_PTR : STAGE7B_MM_SEL_PTR + 4]) == bytes.fromhex("0000 7278"), (
+        "Unexpected stock Select btn ptr at 0x0B51A"
+    )
+    assert bytes(rom[STAGE7B_MM_CTRL_PTR : STAGE7B_MM_CTRL_PTR + 4]) == bytes.fromhex("0000 7F98"), (
+        "Unexpected stock Control knob ptr at 0x0B60A"
+    )
+    assert bytes(rom[STAGE7B_MM_POPUP_HOOK : STAGE7B_MM_POPUP_HOOK + 10]) == bytes.fromhex("6A2E 0001 F294 5A00 D95C"), (
+        "Unexpected stock POPUP_ARM menu return at 0x080F6"
+    )
+    assert bytes(rom[STAGE7B_MM_REVP1_CAVE : STAGE7B_MM_REVP1_CAVE + 8]) == b"Rev Type", (
+        "Unexpected stock bytes in unlinked Reverb_P1 cave 0x0A6AE"
+    )
+    assert bytes(rom[STAGE7B_MM_REVP1B_CV : STAGE7B_MM_REVP1B_CV + 8]) == bytes.fromhex("7A06 0000 A6D8 5800"), (
+        "Unexpected stock bytes in unlinked Reverb_P1 part B cave 0x0A6EE"
+    )
+    assert bytes(rom[STAGE7B_MM_09BA6_CAVE : STAGE7B_MM_09BA6_CAVE + 8]) == bytes.fromhex("6DF6 0C0E 5C00 FEB0"), (
+        "Unexpected stock bytes in dead 0x09BA6 cave"
+    )
+    assert bytes(rom[STAGE7B_MM_09EC2_CAVE : STAGE7B_MM_09EC2_CAVE + 8]) == bytes.fromhex("0100 6DF0 0100 6DF6"), (
+        "Unexpected stock bytes in dead 0x09EC2 cave"
+    )
+    assert bytes(rom[STAGE7B_MM_087A2_CAVE : STAGE7B_MM_087A2_CAVE + 8]) == bytes.fromhex("FEF0 5C00 FCEC FE7F"), (
+        "Unexpected stock bytes in dead 0x087A2 cave"
+    )
+    assert bytes(rom[STAGE7B_MM_15EDA_CAVE : STAGE7B_MM_15EDA_CAVE + 8]) == bytes.fromhex("5C00 0880 7800 6A25"), (
+        "Unexpected stock bytes in dead 0x15EDA cave"
+    )
+    assert bytes(rom[STAGE7B_MM_16A06_CAVE : STAGE7B_MM_16A06_CAVE + 8]) == bytes.fromhex("0100 6DF0 0100 6DF1"), (
+        "Unexpected stock bytes in dead 0x16A06 cave"
     )
     assert rom[STAGE6B_MB2_CNT_ADDR] == 0x02, "Unexpected stock MenuBtn 2 (Filter) page count at 0x0D85E"
     assert rom[STAGE6B_MB3_CNT_ADDR] == 0x0E, "Unexpected stock MenuBtn 3 page count at 0x0D85F"
@@ -3413,8 +3800,7 @@ def apply_stage6_lfo3(rom: bytearray, stage2_syms: dict[str, int]) -> dict[str, 
         rom[unstr_off + 1] = 0x40
     #    - 0x122BE..0x122BF: shift count r0h = r3l (osc_idx 0/1/2)
     rom[0x122BE:0x122C0] = bytes.fromhex("0CB0")
-    #    - 0x134AC..0x134AF: bra 0x134E8 (skip bypassed Note-On VX_ENV3_PEAK, freeing 0x134B0..0x134E7 = 56 B!)
-    rom[STAGE6_ENV3_PEAK_SKIP : STAGE6_ENV3_PEAK_SKIP + 4] = bytes.fromhex("5800 0038")
+    #    - (0x134B4..0x134EF stock VX_ENV1_PEAK restored; 0x13478..0x134B3 overwritten by S7b_VelFix_PageBtn below!)
 
     # 3. Patch 0x12FEE & Note-On tail 0x12208 -> bra lfo12_driver (0x13156)
     drv_disp = s6_syms["lfo12_driver"] - (STAGE6_LFO1_ENTRY + 4)
@@ -3454,6 +3840,13 @@ def apply_stage6_lfo3(rom: bytearray, stage2_syms: dict[str, int]) -> dict[str, 
     rom[STAGE7_FT_STR_PTR : STAGE7_FT_STR_PTR + 2] = s6_syms["s7_filt_type_str"].to_bytes(2, "big")
     flp_addr = stage2_syms["flp"]
     rom[flp_addr : flp_addr + 4] = bytes([0x5A]) + s6_syms["s7_filt_notch"].to_bytes(3, "big")
+
+    # 8. v1.6.0b 3-Slot Mod Matrix front-panel hooks (Select 0x0B51A, Control 0x0B60A, PopupRet 0x080F6)
+    rom[STAGE7B_MM_SEL_PTR : STAGE7B_MM_SEL_PTR + 4] = s6_syms["mm_select_btn"].to_bytes(4, "big")
+    rom[STAGE7B_MM_CTRL_PTR : STAGE7B_MM_CTRL_PTR + 4] = s6_syms["mm_control_knob"].to_bytes(4, "big")
+    rom[STAGE7B_MM_POPUP_HOOK : STAGE7B_MM_POPUP_HOOK + 10] = (
+        bytes([0x5A]) + s6_syms["mm_popup_ret"].to_bytes(3, "big") + bytes(6)
+    )
 
     summary = ", ".join(f"{n}@0x{b:05X}[{len(p)}/{l}B]" for n, (b, l, p) in caves.items())
     print(
