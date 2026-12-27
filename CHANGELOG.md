@@ -5,6 +5,36 @@ Per [`docs/RULES.md`](docs/RULES.md), `CHANGELOG.md` is updated **only on hardwa
 
 ---
 
+## [1.6.3] — 2026-12-27 (Hardware-Verified)
+
+Major synthesis, modulation, and front-panel workflow milestone consolidating all hardware-verified upgrades since `v1.5.2` (internal `dev` stages `v1.6.0a`–`v1.6.3`): **3-Slot Modulation Matrix**, **Filter Model / Overdrive / 12 dB Notch**, **Noise LFO & Noise Env 2**, **redesigned intense Wavetables**, **LFO 3 `OFF` panel override**, and **Amp Env Velocity fix**.  
+**Build footprint:** `3,659 / 3,660` P-words (`100.0%`, `1`w Main Tail free, `0` undecoded Ghidra DSP words, `0` `lra` instructions), **26** safe in-place LCD overrides, **`142 B`** remaining H8S cave reserve (`44 B < 0x10000` + `98 B >= 0x10000`, `0` undecoded Ghidra H8S instructions, [`docs/CAVES.md`](docs/CAVES.md)), `CGRAM 0x07` free, permanent Bootloader Guardrail (`0x00000..0x03FFF`) **PASS**, SysEx flash tag `RCVE 1.6.03` (`00 0e 03 00 00`), Global screen `XStation XOS` / `1.6.3`, Grand Checksum `0x039968EE3`.
+
+### Added
+- **3-Slot Modulation Matrix (`fs/16` Control Rate, `voice_ctrl.inc`, `defs.inc`, `build_and_pack.py`):**
+  - **8 Sources:** `LFO1`, `LFO2`, raw pre-depth `LFO3` (outputs full scale even when LFO 3 panel Depth is `0` or Dest is `OFF`), `ENV1`, `ENV2`, raw Note-On `VELO` (`VX_VEL` @ `X:$006E + v*$64`), `AFTT` (Aftertouch), and `MODW` (Mod Wheel).
+  - **11 Destinations:** `0:OFF`, `1:CUT` (Filter Cutoff), `2:RES` (Filter Resonance), `3:DRV` (Filter Overdrive), `4:CHAR` (Osc Character across Osc 1–3), `5:PITC` (All-Osc Pitch), `6:AMPR` (Amp Env 1 Release), `7:L1RT` (LFO 1 Rate), `8:L2RT` (LFO 2 Rate), `9:LFAM` (LFO 1+2 Amount), and `10:AMPD` (Amp Env 1 Decay).
+  - **Full-Range Exponential Scaling:** Independent `L1RT`/`L2RT` exponential rate modulation (`2^(11*mod)`, `±5.4` oct @ bipolar LFO `±0.5`, sweeping knob `64 → 127` max without stalling at `0 Hz`) and independent `AMPD`/`AMPR` exponential time modulation (`-1.5*mod` in 56-bit `log2` space, spanning the full `10.37`-octave `0..127` slider curve cleanly clamped `[$140000, $670000]` while leaving Env 1 Attack and Env 2 untouched).
+  - **Synth-Mode Lower-Right Front-Panel UI (100% stock pass-through when `@0x1D288 != 0x29`):**
+    - **`Select` button:** Enters Mod Matrix + blinks Play/Synth LED (press `Play/Synth` to exit cleanly); while inside Matrix, cycles **`M1 → M2 → M3 → M1`**.
+    - **`Bank/Page Up & Down`:** Moves the `*` cursor across **`*SRC` ↔ `*DST` ↔ `*Depth`**.
+    - **`Data/Value` knob:** Edits the active field (bipolar Depth `-64..+63`, displaying **`Depth: OFF`** at `0`).
+    - **`Control` knob (Always-Active Live Quick-Depth):** Adjusts bipolar Depth of the active slot both inside the Matrix (without moving the `*` cursor) and live from Idle as a clean temporary popup (`LCD_CLR_L2` zero bleed, `[C][V]` telemetry cache invalidation, clean auto-return without latching the Play/Synth menu LED); normal Synth knob turns while inside Matrix show their live CGRAM popup and auto-return cleanly to the Matrix (`mm_popup_ret`).
+  - **Native Flash Save/Recall & HI08 Fast-Skip:** Persisted in 6 verified-clean 7-bit SysEx-safe patch bytes (`0x7C/0x8B`, `0xD0/0x47`, `0x5F/0x60`, defaulting to `0x00` = `OFF` on all legacy presets), streamed to bypassed Part 1 Reverb X-RAM (`X_MM_ANY` @ `X:$050D`, `X_MM_SLOTS` @ `X:$050E..$0516`) with `X_MM_ANY == 0` fast-skip.
+- **LFO 3 Panel Destination Override (`Dest = 7: OFF`, `voice_ctrl.inc`, `build_and_pack.py`):**
+  - Added `Dest = 7` (**`OFF`**) to the LFO 3 Dest button cycle (`0..7 → 0`, saved in `patch[0xB4]`), silencing all 7 front-panel LFO 3 destinations even when `X_LFO3_DEPTH = 127` while `LFO3` continues driving the Mod Matrix at full scale.
+- **Synth Core Polish (`v1.6.0a`, `osc_engine.inc`, `filter_zdf.inc`, `voice_ctrl.inc`, `build_and_pack.py`, `lcd_overrides.json`):**
+  - **Noise LFO Waveform (Shape 31 `NOISE`):** Upgraded LFO Shape 31 (`PATTERN9` → **`NOISE`**) to a true per-block (`fs/16`) 24-bit LFSR random source across LFO 1, LFO 2, and LFO 3.
+  - **Colored Noise Oscillator Env 2 Modulation & Wider Sweep (`Waves 5..7`):** Wired front-panel Osc Mod Env Depth (`VX_Ox_P_ENV2`) to modulate Colored Noise cutoff and expanded the cutoff sweep to **~5.5 octaves**.
+  - **Filter Menu Virtual Pages 3 & 4 (`MenuBtn 2`) + `12 dB Notch` (`Type 3`):** Extended `MenuBtn 2` (`0x0D85E`: `2 → 4` pages with `3 ↔ 0` wrap-around) with Page 3 **`Filter Model`** (`Analog` / `Digital`) and Page 4 **`Overdrive Type`** (`Tube` / `Hard` / `Digital` wrap), stored in `patch[0xB2]` → `X_FILT_CHAR` (`X:$0509`). Extended Synth-Mode Filter Type button (`0x073B2`) to `0..3` adding **`12 dB Notch`** (`"NOTCH    "`) with a live procedural **10×8 V-dip** CGRAM glyph narrowing with resonance.
+  - **Redesigned Intense Wavetables (`Waves 12..16`) + Auto-Generated 10×8 CGRAM Glyphs:** Re-authored the 5 external-SRAM morphing spectral wavetables (`WT:SYNC`, `WT:GROWL`, `WT:METAL`, `WT:MONST`, `WT:ACID`) with an intense harmonic post-pass and matching auto-generated 10×8 Osc Character CGRAM glyphs.
+
+### Fixed
+- **Amp Env Velocity (`VX_ENV1_PEAK`) Regression (`scripts/build_and_pack.py`, `src/inc/defs.inc`):**
+  - Restored stock `0x134B4..0x134EF` (`VX_ENV1_PEAK` velocity scaling, which had been skipped in `v1.5.2`) and placed compact `s6_vel_send` at `0x13478..0x1348F` to stream raw Note-On velocity to `VX_VEL` (`X:$006E + v*$64`) while preserving 100% stock Amp Env Velocity sensitivity.
+
+---
+
 ## [1.5.2] — 2026-12-26 (Hardware-Verified)
 
 Major DSP56367 P-RAM compaction, cycle-budget optimization, H8S/2320 ROM cave reclamation, audio edge-case fixes, and unified ROM builder release.  

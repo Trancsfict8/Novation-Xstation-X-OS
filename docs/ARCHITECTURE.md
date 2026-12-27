@@ -96,24 +96,23 @@ All 17 waveforms (`0..16`) execute as branchless `DO #$10` block kernels via an 
   - `1` **Triangle:** PolyBLAMP **Phase-Tilt** Triangle morphing toward asymmetric saw-like slope (`PW=63` `H2-H1 = -12.6 dB`).
   - `2` **Saw:** PolyBLEP Clean Digisaw (5-cycle `1/inc` via `Y:$0800`) with **Parabolic Bend** morph (`H1` boost `+1.19 dB`, zero clipping).
   - `3` **PWM:** Dual-edge PolyBLEP Variable Pulse Width (`5%..95%`).
-- **Colored Noise (`4..7`):** 24-bit Galois LFSR (`$E10000`) with White / HP / BP / HBP modes.
+- **Colored Noise (`4..7`):** 24-bit Galois LFSR (`$E10000`) with White / HP / BP / HBP modes, expanded ~5.5-octave cutoff sweep, and front-panel Osc Mod Env Depth (`VX_Ox_P_ENV2`) cutoff modulation (`Waves 5..7`).
 - **JP-8000 7-Saw Supersaw (`8`, `SSAW7`, Osc 1 & 2):** Loop-inverted nested `DO #$07` over pipelined 6-cycle `DO #$0F` mipmap inner loop and 4-cycle `DO #$10` `< 187.5 Hz` naive-saw bypass (`X_SS_PH_BASE = $2210..$228F`), restoring all 7 asymmetric JP-8000 detune ratios, concave detune curve (`0.20*u + 0.80*u^8`), fixed equal high-mix law, non-uniform quadratic phase stagger (`+1.34 dB` stacked unison), and in-place fundamental HPF.
-- **Virus TI-Style Fat Saw (`9`), West-Coast Wavefolder (`10`), Thru-Zero Linear FM (`11`), & 5 Morphing Spectral Wavetables (`12..16`):** Flat-Top (Top-20%) 8-band mipmaps with `< 187.5 Hz` naive bypass (`< 0.18 dB` crossover seam), plus sub-sample Hard Sync (`Osc 2 → Osc 1`), Ring Mod (`Osc 1 × Osc 2`), `Osc 2 → Osc 3` TZFM, and stock-matched Start Phase reset.
+- **Virus TI-Style Fat Saw (`9`), West-Coast Wavefolder (`10`), Thru-Zero Linear FM (`11`), & 5 Intense Morphing Spectral Wavetables (`12..16`: `WT:SYNC`, `WT:GROWL`, `WT:METAL`, `WT:MONST`, `WT:ACID`):** Flat-Top (Top-20%) 8-band mipmaps with `< 187.5 Hz` naive bypass (`< 0.18 dB` crossover seam) + harmonic post-pass, sub-sample Hard Sync (`Osc 2 → Osc 1`), Ring Mod (`Osc 1 × Osc 2`), `Osc 2 → Osc 3` TZFM, and stock-matched Start Phase reset.
 
 ---
 
-## 5. Analog RC Envelopes, ZDF Filter & Global LFO 3 (`src/inc/voice_ctrl.inc`, `src/inc/filter_zdf.inc`)
+## 5. Analog RC Envelopes, ZDF Filter, Global LFO 3 & 3-Slot Mod Matrix (`src/inc/voice_ctrl.inc`, `src/inc/filter_zdf.inc`)
 
 - **Analog RC-Charge / Exponential Envelopes (Env 1 & Env 2):**
-  - **Attack:** Authentic RC charging curve targeting an overshoot rail (`1.33 ms` click-free instant minimum, `227 ms` @ 12 o'clock, `8.06 s` max, smooth velocity scaling) with click-free retrigger/voice-steal pickup.
-  - **Decay & Release:** Musical power-law exponential curves (`6.3 ms` min, `251 ms` @ 12 o'clock, `8.84 s` max) with anti-stall minimum step floor for clean Sustain-Up tracking and exact zero-reaching Release.
+  - **Attack:** Authentic RC charging curve targeting an overshoot rail (`1.33 ms` click-free instant minimum, `227 ms` @ 12 o'clock, `8.06 s` max, full Amp Env Velocity via `VX_ENV1_PEAK`) with click-free retrigger/voice-steal pickup.
+  - **Decay & Release:** Musical power-law exponential curves (`6.3 ms` min, `251 ms` @ 12 o'clock, `8.84 s` max) with anti-stall minimum step floor for clean Sustain-Up tracking, exact zero-reaching Release, and independent Mod Matrix exponential modulation (`AMPD` / `AMPR`, full `0..127` sweep clamped `[$140000, $670000]`).
 - **ZDF Nonlinear Filter (`filter_zdf.inc`):**
-  - **24 dB Roland/Prophet 4-Pole ZDF Ladder (LP/BP/HP):** Exact `(1 - G) * S` TPT feedback with Q21 headroom, block-hoisted `inv_den` via `Y:$0800`, conditional linear / single-point unity cubic overdrive (`fz_sat` in IVT Pocket 1).
-  - **12 dB Cytomic TPT SVF (LP/BP/HP):** Shifted `g + 2R` Q23 headroom + HF resonance taming above `~12 kHz` up to **`~19.8 kHz`** with zero limit cycles.
-  - **Wide-Open LP Bypass:** When `Type == LP`, effective cutoff = max (`127`), `Res == 0`, `Overdrive == 0`, sets `VS_FILT_MODE` bit 4 for immediate `rts` pass-through (displays **`OPEN`**, saves `-29.2%` CPU).
-- **LFO 1, LFO 2, Global LFO 3 (`X:$0500..$0508`) & Pan Spread (`X:$0519`):**
-  - LFO 1 & 2 support all 32 shapes (Shape 5 = C1 smoothstep **`SMTH RAND`**), Delay/Fade-In/Gate-Delay/Mode, and Mixer Level Mods.
-  - **Global LFO 3** reuses the shared `vc_lfo_step` kernel in bypassed Part 1 Reverb X-RAM (`X:$0500..$0508`: Wave, Init Phase `phase << 17`, Rate, Sync, Unipolar Mode `$400000`, Delay, Depth, Dest `0..6`), driving 7 destinations: `0` **Flt Cut**, `1` **Flt Res**, `2` **Flt Env**, `3` **Dist Drv**, `4` **Entropy** (4-target coupled analog pitch/cutoff/PW/level drift macro), `5` **Amp Trem** (symmetric unclipped stereo amplitude modulation), and `6` **LFO1+2FM** (cross-FM of LFO 1 & 2 rates).
+  - **24 dB Roland/Prophet 4-Pole ZDF Ladder (LP/BP/HP)** & **12 dB Cytomic TPT SVF (LP/BP/HP/Notch):** Exact `(1 - G) * S` TPT feedback with Q21 headroom, block-hoisted `inv_den` via `Y:$0800`, selectable **`Analog`/`Digital` Filter Model** & **`Tube`/`Hard`/`Digital` wrap Overdrive** (`X_FILT_CHAR` @ `X:$0509`, `MenuBtn 2` P3/P4), HF resonance taming up to **`~19.8 kHz`** with zero limit cycles, and **Wide-Open LP Bypass** (`OPEN`, `-29.2%` CPU).
+- **LFO 1, LFO 2, Global LFO 3 (`X:$0500..$0508`), 3-Slot Mod Matrix (`X:$050D..$0516`) & Pan Spread (`X:$0519`):**
+  - LFO 1 & 2 support all 32 shapes (Shape 5 = C1 smoothstep **`SMTH RAND`**, Shape 31 = `fs/16` **`NOISE`**), Delay/Fade-In/Gate-Delay/Mode, and Mixer Level Mods.
+  - **Global LFO 3** reuses `vc_lfo_step` in bypassed Part 1 Reverb X-RAM (`X:$0500..$0508`), driving 7 destinations (`Flt Cut`, `Flt Res`, `Flt Env`, `Dist Drv`, `Entropy`, `Amp Trem`, `LFO1+2FM`) plus **`Dest 7 = OFF`** (silences panel routing while keeping raw `Y_MM_LFO3` active for the Mod Matrix).
+  - **3-Slot Modulation Matrix (`fs/16`):** 8 Sources (`LFO1`, `LFO2`, raw `LFO3`, `ENV1`, `ENV2`, `VELO`, `AFTT`, `MODW`) → 11 Destinations (`OFF`, `CUT`, `RES`, `DRV`, `CHAR`, `PITC`, `AMPR`, `L1RT`, `L2RT`, `LFAM`, `AMPD`) via zero-page destination bus `Y:$0000..$000A` and `X_VSTATE+$26..$2A`, with `X_MM_ANY == 0` fast-skip and full-range exponential scaling on `L1RT`/`L2RT`/`AMPR`/`AMPD`.
   - **Simultaneous Pan Spread & Stock Pan Mod LFO:** Dedicated `X_PAN_SPREAD` (`X:$0519`, EQ Page 2, Init `0`) spreads alternating voices L/R continuously while stock Pan Mod LFO (`X:$051A..$051D`) runs simultaneously on top of it.
 
 ---
