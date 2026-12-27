@@ -394,10 +394,11 @@ VS_FS2_PH0      equ     $22         ; Osc 2 Virus FatSaw phase A ($22) & phase B
 VS_FS2_PH1      equ     $23
 VS_FS3_PH0      equ     $24         ; Osc 3 Virus FatSaw phase A ($24) & phase B ($25)
 VS_FS3_PH1      equ     $25
-VS_MM_LFOR      equ     $26         ; v1.6.0b Mod Matrix per-voice LFO 1+2 Rate mod (1-block latency)
-VS_MM_LFOA      equ     $27         ; v1.6.0b Mod Matrix per-voice LFO 1+2 Amount mod (1-block latency)
-VS_MM_DR        equ     $28         ; v1.6.0b Mod Matrix per-voice Amp Env 1 Decay/Release mod (1-block latency)
-; +$29..+$2D (5 words/voice) free inside X_VSTATE (SSAW7 phases moved to X_SS_PH_BASE!)
+VS_MM_LFO1R     equ     $26         ; v1.6.1 Mod Matrix per-voice LFO 1 Rate mod (1-block latency)
+VS_MM_LFO2R     equ     $27         ; v1.6.1 Mod Matrix per-voice LFO 2 Rate mod (1-block latency)
+VS_MM_LFOA      equ     $28         ; v1.6.1 Mod Matrix per-voice LFO 1+2 Amount mod (1-block latency)
+VS_MM_DR        equ     $29         ; v1.6.1 Mod Matrix per-voice Amp Env 1 Decay/Release mod (1-block latency)
+; +$2A..+$2D (4 words/voice) free inside X_VSTATE (SSAW7 phases moved to X_SS_PH_BASE!)
 VS_AMP_R_CUR    equ     $2e         ; Right-ch smoothed voice amplitude (VS_AMP_CUR = Left)
 VS_AMP_R_STEP   equ     $2f         ; Right-ch 16-sample amplitude ramp step
 VS_NOISE_Z2     equ     $30         ; Colored noise 2nd-pole state z2
@@ -438,8 +439,8 @@ Y_SS_INC_BASE   equ     $0400
 Y_SS_INC_STRIDE equ     $0010
 Y_FILT_BASE_SM  equ     $0480       ; Per-voice smoothed VX_FILT_CUTOFF (8 words: Y:$0480..$0487)
 
-; v1.6.0b Zero-Page Mod Matrix Destination Bus (Y:$0000..$0009 — verified 0 H8S/DSP hits in Y:$0000..$000F!)
-; Enables 1-word / 1-cycle short-address `y:<Y_MM_...` taps across all 10 destinations!
+; v1.6.1 Zero-Page Mod Matrix Destination Bus (Y:$0000..$000A — verified 0 H8S/DSP hits in Y:$0000..$000F!)
+; Enables 1-word / 1-cycle short-address `y:<Y_MM_...` taps across all 11 destinations!
 Y_MM_DST        equ     $0000       ; Dest 0: Off (dummy sink)
 Y_MM_CUT        equ     $0001       ; Dest 1: Filter Cutoff
 Y_MM_RES        equ     $0002       ; Dest 2: Filter Resonance
@@ -447,9 +448,10 @@ Y_MM_DRV        equ     $0003       ; Dest 3: Filter Overdrive
 Y_MM_PW         equ     $0004       ; Dest 4: Osc Character (OSC_PW across Osc 1-3)
 Y_MM_PITCH      equ     $0005       ; Dest 5: All-Osc Pitch (±2 oct Env/Vel/MW, ±1 oct LFO)
 Y_MM_DETUNE     equ     $0006       ; Dest 6: Unison / Opposing Detune (Osc 1 +Δ, Osc 2 -Δ, Osc 3 0)
-Y_MM_LFORATE    equ     $0007       ; Dest 7: Combined LFO 1+2 Rate
-Y_MM_LFOAMT     equ     $0008       ; Dest 8: Combined LFO 1+2 Amount
-Y_MM_DR         equ     $0009       ; Dest 9: Amp Env 1 Decay / Release
+Y_MM_LFO1R      equ     $0007       ; Dest 7: LFO 1 Rate (exponential ±5.4 oct @ LFO ±0.5)
+Y_MM_LFO2R      equ     $0008       ; Dest 8: LFO 2 Rate (exponential ±5.4 oct @ LFO ±0.5)
+Y_MM_LFOAMT     equ     $0009       ; Dest 9: Combined LFO 1+2 Amount
+Y_MM_DR         equ     $000a       ; Dest 10: Amp Env 1 Decay / Release
 
 ; Clean-room zero-page hot scratch (Y:$0010 .. Y:$002A — verified untouched by H8S!)
 ; Enables 1-word / 1-cycle short-address moves (`y:<...`) across all ISR & block loops!

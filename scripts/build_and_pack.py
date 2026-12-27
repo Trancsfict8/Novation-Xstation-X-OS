@@ -2699,6 +2699,7 @@ STAGE7B_MM_REVP1B_CV  = 0x0A6EE   # 10 B (<0x10000, unlinked Reverb_P1 B): STR_M
 STAGE7B_MM_09BA6_CAVE = 0x09BA6   # 36 B (<0x10000, Dead09BA6): mm_get_slot_ptrs (36/36 B)
 STAGE7B_MM_09EC2_CAVE = 0x09EC2   # 54 B (<0x10000, Dead09EC2): MM_SRC_NAMES (32B) + mm_put_star (20B)
 STAGE7B_MM_087A2_CAVE = 0x087A2   # 52 B (<0x10000, Dead087A2): mm_control_knob entry & in-Matrix fast path
+STAGE7B_MM_04FB0_CAVE = 0x04FB0   # 12 B (<0x10000, Dead04FB0): STR_NOTCH ("NOTCH    \0", 10 B)
 STAGE7B_MM_CHORT_CAVE = 0x0A860   # 38 B (<0x10000, S5_ChorMega tail): mm_sel_install (install MM_DESC + blink LED)
 STAGE7B_MM_15EDA_CAVE = 0x15EDA   # 32 B (>=0x10000, Dead15EDA): mm_ctrl_popup (live Idle Quick-Depth popup)
 STAGE7B_MM_16A06_CAVE = 0x16A06   # 30 B (>=0x10000, Dead16A06): mm_popup_ret (0x080F6 normal-knob auto-return)
@@ -2739,7 +2740,8 @@ STAGE6_STRINGS_BLOB = (
     b"Entropy\x00"           # +82 (Dest 4, 8 B)
     b"Amp Trem\x00"          # +90 (Dest 5, 9 B)
     b"LFO1+2FM\x00"          # +99 (Dest 6, 9 B)
-)  # Total = 108 B (even!)
+    b"OFF\x00"               # +108 (Dest 7, 4 B — silences panel Dest while LFO3 drives Mod Matrix!)
+)  # Total = 112 B (even!)
 
 
 def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tuple[int, int, bytes]], dict[str, int]]:
@@ -2871,10 +2873,10 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_send.emit(0x0C, 0x19, 0x10, 0x09, 0x0D, 0x19, 0x18, 0x11)  # r1l=v<<1; e1=r1; r1h=0 -> $000000..$7FFE00
     s6b_send.emit(0x79, 0x04, 0x05, 0x07)                 # r4 = 0x0507
     s6b_send.bsr16("HI08_WR_X")
-    # Dest -> X:$0508 (patch[0xB4] @ 0x1862A; r4 already == 0x0508, auto-inc -> 0x0509!)
-    s6b_send.emit(0x1A, 0x91, 0x6A, 0x21, 0x00, 0x01, 0x86, 0x2A, 0xA1, 0x06)  # er1=0; r1h=patch[0xB4]; cmp #6
+    # Dest -> X:$0508 (patch[0xB4] @ 0x1862A; 0..7 where 7=OFF; r4 already == 0x0508, auto-inc -> 0x0509!)
+    s6b_send.emit(0x1A, 0x91, 0x6A, 0x21, 0x00, 0x01, 0x86, 0x2A, 0xA1, 0x07)  # er1=0; r1h=patch[0xB4]; cmp #7
     s6b_send.bcc8(0x43, "l3d_ok")
-    s6b_send.emit(0x18, 0x11)                             # clamp >6 -> 0
+    s6b_send.emit(0x18, 0x11)                             # clamp >7 -> 0
     s6b_send.mark("l3d_ok")
     s6b_send.bsr16("HI08_WR_X")
     # v1.6.0a Filter Character -> X:$0509 (patch[0xB2] & 0x07 @ 0x18628; r4 already == 0x0509!)
@@ -2946,10 +2948,10 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_send.emit(0, 0, 0, 0)
     s6b_send.emit(0x1A, 0x91, 0x68, 0x01)                 # er1 = 0; r1h = src_off (0..8)
     s6b_send.bsr16("HI08_WR_X")
-    # Word 1: dst_id = cfg & 0x0F (clamp >9 -> 0)
-    s6b_send.emit(0x1A, 0x91, 0x0C, 0xA1, 0xE1, 0x0F, 0xA1, 0x09)  # er1=0; r1h=cfg&0xF; cmp #9
+    # Word 1: dst_id = cfg & 0x0F (clamp >10 -> 0)
+    s6b_send.emit(0x1A, 0x91, 0x0C, 0xA1, 0xE1, 0x0F, 0xA1, 0x0A)  # er1=0; r1h=cfg&0xF; cmp #10
     s6b_send.bcc8(0x43, "mm_dok")                         # bls mm_dok
-    s6b_send.emit(0x18, 0x11)                             # clamp >9 -> 0 (OFF)
+    s6b_send.emit(0x18, 0x11)                             # clamp >10 -> 0 (OFF)
     s6b_send.mark("mm_dok")
     s6b_send.bsr16("HI08_WR_X")
     # Word 2: depth_q23 = (s7(patch[dep_off]) << 17) -> top byte r1h = (dep & 0x7F) << 1 -> e1=r1; r1h=0!
@@ -2987,8 +2989,8 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_send.jsr24("LCD_PRINT_STR")
     s6b_send.emit(0xF8, 0x01)                             # field 1 = *DST (Col 11)
     s6b_send.jsr24("mm_put_star")
-    # 4-char DST name: er5 = MM_DST_NAMES + 4*(@er2 & 0x0F, clamp >9 -> 0)
-    s6b_send.emit(0x1A, 0xD5, 0x68, 0x2D, 0xED, 0x0F, 0xAD, 0x09)
+    # 4-char DST name: er5 = MM_DST_NAMES + 4*(@er2 & 0x0F, clamp >10 -> 0)
+    s6b_send.emit(0x1A, 0xD5, 0x68, 0x2D, 0xED, 0x0F, 0xAD, 0x0A)
     s6b_send.bcc8(0x43, "mmd_ok")
     s6b_send.emit(0x18, 0xDD)
     s6b_send.mark("mmd_ok")
@@ -3015,20 +3017,18 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_send.mark("mm_dr_dn")
     s6b_send.emit(0x01, 0x00, 0x6D, 0x75, 0x01, 0x00, 0x6D, 0x73, 0x01, 0x00, 0x6D, 0x72, 0x54, 0x70)
 
-    # 0b2. v1.6.0a Filter Type "NOTCH    " + v1.6.0b MM_DST_NAMES & mm_put4 in unlinked Delay_P1 (< 0x10000: 80 / 82 B!)
+    # 0b2. v1.6.0a s7_filt_type_str + v1.6.1 11x4 MM_DST_NAMES & mm_put4 in Delay_P1 (< 0x10000: 74 / 82 B!)
     s7_ft_str = H8Asm(STAGE7_DELAY_P1_CAVE, 82, "S7_DelayP1_NotchStr")
     s7_ft_str.mark("s7_filt_type_str")
     s7_ft_str.emit(0xAE, 0x03)                            # cmp.b #3, r6l
     s7_ft_str.bcc8(0x47, "ft_notch")
     s7_ft_str.jmp24("ORIG_98D0")                          # 0..2 -> stock LOW-PASS / BAND-PASS / HIGH-PASS
     s7_ft_str.mark("ft_notch")
-    s7_ft_str.movl_imm(6, "STR_NOTCH")                    # 3 -> "NOTCH    "
+    s7_ft_str.movl_imm(6, "STR_NOTCH")                    # 3 -> "NOTCH    " (in Dead04FB0!)
     s7_ft_str.emit(0x54, 0x70)
-    s7_ft_str.mark("STR_NOTCH")
-    s7_ft_str.emit(*b"NOTCH    \x00")                     # 10 B (ends at 0x0A5BA, even!)
-    # v1.6.0b 10 x 4-char Destination Names (40 B) + mm_put4 helper (14 B) = 54 B -> total 80 / 82 B!
+    # v1.6.1 11 x 4-char Destination Names (44 B) + mm_put4 helper (14 B) = 58 B -> total 74 / 82 B (+8 B spare!)
     s7_ft_str.mark("MM_DST_NAMES")
-    s7_ft_str.emit(*b"OFF CUT RES DRV CHARPITCDETULFRTLFAMAMPD")  # 40 B (ends even!)
+    s7_ft_str.emit(*b"OFF CUT RES DRV CHARPITCDETUL1RTL2RTLFAMAMPD")  # 44 B (ends even!)
     s7_ft_str.mark("mm_put4")                             # 14 B: print 4 chars from @er5+ via LCD_PUTCH
     s7_ft_str.emit(0xF0, 0x04)                            # mov.b #4, r0h
     s7_ft_str.mark("p4_lp")
@@ -3037,6 +3037,11 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s7_ft_str.emit(0x1A, 0x00)                            # dec.b r0h
     s7_ft_str.bcc8(0x46, "p4_lp")
     s7_ft_str.emit(0x54, 0x70)                            # rts
+
+    # 0b2b. Dead04FB0 (0x04FB0..0x04FBB, 10 / 12 B < 0x10000): STR_NOTCH ("NOTCH    \0")
+    mm_04fb0 = H8Asm(STAGE7B_MM_04FB0_CAVE, 12, "S7b_04FB0_NotchStr")
+    mm_04fb0.mark("STR_NOTCH")
+    mm_04fb0.emit(*b"NOTCH    \x00")                      # 10 B (2 B spare!)
 
     # 0b3. v1.6.0b MM_DESC (<0x10000) + trampolines + LUTs + strings in Reverb_P1 part A (58 / 60 B!)
     mm_revp1 = H8Asm(STAGE7B_MM_REVP1_CAVE, 60, "S7b_RevP1_MMDesc")
@@ -3372,15 +3377,15 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.mark("me_chk1")
     s6b_ui.emit(0xA8, 0x01)                                        # Field 1 (*DST)?
     s6b_ui.bcc8(0x46, "me_dep")
-    # Field 1 (*DST): wrap 0..9 in low nibble of @er2
+    # Field 1 (*DST): wrap 0..10 in low nibble of @er2
     s6b_ui.emit(0x68, 0x21, 0x0C, 0x19, 0xE9, 0x0F, 0x08, 0xE9)    # r1h=@er2; r1l=(dst)+delta
     s6b_ui.bcc8(0x4A, "me_dp")                                     # bpl
-    s6b_ui.emit(0xF9, 0x09)                                        # <0 -> wrap to 9 (AMPD)
+    s6b_ui.emit(0xF9, 0x0A)                                        # <0 -> wrap to 10 (AMPD)
     s6b_ui.bcc8(0x40, "me_dst")
     s6b_ui.mark("me_dp")
-    s6b_ui.emit(0xA9, 0x0A)                                        # >= 10?
-    s6b_ui.bcc8(0x45, "me_dst")                                    # bcs (0..9 ok)
-    s6b_ui.emit(0xF9, 0x00)                                        # >=10 -> wrap to 0 (OFF)
+    s6b_ui.emit(0xA9, 0x0B)                                        # >= 11?
+    s6b_ui.bcc8(0x45, "me_dst")                                    # bcs (0..10 ok)
+    s6b_ui.emit(0xF9, 0x00)                                        # >=11 -> wrap to 0 (OFF)
     s6b_ui.mark("me_dst")
     s6b_ui.emit(0xE1, 0xF0, 0x14, 0x91, 0x68, 0xA1)                # @er2 = (src<<4) | new_dst
     s6b_ui.bcc8(0x40, "me_tx")
@@ -3555,8 +3560,8 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6_main.jsr24("GET_CTRL_PTR")                         # er6 = Template 41 ctrl struct
     s6_main.emit(0x6E, 0x68, 0x00, 0x14, 0x73, 0x48)      # btst #4, @(0x14, er6) (0=Up Wave, 1=Down Dest)
     s6_main.bcc8(0x47, "do_wave")
-    # Dest ▼ (live regardless of LFO 1/2/3 selection!)
-    s6_main.emit(0x6A, 0x28, 0x00, 0x01, 0x86, 0x2A, 0x0A, 0x08, 0xA8, 0x07)  # r0l = patch[0xB4] + 1
+    # Dest ▼ (live regardless of LFO 1/2/3 selection; 0..7 where 7=OFF!)
+    s6_main.emit(0x6A, 0x28, 0x00, 0x01, 0x86, 0x2A, 0x0A, 0x08, 0xA8, 0x08)  # r0l = patch[0xB4] + 1; cmp #8
     s6_main.bcc8(0x45, "dst_ok")
     s6_main.emit(0xF8, 0x00)
     s6_main.mark("dst_ok")
@@ -3646,6 +3651,7 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
         osc3_entry,
         s6b_send,
         s7_ft_str,
+        mm_04fb0,
         mm_revp1,
         mm_revp1b,
         mm_09ba6,
@@ -3725,6 +3731,9 @@ def apply_stage6_lfo3(rom: bytearray, stage2_syms: dict[str, int]) -> dict[str, 
     )
     assert bytes(rom[STAGE7B_MM_087A2_CAVE : STAGE7B_MM_087A2_CAVE + 8]) == bytes.fromhex("FEF0 5C00 FCEC FE7F"), (
         "Unexpected stock bytes in dead 0x087A2 cave"
+    )
+    assert bytes(rom[STAGE7B_MM_04FB0_CAVE : STAGE7B_MM_04FB0_CAVE + 8]) == bytes.fromhex("7A05 0000 4CBE F803"), (
+        "Unexpected stock bytes in dead 0x04FB0 cave"
     )
     assert bytes(rom[STAGE7B_MM_15EDA_CAVE : STAGE7B_MM_15EDA_CAVE + 8]) == bytes.fromhex("5C00 0880 7800 6A25"), (
         "Unexpected stock bytes in dead 0x15EDA cave"

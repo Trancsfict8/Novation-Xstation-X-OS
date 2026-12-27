@@ -348,6 +348,6 @@ fx_dist_ch:
         move    a,y:(r4)+               ; Store in-place into Y_MIX_BUF_L/R
         move    r2,r6                   ; Reset [we1,we2,dc_x1,dc_y1] ptr for next sample
 fxd_loop_end:
-        movec   #>$00ffff,m5            ; Restore linear addressing
-        movec   #>$00ffff,m1
+        movec   m0,m5                   ; Restore linear addressing (m0 == $FFFF, 1w!)
+        movec   m0,m1
         rts

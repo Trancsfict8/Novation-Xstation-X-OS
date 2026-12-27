@@ -70,8 +70,8 @@ cub_pan_st:
 
         ; --- 2b. Stage 6 Global LFO 3 & Pre-Decoded 7-Slot Router (Y:$0034..$003A) ---
         ; Reuses vc_lfo_step unmodified (all 32 factory shapes; x1=0 guards Cross-LFO FM).
-        ; Anchor r5 so r5+VS_MM_LFOA reads permanently-zero X_MM_ZERO+1 during global LFO 3!
-        move    #>X_MM_ZERO-VS_MM_LFOR,r5
+        ; Anchor r5 so r5+VS_MM_LFOA reads permanently-zero X_MM_ZERO during global LFO 3!
+        move    #>X_MM_ZERO-VS_MM_LFOA,r5
         move    #>X_LFO3_WAVE,r1
         move    #<Y_LFO3_PH,r2
         move    #<Y_LFO3_GATE,r3
@@ -373,12 +373,12 @@ vc_env2:
         jsr     <vc_lfo_step
         move    a,y:(r4+VY_LFO2_OUT)
 
-        ; --- 4d2. v1.6.0b 3-Slot Modulation Matrix (fs/16, 8 Sources -> 10 Destinations) ---
-        ; Zero 10-word zero-page bus Y:$0000..$0009; fast-skip DO #$03 if X_MM_ANY == 0!
+        ; --- 4d2. v1.6.1 3-Slot Modulation Matrix (fs/16, 8 Sources -> 11 Destinations) ---
+        ; Zero 11-word zero-page bus Y:$0000..$000A; fast-skip DO #$03 if X_MM_ANY == 0!
         move    #<Y_MM_DST,r2
         move    #<0,x0
         move    #>X_MM_ANY,r1
-        rep     #$0a
+        rep     #$0b
         move    x0,y:(r2)+
         move    x:(r1)+,a               ; X_MM_ANY (r1 auto-inc -> X_MM_SLOTS!)
         tst     a
@@ -387,7 +387,7 @@ vc_env2:
         move    r4,a
         add     #<VY_ENV1_LVL,a
         move    a1,r6
-        move    #>Y_MM_VSRCS,r2
+        move    #<Y_MM_VSRCS,r2
         nop
         do      #$04,vc_mm_src_end
         move    y:(r6)+,x0
@@ -396,11 +396,11 @@ vc_mm_src_end:
         move    x:(r0+VX_VEL),x0
         move    x0,y:(r2)+
         ; 3-slot bipolar MAC loop (0 stalls, automatic multi-slot stacking!)
-        move    #>Y_MM_SRCS,r6
+        move    #<Y_MM_SRCS,r6
         move    #<Y_MM_DST,r2
         do      #$03,vc_mm_slot_end
         move    x:(r1)+,n6              ; src_off (0..8 -> Y:$0066..$006E)
-        move    x:(r1)+,n2              ; dst_id  (0..9 -> Y:$0000..$0009)
+        move    x:(r1)+,n2              ; dst_id  (0..10 -> Y:$0000..$000A)
         move    x:(r1)+,x0              ; signed depth_q23 (-1.0..+0.984, 0=Off)
         move    y:(r6+n6),y0
         move    y:(r2+n2),a
@@ -408,62 +408,67 @@ vc_mm_src_end:
         move    a,y:(r2+n2)
 vc_mm_slot_end:
 vc_mm_commit:
-        ; Commit 1-block persistent destinations (LFO1+2 Rate/Amt, Amp Dec/Rel) -> X_VSTATE+$26..$28
-        move    #<Y_MM_LFORATE,r6       ; Hoisted before r1 calc -> hides AGU latency on r6 & r1!
+        ; Commit 1-block persistent destinations (LFO1/2 Rate, LFO1+2 Amt, Amp Dec/Rel) -> X_VSTATE+$26..$29
+        move    #<Y_MM_LFO1R,r6         ; Hoisted before r1 calc -> hides AGU latency on r6 & r1!
         move    r5,a
-        add     #<VS_MM_LFOR,a
+        add     #<VS_MM_LFO1R,a
         move    a1,r1
         move    y:(r6)+,a
         move    a,x:(r1)+       y:(r6)+,b
         move    b,x:(r1)+       y:(r6)+,a
-        move    a,x:(r1)+
+        move    a,x:(r1)+       y:(r6)+,b
+        move    b,x:(r1)+
 
         ; --- 4e. Stage 3 ZDF Filter Control (Full Stock Menu Parity + Hoisting) ---
         jsr     <vc_calc_filter
 
         ; --- 4f. Mixer Levels (w/ Stock Mod Depths), Hard Sync, TZFM & VS_FLAGS ---
+        ;   Sequential r1 walk over contiguous VX_MIX_O3..VX_MIX_R_MOD (+$26..+$30, 1w x:(r1)+!)
         ;   MSB-aligned (1w #<imm8,x0!): b16=O1, b17=O2, b18=O3, b19=Ring, b20=Noise, b21=Sync, b22=FM
+        move    r0,a
+        add     #<VX_MIX_O3,a
+        move    a1,r1
         clr     b
         move    y:(r4+VY_LFO1_OUT),y0
         move    y:(r4+VY_LFO2_OUT),y1
 
-        move    x:(r0+VX_MIX_O1),a
-        move    x:(r0+VX_MIX_O1_M1),x0
-        mac     x0,y0,a                 ; + LFO 1 mod
-        move    x:(r0+VX_MIX_O1_M2),x0
-        mac     x0,y1,a                 ; + LFO 2 mod
-        move    #<$01,x0                ; b16 = O1 ($010000, 1w!)
-        jsr     <vc_mix_chk
-        move    a,x:(r5+VS_LVL1)
-
-        move    x:(r0+VX_MIX_O2),a
-        move    x:(r0+VX_MIX_O2_MOD),x0
-        mac     x0,y1,a                 ; + LFO 2 mod
-        move    #<$02,x0                ; b17 = O2 ($020000, 1w!)
-        jsr     <vc_mix_chk
-        move    a,x:(r5+VS_LVL2)
-
-        move    x:(r0+VX_MIX_O3),a
-        move    x:(r0+VX_MIX_O3_MOD),x0
+        move    x:(r1)+,a               ; +$26: VX_MIX_O3
+        move    x:(r1)+,x0              ; +$27: VX_MIX_O3_MOD
         move    y:(r4+VY_ENV2_LVL),x1
         mac     x0,x1,a                 ; + Mod Env (Env 2) mod
         move    #<$04,x0                ; b18 = O3 ($040000, 1w!)
         jsr     <vc_mix_chk
         move    a,x:(r5+VS_LVL3)
 
-        move    x:(r0+VX_MIX_RING),a
-        move    x:(r0+VX_MIX_R_MOD),x0
-        mac     x0,y0,a                 ; + LFO 1 mod
-        move    #<$0b,x0                ; Ring requires O1 (b16) + O2 (b17) + Ring (b19)
+        move    x:(r1)+,a               ; +$28: VX_MIX_O2
+        move    x:(r1)+,x0              ; +$29: VX_MIX_O2_MOD
+        mac     x0,y1,a                 ; + LFO 2 mod
+        move    #<$02,x0                ; b17 = O2 ($020000, 1w!)
         jsr     <vc_mix_chk
-        move    a,x:(r5+VS_MIX_RING)
+        move    a,x:(r5+VS_LVL2)
 
-        move    x:(r0+VX_MIX_NOISE),a
-        move    x:(r0+VX_MIX_N_MOD),x0
+        move    x:(r1)+,a               ; +$2A: VX_MIX_O1
+        move    x:(r1)+,x0              ; +$2B: VX_MIX_O1_M1
+        mac     x0,y0,a                 ; + LFO 1 mod
+        move    x:(r1)+,x0              ; +$2C: VX_MIX_O1_M2
+        mac     x0,y1,a                 ; + LFO 2 mod
+        move    #<$01,x0                ; b16 = O1 ($010000, 1w!)
+        jsr     <vc_mix_chk
+        move    a,x:(r5+VS_LVL1)
+
+        move    x:(r1)+,a               ; +$2D: VX_MIX_NOISE
+        move    x:(r1)+,x0              ; +$2E: VX_MIX_N_MOD
         mac     x0,y0,a                 ; + LFO 1 mod
         move    #<$10,x0                ; b20 = Noise ($100000, 1w!)
         jsr     <vc_mix_chk
         move    a,x:(r5+VS_MIX_NOISE)
+
+        move    x:(r1)+,a               ; +$2F: VX_MIX_RING
+        move    x:(r1)+,x0              ; +$30: VX_MIX_R_MOD
+        mac     x0,y0,a                 ; + LFO 1 mod
+        move    #<$0b,x0                ; Ring requires O1 (b16) + O2 (b17) + Ring (b19)
+        jsr     <vc_mix_chk
+        move    a,x:(r5+VS_MIX_RING)
 
         move    x:(r0+VX_SYNC_MODE),a
         cmp     #$03,a                  ; Stock H8S 0x12228: $03 = Sync ON, $06 = Sync OFF!
@@ -473,11 +478,9 @@ vc_mm_commit:
 vc_f_fm:
         move    x:(r0+VX_FM_BASE),a
         move    x:(r0+VX_FM_ENV2),x0
-        move    y:(r4+VY_ENV2_LVL),y0
-        mac     x0,y0,a
+        mac     x0,x1,a                 ; x1 still holds VY_ENV2_LVL!
         move    x:(r0+VX_FM_LFO2),x0
-        move    y:(r4+VY_LFO2_OUT),y0
-        mac     x0,y0,a
+        mac     x0,y1,a                 ; y1 still holds VY_LFO2_OUT!
         move    #<$42,x0                ; FM requires O2 (b17) + FM (b22) ($420000, 1w!)
         jsr     <vc_mix_chk
         move    a,x:(r5+VS_FM_LVL)
@@ -691,18 +694,43 @@ vc_lfo_step:
         move    x:(r1)+,x0              ; +$03: VX_LFOx_SYNC
         move    x:<X_TEMPO_RATE,y1
         mac     x0,y1,a
-        ; Stage 6 Dest 6 (Cross-LFO FM) + v1.6.0b Dest 7 (LFO 1+2 Rate; x1==0 skips LFO 3!)
+        ; Stage 6 Dest 6 (Cross-LFO FM) + v1.6.1 Dest 7/8 (L1RT/L2RT) Exponential Rate Mod
+        ; Independent per-LFO routing (x1=$01: LFO 1, x1=$08: LFO 2, x1=0: LFO 3 bypass)
+        ; Exponential 2^(11*mod) via vc_exp_lut (~±5.4 oct = 42.6x @ LFO ±0.5, drives 64->127, never stalls!)
         move    x1,b
         tst     b
         jeq     <vls_no_fm
+        move    x:(r5+VS_MM_LFO1R),y0   ; Default: LFO 1 rate mod
+        move    #<$01,x0                ; $010000 = LFO 1 mask (vs $080000 = LFO 2)
+        cmp     x0,b
+        jeq     <vls_fm_add
+        move    x:(r5+VS_MM_LFO2R),y0   ; LFO 2 rate mod
+vls_fm_add:
         move    y:<Y_L3_FM,b
-        move    x:(r5+VS_MM_LFOR),y0
         add     y0,b
-        move    b,y0
-        move    a,x0
+        tst     b
+        jeq     <vls_no_fm              ; 0 mod -> fast skip (0 cycles, bit-exact unity!)
+        move    a,y:<Y_TMP6             ; Save base_rate
+        move    r2,y:<Y_TMP1            ; Save &VY_LFOx_PH (vc_exp_lut clobbers r2)
+        move    x1,y:<Y_TMP3            ; Save One-Shot mask (vc_exp_lut clobbers x1)
+        move    b,x0
+        move    #<$58,y0                ; 0.6875 Q23 = 11 oct/unit (±5.41 oct @ LFO ±0.492 -> 42.6x!)
+        move    #<$50,a                 ; Center $500000 (oct 10 -> 1/64 Q23)
         mac     x0,y0,a
-        mac     x0,y0,a                 ; rate *= clamp(1 + 2*(Y_L3_FM + VS_MM_LFOR), 0, 2)
         clr     a ifmi
+        move    #<$7f,x0                ; Cap <= $7F0000 (+5.875 oct = 58.7x)
+        cmp     x0,a
+        tfr     x0,a    ifgt
+        jsr     <vc_exp_lut             ; a = 2^(delta_oct) / 64 in Q23
+        move    y:<Y_TMP6,x0            ; Restore base_rate
+        move    a,y0
+        mpy     x0,y0,a                 ; 48-bit exact product in a1:a0
+        asl     #$06,a,a                ; * 64 (full 56-bit headroom!)
+        move    #>$0aaa00,x0            ; Max LFO rate clamp (exact knob 127 = 125 Hz!)
+        cmp     x0,a
+        tfr     x0,a    ifgt
+        move    y:<Y_TMP1,r2
+        move    y:<Y_TMP3,x1
 vls_no_fm:
         ; Gate Delay hold: if VY_LFOx_DLY (r2+$02) < 0, freeze phase advance!
         move    y:(r2+$02),b
@@ -921,7 +949,7 @@ vc_cpu_guard:
         move    #<Y_VOICE_BASE,r4
         move    #<Y_VOICE_STRIDE,n4
         move    #>$7fffff,b             ; Best (quietest) releasing env level
-        move    #>$7fffff,x0            ; Best (quietest) held env level
+        move    b,x0                    ; Best (quietest) held env level (1w!)
         move    x0,y:<Y_TMP0
         move    #<0,r2                  ; Ptr to quietest releasing voice
         move    #<0,r1                  ; Ptr to quietest held voice
@@ -1058,15 +1086,12 @@ vcf_bsm_st:
         move    x:(r1)+,x0              ; +$36: VX_FILT_LFO2
         move    y:(r4+VY_LFO2_OUT),y0
         mac     x0,y0,a
-        move    x:(r1)+,x0              ; +$37: VX_FILT_MW
-        move    y:>Y_SM_MOD_WHEEL,y0
+        move    #<Y_MM_SRCS,r2          ; Contiguous MW/AT/Breath (Y:$0066..$0068, saves 6w!)
+        do      #$03,vcf_sm_mac_end
+        move    x:(r1)+,x0              ; +$37..+$39: VX_FILT_MW/AT/BR
+        move    y:(r2)+,y0
         mac     x0,y0,a
-        move    x:(r1)+,x0              ; +$38: VX_FILT_AT
-        move    y:>Y_SM_AFTERTOUCH,y0
-        mac     x0,y0,a
-        move    x:(r1)+,x0              ; +$39: VX_FILT_BR
-        move    y:>Y_SM_BREATH,y0
-        mac     x0,y0,a
+vcf_sm_mac_end:
         move    x:(r1)+,x0              ; +$3A: VX_FILT_KEYTRK
         move    y:(r4+VY_PORTA_DELTA),y0
         mac     x0,y0,a
@@ -1218,7 +1243,7 @@ vcf_coeff_go:
         mac     -x0,y0,a
 vcf_24_k_ok:
         jclr    #$05,y:<Y_TMP3,vcf_24_k_st
-        move    #>$7c0000,x0            ; Digital linear cap: k <= 3.875 (+30 dB, zero unit-circle runaway!)
+        move    #<$7c,x0                ; Digital linear cap: k <= 3.875 (+30 dB, zero unit-circle runaway!)
         cmp     x0,a
         tfr     x0,a    ifgt
 vcf_24_k_st:
@@ -1240,8 +1265,8 @@ vcf_24_comp_go:
         move    a,x:(r5+VS_FILT_COMP)
         move    x:(r5+VS_FILT_K),y0
         mpy     x1,y0,a                 ; (k/4) * G^4
-        add     #>$200000,a             ; 0.25 + (k/4)*G^4
-        move    #<$20,b
+        move    #<$20,b                 ; 0.25 Q23 (1w!)
+        add     b,a                     ; 0.25 + (k/4)*G^4
         jsr     <vc_div_q23             ; 1 / (1 + k * G^4)
         move    a,x:(r5+VS_FILT_DEN)
         rts
@@ -1277,8 +1302,8 @@ vcf_12_r_ok:
         asr     b                       ; 0.5 * (g_q21 + R_q21) < 0.75 (zero Q23 clip!)
         move    b,y0
         mpy     x0,y0,a                 ; 0.5 * g_q21 * (g_q21 + R_q21)
-        add     #>$040000,a             ; 1/32 + 0.5*g_q21*(g_q21 + R_q21)
-        move    #<$04,b
+        move    #<$04,b                 ; 1/32 Q23 (1w!)
+        add     b,a                     ; 1/32 + 0.5*g_q21*(g_q21 + R_q21)
         jsr     <vc_div_q23             ; Exact a1 = 1 / (1 + g*(g + 2R)) up to >20 kHz!
         move    a,x:(r5+VS_FILT_G1)
         move    a,x0
@@ -1287,6 +1312,7 @@ vcf_12_r_ok:
         asl     #$02,a,a                ; a2 = 4 * g_q21 * a1
         move    a,x:(r5+VS_FILT_DEN)
         move    a,x0
+        move    y:<Y_TMP0,y0            ; g_q21
         mpy     x0,y0,a
         asl     #$02,a,a                ; a3 = 4 * g_q21 * a2
         move    a,x:(r5+VS_FILT_COMP)
@@ -1346,8 +1372,9 @@ vc_ss_inc_end:
 ; Shared Oscillator Control Helper (Osc 1, 2, or 3)
 ; -----------------------------------------------------------------------------
 vc_calc_osc:
+        ; Sequential r1 walk over VX_Ox_WAVE..VX_Ox_P_LIN (+$00..+$0A, 1w x:(r1)+!)
         ; Decode waveform index 0..16 from ($0400 + idx * 9) branchlessly
-        move    x:(r1+$00),a
+        move    x:(r1)+,a               ; +$00: VX_Ox_WAVE
         sub     #>$000400,a
         clr     a ifmi
         move    a1,x0
@@ -1368,8 +1395,8 @@ vco_idx_ok:
         move    x0,x:(r6+OSC_WAVE)      ; Direct P-RAM block handler ptr!
 
         ; Compute modulated PW = sat(2 * (PW + PW_Env2*Env2 [+ P_Env2*Env2 for Noise 5..7] + PW_LFO2*LFO2)) * 0.90
-        move    x:(r1+$01),a
-        move    x:(r1+$02),x0
+        move    x:(r1)+,a               ; +$01: VX_Ox_PW
+        move    x:(r1)+,x0              ; +$02: VX_Ox_PW_ENV2
         move    y:(r4+VY_ENV2_LVL),y0
         mac     x0,y0,a
         move    y:<Y_TMP8,b             ; wave_idx (0..16)
@@ -1377,10 +1404,10 @@ vco_idx_ok:
         jlt     <vco_pw_lfo
         cmp     #$07,b
         jgt     <vco_pw_lfo
-        move    x:(r1+$05),x0           ; VX_Ox_P_ENV2 (front-panel Osc Mod Env Depth -> Noise cutoff!)
+        move    x:(r1+$02),x0           ; +$05 (r1+$02): VX_Ox_P_ENV2 (front-panel Osc Mod Env Depth -> Noise cutoff!)
         mac     x0,y0,a                 ; y0 already holds VY_ENV2_LVL!
 vco_pw_lfo:
-        move    x:(r1+$03),x0
+        move    x:(r1)+,x0              ; +$03: VX_Ox_PW_LFO2
         move    y:(r4+VY_LFO2_OUT),y0
         mac     x0,y0,a
         move    y:<Y_MM_PW,x0           ; v1.6.0b Dest 4: Osc Character (OSC_PW across Osc 1-3)
@@ -1392,24 +1419,21 @@ vco_pw_lfo:
         move    a,x:(r6+OSC_PW)
 
         ; Compute modulated concert pitch ($080000 = 1 octave)
-        move    x:(r1+$04),a
+        move    x:(r1)+,a               ; +$04: VX_Ox_PITCH
         move    y:(r4+VY_PORTA_DELTA),y0
         add     y0,a
-        move    x:(r1+$05),x0
+        move    x:(r1)+,x0              ; +$05: VX_Ox_P_ENV2
         move    y:(r4+VY_ENV2_LVL),y0
         mac     x0,y0,a
-        move    x:(r1+$06),x0
+        move    x:(r1)+,x0              ; +$06: VX_Ox_P_LFO1
         move    y:(r4+VY_LFO1_OUT),y0
         mac     x0,y0,a
-        move    x:(r1+$07),x0
-        move    y:>Y_SM_MOD_WHEEL,y0
+        move    #<Y_MM_SRCS,r2          ; Contiguous MW/AT/Breath (Y:$0066..$0068, saves 6w!)
+        do      #$03,vco_sm_mac_end
+        move    x:(r1)+,x0              ; +$07..+$09: VX_Ox_P_MW/AT/BR
+        move    y:(r2)+,y0
         mac     x0,y0,a
-        move    x:(r1+$08),x0
-        move    y:>Y_SM_AFTERTOUCH,y0
-        mac     x0,y0,a
-        move    x:(r1+$09),x0
-        move    y:>Y_SM_BREATH,y0
-        mac     x0,y0,a
+vco_sm_mac_end:
         move    y:<Y_MM_PITCH,b         ; v1.6.0b Dest 5: All-Osc Pitch (±2 oct Env/Vel/MW, ±1 oct LFO)
         asr     #$03,b,b
         add     b,a
@@ -1435,7 +1459,7 @@ vco_pw_lfo:
         move    a,y1
         move    b,x0
         mac     x0,y1,a
-        move    x:(r1+$0a),y0
+        move    x:(r1)+,y0              ; +$0A: VX_Ox_P_LIN
         mac     x1,y0,a
         clr     a ifmi
         move    a,x:(r6+$01)

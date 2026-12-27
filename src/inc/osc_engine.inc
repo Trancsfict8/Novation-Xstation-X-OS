@@ -120,7 +120,7 @@ osc_w0_sine:
         nop                             ; LA - 1
         move    a,x:(r3)+               ; LA
 ow0_end:
-        movec   #>$00ffff,m2            ; Restore linear addressing
+        movec   m0,m2                   ; Restore linear addressing (m0 == $FFFF, 1w!)
         rts
 
 ; =============================================================================
@@ -587,7 +587,7 @@ ow9_mip_end:
         move    y:<Y_TMP8,x0               ; LA_outer-1
         move    x0,y:<Y_TMP9               ; Load inc_b for pass 1 (LA_outer)
 ow9_mip_outer:
-        movec   #>$00ffff,m2               ; Restore linear addressing
+        movec   m0,m2                   ; Restore linear addressing (m0 == $FFFF, 1w!)
         jmp     <ow9_tilt
 
         ; --- Low-Register Naive-Saw Bypass (inc < $010000: full 24 kHz bite!) ---
@@ -871,7 +871,7 @@ bio_wt_frame_done:
         nop                                ; LA - 1
         move    r0,r6                      ; LA (r0 already == r6 + $100!)
 bio_wt_frame_end:
-        movec   #>$00ffff,m2
+        movec   m0,m2
         rts
 
 ; Boot-only wavetable post-pass (Option W2; preserves r1, r6, m2; exits with r0 == r6 + $100)
@@ -1028,5 +1028,5 @@ bgs_band_done:
         add     #$01,a
         move    a1,y:<Y_TMP6
 bgs_band_end:
-        movec   #>$00ffff,m2
+        movec   m0,m2
         rts

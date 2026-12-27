@@ -74,12 +74,13 @@ Single source of truth for all custom H8S/2320 ROM caves, hook sites, HD44780 CG
 
 | Cave ID | Address Range | Used / Cap | Spare | Owner / Stage | How Freed / Contents |
 |---|---|---:|---:|---|---|
+| `S7b_04FB0_NotchStr` | `0x04FB0..0x04FBB` | `10 / 12 B` | `2 B` | `v1.6.2` | Dead 0-XREF fn (`< 0x10000`); relocated `"NOTCH    \0"` (`10 B`) for `s7_filt_type_str` |
 | `DeadPadFn` | `0x06B48..0x06B85` | `62 / 62 B` | `0 B` | Stage 5 (`v1.4.7`) | Dead 0-XREF pad function; Boot Logo `boot_logo` (`0x088FC` hook) + 5-bit CGRAM `0x00..0x07` unpacker |
 | `S7b_087A2_CtrlKnob` | `0x087A2..0x087D5` | `52 / 52 B` | `0 B` | `v1.6.0b` | Dead 0-XREF fn (`< 0x10000`); `mm_control_knob` (`0x0B60A` Synth Live Quick-Depth `-64..+63`) |
 | `S7b_09BA6_SlotPtrs` | `0x09BA6..0x09BC9` | `36 / 36 B` | `0 B` | `v1.6.0b` | Dead 0-XREF fn (`< 0x10000`); `mm_get_slot_ptrs` (`er2=&cfg`, `er3=&dep` for active slot `0..2`) |
 | `S7b_09EC2_SrcStar` | `0x09EC2..0x09EF7` | `52 / 54 B` | `2 B` | `v1.6.0b` | Dead 0-XREF fn (`< 0x10000`); `MM_SRC_NAMES` (`32 B`) + `mm_put_star` (`20 B` @ `0x09EE2`) |
 | `S4_BootFX` | `0x0A414..0x0A427` | `20 / 20 B` | `0 B` | Stage 4/5 (`v1.5.1`) | Dead FX init inside `0x0A3FE`; Synth Part 1 (`@0x1B2B0=1`) + jump to `boot_fx_dist` (`0x0AA30`) |
-| `S7_DelayP1_NotchStr` | `0x0A5A0..0x0A5F1` | `80 / 82 B` | `2 B` | `v1.6.0a`/`b` | Unlinked `Delay_P1`; `s7_filt_type_str` (`16 B`), `"NOTCH    \0"` (`10 B`), `MM_DST_NAMES` (`40 B` @ `0x0A5BA`), `mm_put4` (`14 B` @ `0x0A5E2`) |
+| `S7_DelayP1_NotchStr` | `0x0A5A0..0x0A5F1` | `74 / 82 B` | `8 B` | `v1.6.0a`/`v1.6.2` | Unlinked `Delay_P1`; `s7_filt_type_str` (`16 B`), `11×4` `MM_DST_NAMES` (`44 B` @ `0x0A5B0`, `OFF..L1RT,L2RT,LFAM,AMPD`), `mm_put4` (`14 B` @ `0x0A5DC`) |
 | `S5_EqMidEnter` | `0x0A602..0x0A61B` | `26 / 26 B` | `0 B` | Stage 5 (`v1.4.7`) | Reclaimed Delay P2 strings (`0x0A602..0x0A61B`); EQ Mid signed `-64..+63` entry + curve + Menu LED |
 | `Delay_P2` | `0x0A61C..0x0A679` | `94 / 94 B` | `0 B` | Stage 4 (`v1.5.1`) | Bypassed Delay Menu P2; HI08 `Y:$053C` poll + `> $5200` guard + `0..8` CPU vertical bar level (`r0h / 13`) |
 | `S7b_RevP1_MMDesc` | `0x0A6AE..0x0A6E9` | `58 / 60 B` | `2 B` | `v1.6.0b` | Unlinked `Reverb_P1` part A (`< 0x10000`); `MM_DESC` (`20 B`) + 3 trampolines (`12 B`) + `MM_SLOT_OFFS` (`6 B`) + `MM_SRC_DSP_LUT` (`8 B`) + `"Depth: \0OFF\0"` (`12 B`) |
@@ -102,7 +103,7 @@ Single source of truth for all custom H8S/2320 ROM caves, hook sites, HD44780 CG
 | `C6` | `0x11C1C..0x11C49` | `45 / 46 B` | `1 B` | Stage 2 (`v1.4.4`) | Dead WT helper; 4 Dist transfer curves (`40 B`) + `" BYP\0"` (`5 B`) |
 | `S6b_Osc2Cave_Send` | `0x12502..0x12737` | `566 / 566 B` | `0 B` | Stage 6b / `v1.6.0a`/`b` | Full Osc 1/2/3 dedup; `s6_lfo3_send`, `s7_filt_type_max`, `s7_filt_notch`, `mm_hi08_send` (`0x12604`), `mm_draw_menu`/`mm_draw_common` (`0x12688`) |
 | `S6b_Osc3Cave_Menu3` | `0x12748..0x129B5` | `622 / 622 B` | `0 B` | Stage 6b / `v1.6.0a`/`b` | Full Osc 1/2/3 dedup; `s6b_page_wrap`, `s6b_chk_l3`, `s6b_enter_disp`, `s6b_disp`, `s6b_enc`, Filter P2/P3 strings, `mm_enc_turn` (`0x1293C`) |
-| `S6_Env3_Str_Fx` | `0x12D7A..0x12DFF` | `122 / 134 B` | `12 B` | Stage 6 (`v1.4.8`) | Bypassed Env 3 HI08 writer; LFO 3 LCD & 7-Dest strings (`108 B`) + `s6_lfo3_from_fx` (`14 B` @ `0x12DE6`) |
+| `S6_Env3_Str_Fx` | `0x12D7A..0x12DFF` | `126 / 134 B` | `8 B` | Stage 6 / `v1.6.2` | Bypassed Env 3 HI08 writer; LFO 3 LCD & 8-Dest strings (`112 B`, incl. `Dest 7 = "OFF"`) + `s6_lfo3_from_fx` (`14 B` @ `0x12DEA`) |
 | `S6_Env1Cave_ShowDest` | `0x12E9A..0x12EC1` | `38 / 40 B` | `2 B` | Stage 6 (`v1.4.8`) | Deduped Env 1 Dec/Rel tail; `s6_show_dest` (`"LFO 3 Dest"` + dest name LCD readout) |
 | `S6_Env2Cave_RateEnc` | `0x12F2A..0x12FD5` | `172 / 172 B` | `0 B` | Stage 6 / `v1.6.0b` | Deduped Env 2 Peak..Rel; shared `lfo_calc_rate` (`60 B`), `"LFO 3 Unipolar\0"` (`16 B`), `mm_select_btn` (`96 B` @ `0x12F78`) |
 | `S6_RatePkt_Sel` | `0x13054..0x13087` | `42 / 52 B` | `10 B` | Stage 6 (`v1.4.8`) | Extracted LFO rate math; `s6_lfo_sel` (3-way LFO Select `0→1→2→0` + 3rd LED `0x17A4D` bit 2) |
@@ -123,18 +124,18 @@ Single source of truth for all custom H8S/2320 ROM caves, hook sites, HD44780 CG
 
 ---
 
-## 3. Remaining Verified Free ROM Caves (`150 B` Total: `48 B` `< 0x10000` + `102 B` `>= 0x10000`)
+## 3. Remaining Verified Free ROM Caves (`142 B` Total: `44 B` `< 0x10000` + `98 B` `>= 0x10000`)
 
 | Region | Address Range | Free Bytes | Address Class | Notes |
 |---|---|---:|---|---|
 | `S5_CompMega` tail | `0x0AA64..0x0AA6F` | `12 B` | `< 0x10000` | Before `0x0AA70` (`Comp4-Str`) |
-| `Dead04FB0` | `0x04FB0..0x04FBB` | `12 B` | `< 0x10000` | Verified strictly 0-XREF dead function (`v1.5.2`, `H8S-03`) |
 | `S6_LfoDedup_UI` tail | `0x132A6..0x132B1` | `12 B` | `>= 0x10000` | After `s6_lfo_knob` |
-| `S6_Env3_Str_Fx` tail | `0x12DF4..0x12DFF` | `12 B` | `>= 0x10000` | After `s6_lfo3_from_fx` |
 | `C11b` tail | `0x1425B..0x14265` | `11 B` (`10 B` even) | `>= 0x10000` | After `"Osc  Character "` |
 | `S6_RatePkt_Sel` tail | `0x1307E..0x13087` | `10 B` | `>= 0x10000` | After `s6_lfo_sel` |
 | `S7b_VelFix_PageBtn` tail | `0x134AA..0x134B3` | `10 B` | `>= 0x10000` | After `mm_page_btn`, before restored stock `0x134B4` (`VX_ENV1_PEAK`) |
 | `V12-P1` tail | `0x10C2A..0x10C32` | `9 B` (`8 B` even) | `>= 0x10000` | After 40 B Boot Logo tiles, before `0x10C33` (`SOUND RECEIVED`) |
+| `S7_DelayP1_NotchStr` tail | `0x0A5EA..0x0A5F1` | `8 B` | `< 0x10000` | After `mm_put4` (`STR_NOTCH` relocated to `0x04FB0`) |
+| `S6_Env3_Str_Fx` tail | `0x12DF8..0x12DFF` | `8 B` | `>= 0x10000` | After `s6_lfo3_from_fx` |
 | `C7` tail | `0x0DE3C..0x0DE41` | `6 B` | `< 0x10000` | Before live `0x0DE42` LUT |
 | `S7b_RevP1B_Arrow` tail | `0x0A6F2..0x0A6F7` | `6 B` | `< 0x10000` | After `STR_MM_ARROW`, before live `0x0A6F8` |
 | `C2+` tail | `0x141AA..0x141AF` | `6 B` | `>= 0x10000` | After `eq_finish` |
@@ -145,7 +146,7 @@ Single source of truth for all custom H8S/2320 ROM caves, hook sites, HD44780 CG
 | `C13` tail | `0x13944..0x13947` | `4 B` | `>= 0x10000` | After `do_filter` |
 | `V12-P2` tail | `0x10C67..0x10C69` | `3 B` (`2 B` even) | `>= 0x10000` | After Boot Logo splash string, before `0x10C6A` |
 | `S5_BootLogo_Show` pad/tail | `0x10C79`, `0x10C88..0x10C89` | `3 B` (`2 B` even) | `>= 0x10000` | 1 odd pad byte + 2 B tail before `0x10C8A` |
-| `S7_DelayP1_NotchStr` tail | `0x0A5F0..0x0A5F1` | `2 B` | `< 0x10000` | After `mm_put4` |
+| `S7b_04FB0_NotchStr` tail | `0x04FBA..0x04FBB` | `2 B` | `< 0x10000` | After `"NOTCH    \0"` |
 | `S7b_RevP1_MMDesc` tail | `0x0A6E8..0x0A6E9` | `2 B` | `< 0x10000` | After `STR_MM_OFF`, before live `0x0A6EA` |
 | `S7b_09EC2_SrcStar` tail | `0x09EF6..0x09EF7` | `2 B` | `< 0x10000` | After `mm_put_star` |
 | `S7b_ChorTail_Install` tail | `0x0A884..0x0A885` | `2 B` | `< 0x10000` | After `mm_sel_install` |
@@ -203,7 +204,7 @@ Single source of truth for all custom H8S/2320 ROM caves, hook sites, HD44780 CG
 | `patch[0xAE]` | `0x18624` | **Used — Stage 6** | LFO 3 Wave (`0..31`) → `X_LFO3_WAVE` (`X:$0500`) |
 | `patch[0xAF]` | `0x18625` | **Used — Stage 6** | LFO 3 Depth (`0..127`) → `X_LFO3_DEPTH` (`X:$0507`) |
 | `patch[0xB2]` | `0x18628` | **Used — `v1.6.0a`** | Filter Character (bit 0 = Model `0:Analog/1:Digital`, bits 1..2 = Overdrive Type `0:Tube/1:Hard/2:Digital` wrap; `0x00` default) → `X_FILT_CHAR` (`X:$0509`) |
-| `patch[0xB4]` | `0x1862A` | **Used — Stage 6** | LFO 3 Dest (`0..6`) → `X_LFO3_DEST` (`X:$0508`; copied to unused `0x17AAA`, old reader `0x14310` dead/`C12`) |
+| `patch[0xB4]` | `0x1862A` | **Used — Stage 6 / `v1.6.2`** | LFO 3 Dest (`0..7`, `7 = OFF`) → `X_LFO3_DEST` (`X:$0508`; copied to unused `0x17AAA`, old reader `0x14310` dead/`C12`) |
 | `patch[0xB5]` | `0x1862B` | **Used — Stage 6b** | LFO 3 Unipolar (bit 0: `0`=Bipolar, `1`=Unipolar) → `X_LFO3_MODE` (`X:$0504`; `0x17AAB` overwritten by MIDI RX `0x1565A`) |
 | `patch[0xBC]` | `0x18632` | **Used — Stage 6b** | LFO 3 Init Phase (`0..127`) → `X_LFO3_PHOFF` (`X:$0501 = phase << 17`; `0` stock/CC/FX/table/part refs!) |
 | `patch[0xD0]` | `0x18646` | **Used — `v1.6.0b`** | Mod Matrix Slot 2 Config (`(src<<4)\|dst`, `0x00` default) → `X:$0511..$0512` |

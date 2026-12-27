@@ -114,9 +114,9 @@ init_dma_tx_end:
         movep   #>$000040,x:<<M_SAICR
         movep   #>$000ed8,x:<<M_PCRC
         movep   #>$000fd8,x:<<M_PRRC    ; ESAI + bit8 debug out; bits 0,1,2,5 LEDs OFF
-        movep   #>$000000,x:<<M_TX0
-        movep   #>$000000,x:<<M_TX1
-        movep   #>$000000,x:<<M_TX2
+        move    #>$ffffa0,r0            ; Zero M_TX0..M_TX2 ($FFFFA0..$FFFFA2, saves 2w!)
+        rep     #$03
+        move    y0,x:(r0)+
         movep   #>$817d07,x:<<M_TCR
         movep   #>$017d03,x:<<M_RCR
 
@@ -135,8 +135,9 @@ init_dma_tx_end:
         jsr     <codec_spi_send
 
         ; --- Enable Timer 1, ESAI IPL 0, Unmask IRQs, Clear HF3 (Boot Ready) ---
-        movep   #>$000001,x:<<M_TCSR1
-        movep   #>$000001,x:<<M_IPRP
+        move    #<$01,a1
+        movep   a1,x:<<M_TCSR1
+        movep   a1,x:<<M_IPRP
         andi    #$7c,mr
         bclr    #$04,x:<<M_HCR
         jmp     <boot_handshake
