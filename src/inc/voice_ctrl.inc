@@ -408,16 +408,17 @@ vc_mm_src_end:
         move    a,y:(r2+n2)
 vc_mm_slot_end:
 vc_mm_commit:
-        ; Commit 1-block persistent destinations (LFO1/2 Rate, LFO1+2 Amt, Amp Dec/Rel) -> X_VSTATE+$26..$29
-        move    #<Y_MM_LFO1R,r6         ; Hoisted before r1 calc -> hides AGU latency on r6 & r1!
+        ; Commit 1-block persistent destinations (AMPR, L1RT, L2RT, LFAM, AMPD) -> X_VSTATE+$26..$2A
+        move    #<Y_MM_AMPR,r6          ; Hoisted before r1 calc -> hides AGU latency on r6 & r1!
         move    r5,a
-        add     #<VS_MM_LFO1R,a
+        add     #<VS_MM_REL,a
         move    a1,r1
         move    y:(r6)+,a
         move    a,x:(r1)+       y:(r6)+,b
         move    b,x:(r1)+       y:(r6)+,a
         move    a,x:(r1)+       y:(r6)+,b
-        move    b,x:(r1)+
+        move    b,x:(r1)+       y:(r6)+,a
+        move    a,x:(r1)+
 
         ; --- 4e. Stage 3 ZDF Filter Control (Full Stock Menu Parity + Hoisting) ---
         jsr     <vc_calc_filter
@@ -579,20 +580,19 @@ vc_env_step:
         asr     b                       ; 0.5 * sus_tgt
         move    b,y:<Y_TMP1             ; Y_TMP1 = half_tgt
         move    x:(r1+$02),a            ; raw H8S dec
+        move    x:(r5+VS_MM_DEC),b      ; v1.6.3 Dest 10: Amp Env 1 Decay mod
         jmp     <ves_dr_bias
 ves_rel:
         clr     b
         move    b,y:<Y_TMP1             ; Y_TMP1 = half_tgt = 0
         move    x:(r1+$03),a            ; raw H8S rel
+        move    x:(r5+VS_MM_REL),b      ; v1.6.3 Dest 6: Amp Env 1 Release mod
 ves_dr_bias:
         move    #<$67,y1                ; Dec/Rel bias = $670000 (251 ms @ 64, 8.84 s @ 127)
-        jset    #$04,x1,ves_dr_nomm     ; v1.6.0b Dest 9: Amp Env 1 only (Env 2 x1=$10 skips!)
-        move    x:(r5+VS_MM_DR),b
-        asr     #$02,b,b                ; ±4 octaves (16x longer / 16x shorter Dec/Rel!)
-        sub     y1,b
-        neg     b                       ; $670000 - (mod >> 2), hardware-saturated!
-        move    b,y1
-ves_dr_nomm:
+        jclr    #$04,x1,ves_dr_mm       ; v1.6.3: Amp Env 1 (x1=$08) keeps mod; Env 2 (x1=$10) clears!
+        clr     b
+ves_dr_mm:
+        move    b,y:<Y_TMP3             ; Save Env 1 Dec/Rel mod (0 for Env 2!)
         move    #<0,x0                  ; Y_TMP2 = 0 (not attacking)
         move    x0,y:<Y_TMP2
         jmp     <ves_do_remap
@@ -607,9 +607,41 @@ ves_atk:
         move    a,y:<Y_TMP1             ; Y_TMP1 = half_tgt
         move    x:(r1+$01),a            ; raw H8S atk
         move    #<$6e,y1                ; Atk bias = $6E0000 (1.33 ms @ 0, 227 ms @ 64, 8.06 s @ 127)
+        clr     b
+        move    b,y:<Y_TMP3             ; Attack never modulated by AMPD/AMPR!
         move    x0,y:<Y_TMP2            ; Save atk_mask
 ves_do_remap:
-        jsr     <vc_remap_rate          ; a = r_eff (preserves y0, r0, r1, r3, r4, r5, r6!)
+        ; Power-Law Envelope Rate Remapper: a = 2^(y1 + 0.78125*log2(a) - 1.5*mod)
+        ; Compresses H8S's 13.2-oct rate onto a musical ~10.3-oct analog knob curve;
+        ; Env 1 Dec/Rel Mod Matrix sweeps full 0..127 range exponentially (±11.8 oct @ ±0.5, clamped [$14..$67])!
+        tst     a
+        jeq     <ves_have_rate          ; Guard uninitialized rate == 0
+        clb     a,b                     ; b1 = -e in [-22..0]
+        normf   b1,a                    ; a = mantissa in [$400000..$7FFFFF]
+        move    #<$40,x0                ; 0.5 Q23 ($400000, 1w!)
+        sub     x0,a                    ; a - 0.5 in [0..$3FFFFF]
+        asr     #$04,a,a                ; frac in $040000/oct
+        asl     #$12,b,b                ; int in $040000/oct
+        add     b,a                     ; log2(r_h8s) in $040000/oct
+        move    a,x1
+        move    #<$64,x0                ; p = 0.78125 = $640000 (1w!)
+        mpy     x0,x1,a
+        asl     a                       ; p * log2(r_h8s) in $080000/oct
+        add     y1,a                    ; + bias ($670000 Dec/Rel, $6E0000 Atk)
+        clr     a ifmi
+        move    y:<Y_TMP3,b             ; Env 1 Dec/Rel mod (0 for Atk / Env 2 / unmodulated)
+        tst     b
+        jeq     <ves_exp_call
+        sub     b,a                     ; -1.0 * mod (pos mod -> slower rate = longer time!)
+        asr     b
+        sub     b,a                     ; -1.5 * mod (full 0..127 sweep for bipolar LFO ±0.5!)
+        cmp     y1,a                    ; y1 == $670000 (~slider 0, 6.3 ms)
+        tfr     y1,a ifgt
+        move    #<$14,x0                ; $140000 (~slider 127, 8.84 s, zero stall!)
+        cmp     x0,a
+        tfr     x0,a iflt
+ves_exp_call:
+        jsr     <vc_exp_lut             ; a = r_eff (preserves y0, r0, r1, r3, r4, r5, r6!)
 ves_have_rate:
         move    a,x1                    ; x1 = r_eff
         move    y:<Y_TMP1,a             ; half_tgt
@@ -644,32 +676,6 @@ ves_apply:
 ves_ret_cur:
         move    y:<Y_TMP0,a
 ves_done:
-        rts
-
-; -----------------------------------------------------------------------------
-; Shared Power-Law Envelope Rate Remapper: a = 2^(y1 + 0.78125 * log2(a))
-; Compresses H8S's 13.2-oct rate onto a musical ~10.3-oct analog knob curve!
-; Inputs: a = raw H8S Q23 rate, y1 = bias ($670000 Dec/Rel, $6E0000 Atk)
-; Output: a = remapped Q23 rate (preserves y0, r0, r1, r3, r4, r5, r6)
-; -----------------------------------------------------------------------------
-vc_remap_rate:
-        tst     a
-        jeq     <vrr_ret                ; Guard uninitialized rate == 0
-        clb     a,b                     ; b1 = -e in [-22..0]
-        normf   b1,a                    ; a = mantissa in [$400000..$7FFFFF]
-        move    #<$40,x0                ; 0.5 Q23 ($400000, 1w!)
-        sub     x0,a                    ; a - 0.5 in [0..$3FFFFF]
-        asr     #$04,a,a                ; frac in $040000/oct
-        asl     #$12,b,b                ; int in $040000/oct
-        add     b,a                     ; log2(r_h8s) in $040000/oct
-        move    a,x1
-        move    #<$64,x0                ; p = 0.78125 = $640000 (1w!)
-        mpy     x0,x1,a
-        asl     a                       ; p * log2(r_h8s) in $080000/oct
-        add     y1,a                    ; + bias
-        clr     a ifmi
-        jmp     <vc_exp_lut             ; Tail-call shared H8S 2^x LUT!
-vrr_ret:
         rts
 
 ; -----------------------------------------------------------------------------
@@ -1437,12 +1443,8 @@ vco_sm_mac_end:
         move    y:<Y_MM_PITCH,b         ; v1.6.0b Dest 5: All-Osc Pitch (±2 oct Env/Vel/MW, ±1 oct LFO)
         asr     #$03,b,b
         add     b,a
-        ; Stage 6 Dest 4 (Entropy) + v1.6.0b Dest 6 (Unison/Opposing Detune): Osc 1 (+det), Osc 2 (-det), Osc 3 (0)
-        move    y:<Y_MM_DETUNE,b
-        asr     #$06,b,b
+        ; Stage 6 Dest 4 (Entropy): Osc 1 (+det), Osc 2 (-det), Osc 3 (0)
         move    y:<Y_L3_DETUNE,x0
-        add     x0,b
-        move    b,x0
         move    r6,b
         move    r5,y0
         sub     y0,b

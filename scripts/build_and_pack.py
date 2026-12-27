@@ -3028,7 +3028,7 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s7_ft_str.emit(0x54, 0x70)
     # v1.6.1 11 x 4-char Destination Names (44 B) + mm_put4 helper (14 B) = 58 B -> total 74 / 82 B (+8 B spare!)
     s7_ft_str.mark("MM_DST_NAMES")
-    s7_ft_str.emit(*b"OFF CUT RES DRV CHARPITCDETUL1RTL2RTLFAMAMPD")  # 44 B (ends even!)
+    s7_ft_str.emit(*b"OFF CUT RES DRV CHARPITCAMPRL1RTL2RTLFAMAMPD")  # 44 B (ends even!)
     s7_ft_str.mark("mm_put4")                             # 14 B: print 4 chars from @er5+ via LCD_PUTCH
     s7_ft_str.emit(0xF0, 0x04)                            # mov.b #4, r0h
     s7_ft_str.mark("p4_lp")

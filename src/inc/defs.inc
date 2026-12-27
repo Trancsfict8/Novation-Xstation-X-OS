@@ -225,7 +225,7 @@ X_FILT_CHAR     equ     $0509       ; v1.6.0a Filter Character (patch[0xB2]: b0=
 X_DIST_TYPE     equ     $050c       ; Repurposed Part 1 Rev Type (ws[7], $0002A0..$000E4E) -> 4-Mode Dist Selector!
 ; v1.6.0b 3-Slot Mod Matrix HI08 Parameter Block in Bypassed Part 1 Reverb/Delay X-RAM (X:$050D..$0516)
 X_MM_ANY        equ     $050d       ; Non-zero iff any of Slots 1..3 has Depth != 0 (H8S precomputed fast-skip!)
-X_MM_SLOTS      equ     $050e       ; 3 slots x 3 words ($050E..$0516): [src_off(0..8), dst_id(0..9), depth_q23]
+X_MM_SLOTS      equ     $050e       ; 3 slots x 3 words ($050E..$0516): [src_off(0..8), dst_id(0..10), depth_q23]
 X_PAN_SPREAD    equ     $0519       ; Repurposed Part 1 Delay Width ($04DD+$3C; H8S FX+0x20/patch[0xD8], Init=0) -> Pan Spread (0..$7FFE00)
 X_PAN_RATE      equ     $051a       ; Synth Pan Mod Rate (free; 0 when Rate==0 or Sync!=Off)
 X_PAN_SYNC      equ     $051b       ; Synth Pan Mod Sync Rate mult (0 when Sync==Off)
@@ -394,11 +394,12 @@ VS_FS2_PH0      equ     $22         ; Osc 2 Virus FatSaw phase A ($22) & phase B
 VS_FS2_PH1      equ     $23
 VS_FS3_PH0      equ     $24         ; Osc 3 Virus FatSaw phase A ($24) & phase B ($25)
 VS_FS3_PH1      equ     $25
-VS_MM_LFO1R     equ     $26         ; v1.6.1 Mod Matrix per-voice LFO 1 Rate mod (1-block latency)
-VS_MM_LFO2R     equ     $27         ; v1.6.1 Mod Matrix per-voice LFO 2 Rate mod (1-block latency)
-VS_MM_LFOA      equ     $28         ; v1.6.1 Mod Matrix per-voice LFO 1+2 Amount mod (1-block latency)
-VS_MM_DR        equ     $29         ; v1.6.1 Mod Matrix per-voice Amp Env 1 Decay/Release mod (1-block latency)
-; +$2A..+$2D (4 words/voice) free inside X_VSTATE (SSAW7 phases moved to X_SS_PH_BASE!)
+VS_MM_REL       equ     $26         ; v1.6.3 Mod Matrix per-voice Amp Env 1 Release mod (1-block latency)
+VS_MM_LFO1R     equ     $27         ; v1.6.1 Mod Matrix per-voice LFO 1 Rate mod (1-block latency)
+VS_MM_LFO2R     equ     $28         ; v1.6.1 Mod Matrix per-voice LFO 2 Rate mod (1-block latency)
+VS_MM_LFOA      equ     $29         ; v1.6.1 Mod Matrix per-voice LFO 1+2 Amount mod (1-block latency)
+VS_MM_DEC       equ     $2a         ; v1.6.3 Mod Matrix per-voice Amp Env 1 Decay mod (1-block latency)
+; +$2B..+$2D (3 words/voice) free inside X_VSTATE (SSAW7 phases moved to X_SS_PH_BASE!)
 VS_AMP_R_CUR    equ     $2e         ; Right-ch smoothed voice amplitude (VS_AMP_CUR = Left)
 VS_AMP_R_STEP   equ     $2f         ; Right-ch 16-sample amplitude ramp step
 VS_NOISE_Z2     equ     $30         ; Colored noise 2nd-pole state z2
@@ -447,11 +448,11 @@ Y_MM_RES        equ     $0002       ; Dest 2: Filter Resonance
 Y_MM_DRV        equ     $0003       ; Dest 3: Filter Overdrive
 Y_MM_PW         equ     $0004       ; Dest 4: Osc Character (OSC_PW across Osc 1-3)
 Y_MM_PITCH      equ     $0005       ; Dest 5: All-Osc Pitch (±2 oct Env/Vel/MW, ±1 oct LFO)
-Y_MM_DETUNE     equ     $0006       ; Dest 6: Unison / Opposing Detune (Osc 1 +Δ, Osc 2 -Δ, Osc 3 0)
+Y_MM_AMPR       equ     $0006       ; Dest 6: Amp Env 1 Release (exponential full 0..127 sweep)
 Y_MM_LFO1R      equ     $0007       ; Dest 7: LFO 1 Rate (exponential ±5.4 oct @ LFO ±0.5)
 Y_MM_LFO2R      equ     $0008       ; Dest 8: LFO 2 Rate (exponential ±5.4 oct @ LFO ±0.5)
 Y_MM_LFOAMT     equ     $0009       ; Dest 9: Combined LFO 1+2 Amount
-Y_MM_DR         equ     $000a       ; Dest 10: Amp Env 1 Decay / Release
+Y_MM_DEC        equ     $000a       ; Dest 10: Amp Env 1 Decay (exponential full 0..127 sweep)
 
 ; Clean-room zero-page hot scratch (Y:$0010 .. Y:$002A — verified untouched by H8S!)
 ; Enables 1-word / 1-cycle short-address moves (`y:<...`) across all ISR & block loops!

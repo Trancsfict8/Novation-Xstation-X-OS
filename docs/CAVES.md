@@ -80,7 +80,7 @@ Single source of truth for all custom H8S/2320 ROM caves, hook sites, HD44780 CG
 | `S7b_09BA6_SlotPtrs` | `0x09BA6..0x09BC9` | `36 / 36 B` | `0 B` | `v1.6.0b` | Dead 0-XREF fn (`< 0x10000`); `mm_get_slot_ptrs` (`er2=&cfg`, `er3=&dep` for active slot `0..2`) |
 | `S7b_09EC2_SrcStar` | `0x09EC2..0x09EF7` | `52 / 54 B` | `2 B` | `v1.6.0b` | Dead 0-XREF fn (`< 0x10000`); `MM_SRC_NAMES` (`32 B`) + `mm_put_star` (`20 B` @ `0x09EE2`) |
 | `S4_BootFX` | `0x0A414..0x0A427` | `20 / 20 B` | `0 B` | Stage 4/5 (`v1.5.1`) | Dead FX init inside `0x0A3FE`; Synth Part 1 (`@0x1B2B0=1`) + jump to `boot_fx_dist` (`0x0AA30`) |
-| `S7_DelayP1_NotchStr` | `0x0A5A0..0x0A5F1` | `74 / 82 B` | `8 B` | `v1.6.0a`/`v1.6.2` | Unlinked `Delay_P1`; `s7_filt_type_str` (`16 B`), `11×4` `MM_DST_NAMES` (`44 B` @ `0x0A5B0`, `OFF..L1RT,L2RT,LFAM,AMPD`), `mm_put4` (`14 B` @ `0x0A5DC`) |
+| `S7_DelayP1_NotchStr` | `0x0A5A0..0x0A5F1` | `74 / 82 B` | `8 B` | `v1.6.0a`/`v1.6.3` | Unlinked `Delay_P1`; `s7_filt_type_str` (`16 B`), `11×4` `MM_DST_NAMES` (`44 B` @ `0x0A5B0`, `OFF..PITC,AMPR,L1RT,L2RT,LFAM,AMPD`), `mm_put4` (`14 B` @ `0x0A5DC`) |
 | `S5_EqMidEnter` | `0x0A602..0x0A61B` | `26 / 26 B` | `0 B` | Stage 5 (`v1.4.7`) | Reclaimed Delay P2 strings (`0x0A602..0x0A61B`); EQ Mid signed `-64..+63` entry + curve + Menu LED |
 | `Delay_P2` | `0x0A61C..0x0A679` | `94 / 94 B` | `0 B` | Stage 4 (`v1.5.1`) | Bypassed Delay Menu P2; HI08 `Y:$053C` poll + `> $5200` guard + `0..8` CPU vertical bar level (`r0h / 13`) |
 | `S7b_RevP1_MMDesc` | `0x0A6AE..0x0A6E9` | `58 / 60 B` | `2 B` | `v1.6.0b` | Unlinked `Reverb_P1` part A (`< 0x10000`); `MM_DESC` (`20 B`) + 3 trampolines (`12 B`) + `MM_SLOT_OFFS` (`6 B`) + `MM_SRC_DSP_LUT` (`8 B`) + `"Depth: \0OFF\0"` (`12 B`) |
