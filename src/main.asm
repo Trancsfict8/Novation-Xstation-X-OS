@@ -27,14 +27,14 @@
 ; =============================================================================
         org     P:$0002
 awb_master_limiter:
-        move    #>Y_MIX_BUF_L,r4
-        clr     b                       ; b = max(|L|, |R|) across 32 words
-        do      #$20,aml_pk_end
+        move    x:<X_P_MIXL,r4
+        clr     b                       ; b = max(|L|, |R|) across 64 words (32 L + 32 R)
+        do      #$40,aml_pk_end
         move    y:(r4)+,a
         abs     a
         max     a,b
 aml_pk_end:
-        move    #>$7fffff,a             ; Default g_tgt = 1.0 (transparent!)
+        move    x:<X_P_ONE,a            ; Default g_tgt = 1.0 (transparent!)
         cmp     #>$5a8279,b             ; Peak > -3 dBFS ($5A8279 = 0.7071)?
         jle     <aml_env
         tfr     b,a                     ; a = blk_peak (> 0.7071)
@@ -43,22 +43,22 @@ aml_pk_end:
         jsr     <vc_div_q23             ; a = 0.7071 / blk_peak in (0.707, 1.0)
         move    y:<Y_TMP8,r2
 aml_env:
-        move    y:>Y_LIM_GAIN,x0        ; Current limiter gain
+        move    x:<X_LIM_GAIN,x0        ; Current limiter gain
         cmp     x0,a                    ; g_tgt < cur? (Attack!)
         jlt     <aml_st
-        sub     x0,a                    ; Release: cur += (g_tgt - cur) >> 6 (~21 ms)
-        asr     #$06,a,a
+        sub     x0,a                    ; Release: cur += (g_tgt - cur) >> 5 (~21 ms @ 1.5 kHz)
+        asr     #$05,a,a
         add     x0,a
         cmp     #>$7ff800,a
         jlt     <aml_st
-        move    #>$7fffff,a
+        move    x:<X_P_ONE,a
 aml_st:
-        move    a,y:>Y_LIM_GAIN
+        move    a,x:<X_LIM_GAIN
         cmp     #>$7fffff,a
         jeq     <aml_done               ; Unity gain -> 0 audio-rate cycles!
-        move    #>Y_MIX_BUF_L,r4
+        move    x:<X_P_MIXL,r4
         move    a,y0                    ; Hides r4 AGU latency (with DO below)!
-        do      #$20,aml_app_end
+        do      #$40,aml_app_end
         move    y:(r4),x0
         mpy     x0,y0,a
         move    a,y:(r4)+
@@ -85,10 +85,19 @@ fz_sat:
 bio_clr_256:
         move    r6,r0
         move    #<0,x0
-        do      #$100,bio_c256_end
+        rep     #$100
         move    x0,x:(r0)+
-bio_c256_end:
         rts
+
+; Asymmetric 7-Saw JP-8000 Supersaw Detune Ratios (relocated into IVT1 tail!)
+p_ss_ratios:
+        dc      $000000                 ;  0.00000000 (center)
+        dc      $f1eac3                 ; -0.11002313 (outer -)
+        dc      $f7f368                 ; -0.06288439 (mid -)
+        dc      $fd8041                 ; -0.01952356 (inner -)
+        dc      $028c7c                 ; +0.01991221 (inner +)
+        dc      $07f509                 ; +0.06216538 (mid +)
+        dc      $0dc100                 ; +0.10745242 (outer +)
 
         org     P:$003e
         jsr     >audio_isr              ; ESAI Transmit Last Slot Interrupt (TLIE)
@@ -126,13 +135,14 @@ main_block_loop:
         movep   x:<<M_TCR1,a
         move    a1,y:<Y_BLK_TCR1_S
 
-        ; 1. Block-rate (fs/16 = 3 kHz) voice control, pots & optional CPU guard
+        ; 1. Block-rate (fs/32 = 1.5 kHz) voice control, pots & optional CPU guard
         jsr     <ctrl_update_block
 
-        ; 2. Render 8 polyphonic voices (16 samples) into Y_MIX_BUF_L/R
+        ; 2. Render 8 polyphonic voices (32 samples) into Y_MIX_BUF_L/R
         jsr     <render_block_8_voices
 
         ; 2b. Stage 4 Stereo FX: 2x Oversampled Distortion -> 3-Band TPT EQ (True Bypass)
+        jsr     <hi08_poll              ; Extra drain ahead of FX (>= 24 kHz floor!)
         jsr     <fx_process_block
 
         ; 3. Soft-clip limiter, Main/Phones vol ramp -> inactive TX0/1/2 + LEDs

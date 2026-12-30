@@ -6,83 +6,84 @@
 
 ```mermaid
 flowchart LR
-    H8S["H8S/2320 Host OS + Verified >=0x04000 UI/LFO3 Hooks\nKeys / Knobs / MIDI / Live CGRAM / Telemetry / MenuBtn3"] -->|"HI08 Polled Bridge\nX:$0000..$051D\nY:$0077..$011E"| CTRL["ctrl_update_block (fs/16)\nAnalog RC ADSRs, 32 LFOs + Global LFO 3 (Entropy)\nMixer Mods, Glide, Pan Spread + Pan LFO, ZDF, CPU Guard"]
-    CTRL --> VOICES["render_block_8_voices (DO #$10)\n8 Poly Voices × 3 Modern Oscs (Character Morphs)\n+ Sync / Ring / TZFM / Noise"]
-    VOICES --> FILT["filter_zdf_block (DO #$10)\n24 dB Ladder / 12 dB SVF (~19.8 kHz)\n+ Wide-Open LP Bypass"]
-    FILT --> BUS["Y_MIX_BUF_L/R[16]\n+12 dB Synth Bus Boost"]
+    H8S["H8S/2320 Host OS + Verified >=0x04000 UI/LFO3/Arp Hooks\nKeys / Knobs / MIDI / Live CGRAM / Telemetry / MenuBtn 2,3,8"] -->|"HI08 Polled Bridge\nX:$0000..$051D\nY:$0077..$011E"| CTRL["ctrl_update_block (fs/32)\nAnalog RC ADSRs, 32 LFOs + Global LFO 3 + 15-Dst Mod Matrix\nMixer Mods, Glide, Pan Spread + Pan LFO, ZDF/Phaser, CPU Guard"]
+    CTRL --> VOICES["render_block_8_voices (DO #$20)\n8 Poly Voices × 3 Modern Oscs (Character Morphs)\n+ Sync / Ring / TZFM / Noise"]
+    VOICES --> FILT["filter_zdf_block (DO #$20)\n24 dB Ladder (c=0.50 Comp) / 12 dB SVF / 4-Stage Phaser\n+ Wide-Open LP Bypass"]
+    FILT --> BUS["Y_MIX_BUF_L/R[32]\n+12 dB Synth Bus Boost"]
     BUS --> DIST["fx_dist_block (96 kHz 2× OS)\n4-Mode (Tube / H-Clip / Rectif / SRR)\n2-Page Dist Menu + Phase-Aligned Mix + DC Block"]
-    DIST --> EQ["fx_eq_block (DO #$10)\n3-Band Stereo TPT EQ\n(200 Hz / 2.0 kHz / 5.6 kHz)"]
+    DIST --> EQ["fx_eq_block (DO #$20)\n3-Band Stereo TPT EQ\n(200 Hz / 2.0 kHz / 5.6 kHz)"]
     EQ --> OUT["audio_write_block\n-3 dBFS Brickwall Limiter + Vol Ramps\n→ Ping-Pong ESAI TX0/1/2 + DAX"]
 ```
 
 ### Dual-CPU Hardware Split & Bootloader Invariant
-- **Host MCU (Renesas H8S/2320):** Runs the factory OS (`XS3003 OS`) with **permanent byte-for-byte protection of the entire `0x00000..0x03FFF` bootloader sector** (enforced by `verify_bootloader_protection()` before & after `.syx` round-trip; full byte map in [`docs/bootloader_map.md`](bootloader_map.md)). Only `26` length-checked in-place ASCII overrides (`config/lcd_overrides.json`), single-source `VERSION` sync, and verified `>= 0x04000` H8S hooks placed inside 0-XREF dead/bypassed caves (`142 B` reserve remaining in [`docs/CAVES.md`](CAVES.md)) extend the UI/workflow:
-  - **Live CGRAM Parameter Graphics (`0x02..0x04`):** All-17-wave 10×8 Osc Character glyphs (auto-generated for intense `Waves 12..16`) + Line 1 `"Osc 1/2/3 Character"`, 4 Distortion curves + `BYP`, live 10×8 Filter response (LP/BP/HP/**Notch V-dip**) + `OPEN`, live 15×8 Env 1/2 ADSR contour, live 15×8 3-Band EQ curve + signed Mid (`-64..+63`).
+- **Host MCU (Renesas H8S/2320):** Runs the factory OS (`XS3003 OS`) with **permanent byte-for-byte protection of the entire `0x00000..0x03FFF` bootloader sector** (enforced by `verify_bootloader_protection()` before & after `.syx` round-trip; full byte map in [`docs/bootloader_map.md`](bootloader_map.md)). Only `26` length-checked in-place ASCII overrides (`config/lcd_overrides.json`), single-source `VERSION` sync, and verified `>= 0x04000` H8S hooks placed inside 0-XREF dead/bypassed/deduped caves (`489 B` reserve remaining in [`docs/CAVES.md`](CAVES.md)) extend the UI/workflow:
+  - **Live CGRAM Parameter Graphics (`0x02..0x04`):** All-17-wave 10×8 Osc Character glyphs (auto-generated for intense `Waves 12..16`) + Line 1 `"Osc 1/2/3 Character"`, 4 Distortion curves + `BYP`, live 10×8 Filter response (LP/BP/HP/**Notch V-dip**/**2-Notch Phaser**) + `OPEN`, live 15×8 Env 1/2 ADSR contour, live 15×8 3-Band EQ curve + signed Mid (`-64..+63`).
   - **2-Page Distortion & EQ Menus + Synth FX Lock:** Distortion P1 (`Dst Type:`/`Dist Mix:`) → P2 (`Compensation:`/`Output Level:`), EQ P1 → P2 (`Pan Spread:`/`Output Level:`) with automatic Menu LED, Synth Part 1 + Distortion boot-default, FX `1/2` & `1+2` lock, and FX Select `Distortion ↔ EQ` skip (all non-Synth templates `!= 0x29` pass straight through to stock).
   - **Live Idle Telemetry (`12.5 Hz`) & 20×16 Pixel Boot Logo (`0x00..0x08`):** `0..8` Active Voice Stack Meter (`0x05`, Col 7), 1-cell vertical CPU bar meter (`0x06`, Col 6, polling DSP `Y_CPU_LOAD_LAST` @ `Y:$053C`, `#.#.#` top-10% cap; **`CGRAM 0x07` FREE**), 400 ms sticky Lightning Bolt (`0x08`, Col 8) on voice steal / DSP `vc_cpu_guard`, and boot-once `X-OS` pixel emblem (`0x088FC`).
-  - **Filter Menu (`MenuBtn 2` P3/P4), Global LFO 3 (`MenuBtn 3` P14/P15) & 3-Slot Mod Matrix (`Select`/`Control`):** Filter `Analog/Digital` Model + `Tube/Hard/Digital` Overdrive Type (`patch[0xB2]` → `X:$0509`) + `12 dB Notch` (`Type 3`); 3-way LFO Select lighting the wired 3rd LFO LED (`0x17A4D` bit 2), `Waveform ▲` wrap-around / `Dest ▼` button split, Bank 2 Rate/Depth knobs, and `MenuBtn 3` virtual Pages 14 & 15 (`patch[0xAD..0xAF, 0xB4, 0xB5 b0, 0xBC]`); **3-Slot Mod Matrix** via lower-right `Select` (enter + Play/Synth LED blink / cycle `M1→M2→M3→M1`), `Bank/Page` (`*SRC↔*DST↔*Depth`), `Data/Value` edit, and live always-active `Control` knob Quick-Depth (`-64..+63`, `0=OFF`), stored in 6 verified-clean 7-bit SysEx-safe patch bytes (`0x7C/0x8B`, `0xD0/0x47`, `0x5F/0x60` → `X:$050D..$0516`).
+  - **Filter Menu (`MenuBtn 2` P3/P4), Global LFO 3 (`MenuBtn 3` P14/P15), Arp Time Division (`MenuBtn 8` P4), Osc Semitone `±24` & 3-Slot Mod Matrix (`Select`/`Control`):** Filter `Analog/Digital` Model + `Tube/Hard/Digital` Overdrive Type (`patch[0xB2]` → `X:$0509`) + `12 dB Notch` (`Type 3`) + **4-Stage `PHASER`** (`Type 4`); 3-way LFO Select lighting the wired 3rd LFO LED (`0x17A4D` bit 2), `Waveform ▲` wrap-around / `Dest ▼` button split, Bank 2 Rate/Depth knobs, and `MenuBtn 3` virtual Pages 14 & 15 (`patch[0xAD..0xAF, 0xB4, 0xB5 b0, 0xBC]`); **`MenuBtn 8` Page 4 `"Arp Time Div"`** exposing all 16 stock Arp Clock Divisions (`patch[0x55]`, live `0x15F1A` sync); **Osc 1/2/3 Semitone `-24..+24`** (`CC 40/48/56` widened `[40, 88]` on pot `0x08AB8` & encoder `0x07F38`, `64 = 0` legacy center preserved); **3-Slot Mod Matrix** (`M1:*ENV2 > CUTOF` 5-char destination layout, 8 Sources × 15 Destinations incl. `FLTDC`/`FLTSU` and Cross-Mod `M2AMT`/`M3AMT`) via `Select`, `Bank/Page`, `Data/Value`, and live `Control` Quick-Depth (`patch[0x7C/8B, D0/47, 5F/60]` → `X:$050D..$0516`).
 - **Audio DSP (DSP56367 @ 174 MHz, `PCTL = $0D001C`):** Runs 100% clean-room 24-bit fixed-point (Q23) assembly at **48 kHz** (`3,625` cycles/sample) or **44.1 kHz** (`3,945` cycles/sample), auto-detected from ESAI/Timer 1 (`M_TCR1`).
-- **HI08 Bridge (`src/inc/hi08.inc`) & Mandatory H8S Readback (`docs/voice_ram_contract.md`):** Polled continuously in `main_block_loop` and once per voice inside `render_block_8_voices` (`>= 24 kHz` drain floor); preserves the 3 stock per-voice Y-RAM handshake words (`Y:$007E`, `Y:$0085`, `Y:$0087`) for seamless H8S voice stealing, note-off, and legato glide.
+- **HI08 Bridge (`src/inc/hi08.inc`) & Mandatory H8S Readback (`docs/voice_ram_contract.md`):** Polled continuously in `main_block_loop`, twice per voice inside `render_block_8_voices` (entry + mid-voice `rb_voice_amp`), and pre-FX (`>= 24 kHz` drain floor at 32-sample block size); preserves the 3 stock per-voice Y-RAM handshake words (`Y:$007E`, `Y:$0085`, `Y:$0087`) for seamless H8S voice stealing, note-off, and legato glide.
 
 ---
 
 ## 2. Memory Map & Resource Budget
 
-### P-RAM Layout (`3,659 / 3,660` Words — `100.0%` Used, `1` Word Free — `v1.6.3`)
+### P-RAM Layout (`3,619 / 3,660` Words — `98.9%` Used, `41` Words Free — `v1.7.0`)
 The stock H8S bootloader loads up to `3,660` 24-bit words starting at `P:$0000`. Because `M_IPRP = $000001` and only the ESAI Transmit Last Slot interrupt (`P:$003E`, `TLIE`) is enabled, both unused flash-backed IVT pockets (`P:$0002..$003D` = 60 words and `P:$0040..$00FF` = 192 words) are 100% utilized with `0` undecoded Ghidra words and `0` `lra` instructions.
 
 | Region / Module | P-Words | Address Range / Role |
 |---|---:|---|
-| `src/main.asm` (incl. IVT Pocket 1 & `P:$0000..$003F`) | 76 | Reset (`$0000`), `awb_master_limiter` + `fz_sat` + `bio_clr_256` (`$0002..$003D`), `audio_isr` vector (`$003E`), `main_block_loop` |
-| `src/inc/fx_eq.inc` (IVT Pocket 2 `P:$0040..$00FF`) | 192 | 3-Band Stereo TPT EQ (w/ 0 dB bypass state clear), `synth_bus_boost`, relocated helpers (`vc_div_q23`, `vc_mix_chk`, `vc_exp_lut`, `va_run_osc`, `ow_noise_pre`, `owf_fold_1`) |
-| `src/inc/hw_init.inc` | 176 | PLL, AAR0/1, ping-pong DMA0..4 (loop-rolled TX DMA1..3), ESAI, CODEC SPI, boot Sine LUT & EQ consts |
+| `src/main.asm` (incl. IVT Pocket 1 & `P:$0000..$003F`) | 77 | Reset (`$0000`), `awb_master_limiter` + `fz_sat` + `bio_clr_256` + `p_ss_ratios` (`$0002..$003D`), `audio_isr` vector (`$003E`), `main_block_loop` |
+| `src/inc/fx_eq.inc` (IVT Pocket 2 `P:$0040..$00FF`) | 192 | 3-Band Stereo TPT EQ (w/ 0 dB bypass state clear), `synth_bus_boost`, relocated helpers (`vc_inv_lut`, `vc_div_q23`, `vc_mix_chk`, `vc_exp_lut`, `va_run_osc`, `va_mix_osc_block`, `ow_noise_pre`, `owf_fold_1`) |
+| `src/inc/hw_init.inc` | 195 | PLL, AAR0/1, ping-pong DMA0..4 (inline DE bit), ESAI, CODEC SPI, boot Sine LUT, EQ consts, & `boot_init_zp_pool` (`21w` zero-page constant/pointer pool) |
 | `src/inc/hi08.inc` | 46 | Boot handshake (`HF3`, `Y:$0FFF`, `Y:$002C`, `Y:$002B`), `hi08_poll` |
-| `src/inc/audio_io.inc` | 198 | Minimal `audio_isr` (~2.0% est. silicon), ESAI TX0/1/2 + DAX, LEDs (`bclr x:<<M_PRRC`) |
-| `src/inc/voice_ctrl.inc` | 1,283 | `fs/16` control, Analog RC ADSRs (exp Mod Matrix `AMPD`/`AMPR`), 32 LFOs (`SMTH RAND`/`NOISE`), **Global LFO 3 (7 Dests + `OFF`)**, **3-Slot Mod Matrix (8 Src → 11 Dst incl. exp `L1RT`/`L2RT`/`AMPR`/`AMPD`)**, Noise Env 2, Pan Spread + Pan LFO, Mixer Mods, CPU Guard, ZDF ctrl |
-| `src/inc/osc_engine.inc` | 907 | 17 `DO #$10` oscillator kernels, **Osc Character morphs**, intense `Waves 12..16` post-pass, loop-inverted 7-saw `SSAW7`, `DO #$02` Fat Saw, Flat-Top mipmaps |
-| `src/inc/filter_zdf.inc` | 247 | 24 dB Roland/Prophet ZDF Ladder + 12 dB Cytomic TPT SVF (incl. **Notch**), **Analog/Digital Model**, **Tube/Hard/Wrap OD**, Wide-Open LP Bypass |
-| `src/inc/voice_audio.inc` | 248 | 8-voice `DO #$10` block render, MSB-aligned `VS_FLAGS`, fast `a2` Hard Sync, ZDF hook, stereo L/R amp ramp |
-| `src/inc/fx_dist.inc` | 286 | 4-Mode 2× OS (96 kHz) Stereo Distortion (`Tube`/`H-Clip`/`Rectif`/`SRR`), 3.0-smp phase-aligned `Dist Mix`, LFO 3 `Dist Drv` mod (clamped), DC Blocker |
-| **Total Span (`P:$0000..$0E4A`)** | **3,659** | **`1`w free in Main Tail (`P:$0E4B`), `0` undecoded Ghidra words, `0` `lra`** |
+| `src/inc/audio_io.inc` | 192 | Minimal `audio_isr` (32-sample half toggle, ~1.5% est. silicon), ESAI TX0/1/2 + DAX, LEDs (`bclr x:<<M_PRRC`) |
+| `src/inc/voice_ctrl.inc` | 1,279 | `fs/32` control, Analog RC ADSRs (exp `AMPD`/`AMPR`/`FLTD` + `FLTS`), 32 LFOs, **Global LFO 3 (7 Dests + `OFF`)**, **3-Slot Mod Matrix (8 Src → 15 Dst incl. Cross-Mod `M2AM`/`M3AM`)**, Noise Env 2, Pan Spread + Pan LFO, Mixer Mods, CPU Guard (`lsr a` normalized `Y_CPU_LOAD_LAST`), ZDF/Phaser ctrl |
+| `src/inc/osc_engine.inc` | 867 | 17 `DO #$20` oscillator kernels, **Osc Character morphs**, intense `Waves 12..16` post-pass, loop-inverted 7-saw `SSAW7`, `DO #$02` Fat Saw, Flat-Top mipmaps |
+| `src/inc/filter_zdf.inc` | 295 | 24 dB Roland/Prophet ZDF Ladder (**`c = 0.50` exact Analog resonance bass comp**) + 12 dB Cytomic TPT SVF (incl. **Notch**) + **Per-Voice 4-Stage Phaser (`Type 4`)**, **Analog/Digital Model**, **Tube/Hard/Wrap OD**, Wide-Open LP Bypass |
+| `src/inc/voice_audio.inc` | 213 | 8-voice `DO #$20` block render, mid-voice `hi08_poll`, MSB-aligned `VS_FLAGS`, fast `a2` Hard Sync, ZDF/Phaser hook, stereo L/R amp ramp |
+| `src/inc/fx_dist.inc` | 263 | 4-Mode 2× OS (96 kHz) Stereo Distortion (`Tube`/`H-Clip`/`Rectif`/`SRR`), 3.0-smp phase-aligned `Dist Mix`, LFO 3 `Dist Drv` mod (clamped), DC Blocker |
+| **Total Span (`P:$0000..$0E22`)** | **3,619** | **`41`w free in Main Tail (`P:$0E23..$0E4B`), `0` undecoded Ghidra words, `0` `lra`** |
 
 ### Internal X-RAM (`X:$0000..$2BFF` — Silicon Ceiling `X:$2BFF`)
-- `X:$0000..$051D`: Stock H8S parameter mirror (8 voices at `X:$002E + v*$64`, incl. `VX_VEL = +$40` raw Note-On velocity; Part 1 Synth FX `X:$04E2..$051D` incl. `X_DIST_MIX = $04FE`, Global LFO 3 `X:$0500..$0508`, `X_FILT_CHAR = $0509`, `X_DIST_TYPE = $050C`, **3-Slot Mod Matrix `X_MM_ANY = $050D` + `X_MM_SLOTS = $050E..$0516`**, `X_PAN_SPREAD = $0519`, and Pan Mod LFO `X:$051A..$051D`).
+- `X:$0008..$0020`: Zero-page constant/pointer pool (`X_P_ONE..X_P_MIPCLN`, 21 words initialized by `boot_init_zp_pool`) + 4 promoted single-word private audio scalars (`X_LIM_GAIN`, `X_FX_DIST_WAS`, `X_VOL_PH_STEP`, `X_PAN_LFO_PH`; 0 stock H8S hits).
+- `X:$0025..$051D`: Stock H8S parameter mirror (8 voices at `X:$002E + v*$64`, incl. `VX_VEL = +$40` raw Note-On velocity; Part 1 Synth FX `X:$04E2..$051D` incl. `X_DIST_MIX = $04FE`, Global LFO 3 `X:$0500..$0508`, `X_FILT_CHAR = $0509`, `X_DIST_TYPE = $050C`, **3-Slot Mod Matrix `X_MM_ANY = $050D` + `X_MM_SLOTS = $050E..$0516`**, `X_PAN_SPREAD = $0519`, and Pan Mod LFO `X:$051A..$051D`).
 - `X:$1000..$13FF`: Boot-generated 1,024-word Sine LUT (`±0.5` Q23).
 - `X:$1400..$1BFF`: Boot-generated 8-band × 256-sample Flat-Top Clean Saw mipmap (`X_MIP_CLEAN`), shared by Supersaw and Virus Fat Saw.
-- `X:$1C00..$1C3F`: 16-sample block scratch (`X_OSC_BUF`, `X_OSC2_BUF`, `X_SYNC_TM`, `X_PH_BUF`).
-- `X:$2000..$21FF`: Per-voice hot audio state (`8 voices × $40` words: 3 unified 8-word osc blocks, amp/pan ramps, Virus FatSaw phases `+$20..+$25`, Mod Matrix persistent slots `VS_MM_REL/LFO1R/LFO2R/LFOA/DEC` `+$26..+$2A`, `3w`/voice free `+$2B..+$2D`, ZDF states & hoisted coeffs, LFO S&H latches).
+- `X:$1C00..$1C7F`: 32-sample block scratch (`X_OSC_BUF`, `X_OSC2_BUF`, `X_SYNC_TM`, `X_PH_BUF`).
+- `X:$2000..$21FF`: Per-voice hot audio state (`8 voices × $40` words: 3 unified 8-word osc blocks, amp/pan ramps, Virus FatSaw phases `+$20..+$25`, Mod Matrix persistent slots `VS_MM_REL/LFO1R/LFO2R/LFOA/DEC/FLTD/FLTS` `+$26..+$2C`, `1w`/voice free `+$2D`, ZDF/Phaser states `VS_FILT_S1..S4` & `VS_FILT_DEN`, LFO S&H latches).
 - `X:$2200..$2207`: Boot-initialized 3-Band TPT EQ constants (`$2200..$2204`), `X_LFO3_SH` (`$2205`), and permanently-zero `X_MM_ZERO` anchor (`$2206..$2207`).
 - `X:$2210..$228F`: Dedicated 7-Saw Supersaw phase + HPF state (`X_SS_PH_BASE`, `8 voices × $10` words).
-- `X:$2290..$2BFF`: **2,416 words free** 0-wait internal X-RAM (`+ 8w` at `$2208..$220F`).
+- `X:$2290..$2BFF`: **2,416 words free** 0-wait internal X-RAM (`+ 8w` at `$2208..$220F`, `+ 896w` at `$1C80..$1FFF`).
 
 ### Internal Y-RAM (`Y:$0000..$1BFF`) & External SRAM (`X:$040000..$07FFFF`)
-- `Y:$0000..$000A`: Zero-page 11-word Mod Matrix Destination Bus (`Y_MM_DST..Y_MM_DEC`, incl. `Y:$0006 = Y_MM_AMPR`, 1-word short-address taps).
+- `Y:$0000..$000E`: Zero-page 15-word Mod Matrix Destination Bus (`Y_MM_DST..Y_MM_M3AM`, incl. `Y_MM_FLTD` `$0B`, `Y_MM_FLTS` `$0C`, Cross-Mod `Y_MM_M2AM` `$0D`, `Y_MM_M3AM` `$0E`).
 - `Y:$0010..$003F`: Zero-page single-cycle scratch (`Y_TMP0..Y_TMP9`, 7-word `audio_isr` save area `Y:$0022..$0028`, DMA/DAX/LED counters, LFO 3 outputs `Y:$0034..$003A`, and promoted zero-page audio scalars `Y_VOL_MAIN_CUR/STEP`, `Y_VOL_PH_CUR`, `Y_PAN_VAL`, `Y_FX_DIST_CUR` at `Y:$003B..$003F`).
 - `Y:$0062..$006E`: Smoothed physical pots & MIDI controllers (`$62..$68`) extended into zero-copy Mod Matrix Source Bus `Y_MM_SRCS` (`$66..$6E`: MW, AT, [Breath], raw LFO3, Env1, Env2, LFO1, LFO2, Vel).
 - `Y:$0077..$011E`: Per-voice H8S readback & control state (`8 voices × $15` words, including `VY_LFO1_PREV`/`VY_LFO2_PREV` and `VY_LFO1_DLY`/`VY_LFO2_DLY`).
 - `Y:$0400..$0487`: Precomputed Supersaw detuned phase increments (`$0400..$047F`) & per-voice smoothed base cutoff (`$0480..$0487`).
-- `Y:$053C`: `Y_CPU_LOAD_LAST` — live 16-sample `M_TCR1` block tick telemetry polled by H8S idle screen at `12.5 Hz`.
+- `Y:$053C`: `Y_CPU_LOAD_LAST` — live 32-sample `M_TCR1` block ticks normalized via `lsr a` to the exact 16-sample telemetry scale (`$7140` = 100% @ 48 kHz) polled by H8S at `12.5 Hz`.
 - `Y:$0600..$09FF`: Free H8S boot-uploaded math tables — 512-word `2^x` exponential LUT (`Y:$0600`) and 512-word `0.25/x` reciprocal LUT (`Y:$0800`).
-- `Y:$1000..$113F`: 16-sample ping-pong ESAI DMA buffers (`RX0/1`, `TX0/1/2` × 2 halves × 32 words).
-- `Y:$1140..$117F`: 16-sample stereo synth bus (`Y_MIX_BUF_L/R`), per-voice mix (`Y_VOICE_MIX`), and Virus FatSaw accumulator (`Y_SS_ACC`).
-- `Y:$1180..$11C5`: FX, Limiter, SRR, Pan LFO, and Global LFO 3 runtime state (zero external SRAM required).
+- `Y:$1000..$127F`: 32-sample ping-pong ESAI DMA buffers (`RX0/1`, `TX0/1/2` × 2 halves × 64 words).
+- `Y:$1280..$12FF`: 32-sample stereo synth bus (`Y_MIX_BUF_L/R`), per-voice mix (`Y_VOICE_MIX`), and Virus FatSaw accumulator (`Y_SS_ACC`).
+- `Y:$1300..$1323`: Contiguous FX, SRR (`Y_FX_DIST_L/R_ST..SRR` cleared via `rep #$1c`), and Global LFO 3 runtime state (**2,268 words free** Y-RAM `Y:$1324..$1BFF`).
 - `X:$040000..$0413FF` (External 256K SRAM): 5 morphing spectral wavetables (4 frames × 256 samples each), procedurally generated at boot.
 
 ### H8S/2320 ROM Caves & Custom SRAM Summary (Full Map in [`docs/CAVES.md`](CAVES.md))
 - **Bootloader (`0x00000..0x03FFF`):** `0` unauthorized bytes modified (`PASS` before & after `.syx` round-trip).
-- **Remaining Verified Cave Reserve:** **`142 B`** total (`44 B` `< 0x10000` + `98 B` `>= 0x10000`).
+- **Remaining Verified Cave Reserve:** **`489 B`** total (**`267 B` `< 0x10000`** + **`222 B` `>= 0x10000`**).
 - **Custom H8S SRAM:** `6 B` boot-zeroed internal RAM (`0xFFF408..0xFFF40D`: `telem_div`, `steal_hold`, `telem_cache`, `voice_cache`, `mm_slot`, `mm_field`; `~498 B` internal RAM free + `136 B` ext SRAM `0x17C06..0x17C8D`).
 
 ---
 
-## 3. 16-Sample Ping-Pong DMA Block Engine & CPU Telemetry
+## 3. 32-Sample Ping-Pong DMA Block Engine & CPU Telemetry
 
-Audio is processed in **16-sample ping-pong blocks (`0.33 ms` latency @ 48 kHz)**:
+Audio is processed in **32-sample ping-pong blocks (`0.67 ms` latency @ 48 kHz)**:
 
-1. **Minimal `audio_isr` (`src/inc/audio_io.inc`):** Saves only 7 zero-page registers, feeds DAX S/PDIF from the active TX1 half, and on every 16th frame measures exact 1-sample `M_TCR1` period (`dt >> 4`), toggles `Y_DMA_HALF`, reloads ESAI DMA0..4 to the new half, and raises `Y_BLOCK_READY = 1` (**~55 cyc/sample avg = ~2.0% est. silicon @ 48 kHz**).
-2. **Block Control Rate (`ctrl_update_block`, `fs/16 ≈ 3.0 kHz`):** Runs once per 16-sample block, matching stock H8S timing. Computes linear 16-sample ramps for voice L/R amplitudes, filter cutoff `G`, and Main/Phones volume pots.
-3. **Two-Tier Dynamic CPU Protection (`vc_cpu_guard`) & Idle Telemetry:** Measures exact wall-clock 16-sample block ticks via `M_TCR1` into `Y_CPU_LOAD_LAST` (`Y:$053C`, 48 kHz budget = `16 × $0714 = $7140`):
-   - **Tier 1 (`> 72%`, `$5200`):** Fast-fades (`-50%`/blk, `3.0 ms`) the quietest releasing voice and triggers the H8S idle-screen **400 ms Lightning Bolt**.
+1. **Minimal `audio_isr` (`src/inc/audio_io.inc`):** Saves only 7 zero-page registers, feeds DAX S/PDIF from the active TX1 half, and on every 32nd frame measures exact 1-sample `M_TCR1` period (`dt >> 5`), toggles `Y_DMA_HALF`, reloads ESAI DMA0..4 (`$40`-word halves, `$80`-word channel stride), and raises `Y_BLOCK_READY = 1`.
+2. **Block Control Rate (`ctrl_update_block`, `fs/32 = 1.5 kHz`):** Runs once per 32-sample block (halving per-voice control overhead from ~14.7% → ~12.5% of total 8-voice CPU). All envelopes (biases `$6F`/`$76`, floor `$1C`), LFO rates/delays, portamento, and pot/MIDI smoothers are rescaled 1:1 to `fs/32`, with 32-sample linear ramps (`>> 5`) for voice L/R amplitudes, filter cutoff `G`, and Main/Phones volumes.
+3. **Two-Tier Dynamic CPU Protection (`vc_cpu_guard`) & Idle Telemetry:** Measures exact wall-clock 32-sample `M_TCR1` ticks and applies `lsr a` before storing `Y_CPU_LOAD_LAST` (`Y:$053C`), preserving the exact 48 kHz telemetry scale (`$7140` = 100%) and H8S idle bar calibration:
+   - **Tier 1 (`> 72%`, `$5200`):** Fast-fades (`-50%`/blk) the quietest releasing voice and triggers the H8S idle-screen **400 ms Lightning Bolt**.
    - **Tier 2 (`> 80%`, `$5B00`):** Emergency fast-fade of the quietest held voice so worst-case 8-voice dual-Supersaw + 24 dB NL + FX chords never crackle or overrun.
 
 ---
@@ -107,19 +108,20 @@ All 17 waveforms (`0..16`) execute as branchless `DO #$10` block kernels via an 
 - **Analog RC-Charge / Exponential Envelopes (Env 1 & Env 2):**
   - **Attack:** Authentic RC charging curve targeting an overshoot rail (`1.33 ms` click-free instant minimum, `227 ms` @ 12 o'clock, `8.06 s` max, full Amp Env Velocity via `VX_ENV1_PEAK`) with click-free retrigger/voice-steal pickup.
   - **Decay & Release:** Musical power-law exponential curves (`6.3 ms` min, `251 ms` @ 12 o'clock, `8.84 s` max) with anti-stall minimum step floor for clean Sustain-Up tracking, exact zero-reaching Release, and independent Mod Matrix exponential modulation (`AMPD` / `AMPR`, full `0..127` sweep clamped `[$140000, $670000]`).
-- **ZDF Nonlinear Filter (`filter_zdf.inc`):**
-  - **24 dB Roland/Prophet 4-Pole ZDF Ladder (LP/BP/HP)** & **12 dB Cytomic TPT SVF (LP/BP/HP/Notch):** Exact `(1 - G) * S` TPT feedback with Q21 headroom, block-hoisted `inv_den` via `Y:$0800`, selectable **`Analog`/`Digital` Filter Model** & **`Tube`/`Hard`/`Digital` wrap Overdrive** (`X_FILT_CHAR` @ `X:$0509`, `MenuBtn 2` P3/P4), HF resonance taming up to **`~19.8 kHz`** with zero limit cycles, and **Wide-Open LP Bypass** (`OPEN`, `-29.2%` CPU).
+- **ZDF Nonlinear Filter & Per-Voice 4-Stage Phaser (`filter_zdf.inc`):**
+  - **24 dB Roland/Prophet 4-Pole ZDF Ladder (LP/BP/HP)** & **12 dB Cytomic TPT SVF (LP/BP/HP/Notch):** Exact `(1 - G) * S` TPT feedback with Q21 headroom, **`c = 0.50` exact Analog resonance bass compensation** (`u = x_in - k*(y4 - 0.5*x_in)` restoring `+8.56 dB` low-end passband volume at high resonance in Analog mode), block-hoisted `inv_den` via `Y:$0800`, selectable **`Analog`/`Digital` Filter Model** & **`Tube`/`Hard`/`Digital` wrap Overdrive** (`X_FILT_CHAR` @ `X:$0509`, `MenuBtn 2` P3/P4), HF resonance taming up to **`~19.8 kHz`** with zero limit cycles, and **Wide-Open LP Bypass** (`OPEN`, `-29.2%` CPU).
+  - **Per-Voice 4-Stage All-Pass Phaser (`Type 4`, `"PHASER   "`):** Reuses `VS_FILT_S1..S4` and `VS_FILT_DEN` (`ap4_prev`), delivering 2 deep phase-cancellation notches (`-43 dB` @ 0 Res, resonant feedback `0..0.85` via Resonance knob) tracked by Cutoff, Env 2, LFO 2, Keytrack, LFO 3, and Mod Matrix, with a procedural 2-notch 10×8 LCD glyph.
 - **LFO 1, LFO 2, Global LFO 3 (`X:$0500..$0508`), 3-Slot Mod Matrix (`X:$050D..$0516`) & Pan Spread (`X:$0519`):**
-  - LFO 1 & 2 support all 32 shapes (Shape 5 = C1 smoothstep **`SMTH RAND`**, Shape 31 = `fs/16` **`NOISE`**), Delay/Fade-In/Gate-Delay/Mode, and Mixer Level Mods.
+  - LFO 1 & 2 support all 32 shapes (Shape 5 = C1 smoothstep **`SMTH RAND`**, Shape 31 = `fs/32` **`NOISE`**), Delay/Fade-In/Gate-Delay/Mode, and Mixer Level Mods.
   - **Global LFO 3** reuses `vc_lfo_step` in bypassed Part 1 Reverb X-RAM (`X:$0500..$0508`), driving 7 destinations (`Flt Cut`, `Flt Res`, `Flt Env`, `Dist Drv`, `Entropy`, `Amp Trem`, `LFO1+2FM`) plus **`Dest 7 = OFF`** (silences panel routing while keeping raw `Y_MM_LFO3` active for the Mod Matrix).
-  - **3-Slot Modulation Matrix (`fs/16`):** 8 Sources (`LFO1`, `LFO2`, raw `LFO3`, `ENV1`, `ENV2`, `VELO`, `AFTT`, `MODW`) → 11 Destinations (`OFF`, `CUT`, `RES`, `DRV`, `CHAR`, `PITC`, `AMPR`, `L1RT`, `L2RT`, `LFAM`, `AMPD`) via zero-page destination bus `Y:$0000..$000A` and `X_VSTATE+$26..$2A`, with `X_MM_ANY == 0` fast-skip and full-range exponential scaling on `L1RT`/`L2RT`/`AMPR`/`AMPD`.
+  - **3-Slot Modulation Matrix (`fs/32`):** 8 Sources (`LFO1`, `LFO2`, raw `LFO3`, `ENV1`, `ENV2`, `VELO`, `AFTT`, `MODW`) → **15 Destinations** (`OFF  `, `CUTOF`, `RESON`, `DRIVE`, `CHAR `, `PITCH`, `AMPRL`, `LFO1R`, `LFO2R`, `LFAMT`, `AMPDC`, **`FLTDC`**, **`FLTSU`**, **`M2AMT`**, **`M3AMT`**) via zero-page destination bus `Y:$0000..$000E` and `X_VSTATE+$26..$2C`, with `X_MM_ANY == 0` fast-skip, sequential Cross-Mod (`M1 → M2AM → M2 → M3AM → M3`), and full-range exponential scaling on `LFO1R`/`LFO2R`/`AMPRL`/`AMPDC`/`FLTDC`.
   - **Simultaneous Pan Spread & Stock Pan Mod LFO:** Dedicated `X_PAN_SPREAD` (`X:$0519`, EQ Page 2, Init `0`) spreads alternating voices L/R continuously while stock Pan Mod LFO (`X:$051A..$051D`) runs simultaneously on top of it.
 
 ---
 
 ## 6. Stereo FX & Output Pipeline — Synth Part 1 (`src/inc/fx_dist.inc`, `src/inc/fx_eq.inc`, `src/main.asm`)
 
-Runs in-place on `Y_MIX_BUF_L/R[16]` in **`+12 dB Boost → 4-Mode Distortion → 3-Band EQ → -3 dBFS Brickwall Limiter`** order. All FX parameters read **Part 1 (`X:$04E2..$051D`)**; Audio Input 2 (Part 0) and Delay/Chorus/Reverb/Compressor are bypassed (`no control` LCD labels) to dedicate P-RAM and cycles to 8-voice synthesis and 96 kHz oversampled distortion.
+Runs in-place on `Y_MIX_BUF_L/R[32]` in **`+12 dB Boost → 4-Mode Distortion → 3-Band EQ → -3 dBFS Brickwall Limiter`** order. All FX parameters read **Part 1 (`X:$04E2..$051D`)**; Audio Input 2 (Part 0) and Delay/Chorus/Reverb/Compressor are bypassed (`no control` LCD labels) to dedicate P-RAM and cycles to 8-voice synthesis and 96 kHz oversampled distortion.
 
 1. **Pre-FX `+12 dB` Synth Bus Boost (`synth_bus_boost` in `fx_eq.inc`):** Clean `×4` saturating makeup gain ahead of FX.
 2. **4-Mode 2× Oversampled (96 kHz) Stereo Distortion + Parallel Dry/Wet Mix (`fx_dist.inc`):**

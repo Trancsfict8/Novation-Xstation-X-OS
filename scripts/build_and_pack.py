@@ -2686,26 +2686,32 @@ STAGE6B_OSC3_CAVE     = 0x12748   # 622 B contiguous (0x12748..0x129B5) -> S6b_O
 STAGE6_VEL_HOOK       = 0x13478   # 60 B (0x13478..0x134B3, stock bypassed VX_ENV3_PEAK; 0x134B4..0x134EF VX_ENV1_PEAK restored!)
 STAGE6B_MB2_CNT_ADDR  = 0x0D85E   # Stock: 0x02 (2 pages) -> 0x04 (4 pages: +Filter Model, +Overdrive Type)
 STAGE6B_MB3_CNT_ADDR  = 0x0D85F   # Stock: 0x0E (14 pages) -> 0x10 (16 pages: 0..15)
+STAGE7C_MB8_CNT_ADDR  = 0x0D864   # v1.7.0 Stock: 0x04 (4 pages) -> 0x05 (5 pages: +Page 4 Arp Time Div)
 STAGE6B_MB3_ENT_HOOK  = 0x0D954   # Stock: 5E 00 49 64 (jsr @0x04964) -> jmp @s6b_enter_disp
 STAGE6B_MB3_ENC_HOOK  = 0x0DA1A   # Stock: F8 01 6A A8 00 01 D3 03 -> jmp @s6b_enc + nop + nop
 STAGE6B_MB3_WRAP_HOOK = 0x0DA60   # Stock: 4B 14 0C 6E 1A 0E -> jmp @s6b_page_wrap + nop
 STAGE6B_MB3_DISP_HOOK = 0x0DA72   # Stock: 5E 00 49 B2 (jsr @0x049B2) -> jsr @s6b_disp
 STAGE7_FT_MAX_HOOK    = 0x073B2   # Stock: 78 60 6A 21 00 00 00 12 (mov.b @(0x12,er6),r1h) -> jsr @s7_filt_type_max
 STAGE7_FT_STR_PTR     = 0x0DAA6   # Stock: 98 D0 (Filter Type LCD enum ptr) -> A5 A0 (Delay_P1 <0x10000!)
-STAGE7_DELAY_P1_CAVE  = 0x0A5A0   # Unlinked Delay_P1 cave (82 B cap: 0x0A5A0..0x0A5F1, < 0x10000!)
-# v1.6.0b 3-Slot Modulation Matrix H8S hooks & verified caves:
+STAGE7_DELAY_P1_CAVE  = 0x0A5A0   # Unlinked Delay_P1 cave (82 B cap: 0x0A5A0..0x0A5F1, < 0x10000; 38 B used, 44 B free!)
+# v1.6.0b / v1.7.0 3-Slot Modulation Matrix & v1.7.0 Mega-Caves:
 STAGE7B_MM_REVP1_CAVE = 0x0A6AE   # 60 B (<0x10000, unlinked Reverb_P1 A): MM_DESC (20B) + 3x4B tramps + LUTs/strings
-STAGE7B_MM_REVP1B_CV  = 0x0A6EE   # 10 B (<0x10000, unlinked Reverb_P1 B): STR_MM_ARROW (" ->\0")
-STAGE7B_MM_09BA6_CAVE = 0x09BA6   # 36 B (<0x10000, Dead09BA6): mm_get_slot_ptrs (36/36 B)
-STAGE7B_MM_09EC2_CAVE = 0x09EC2   # 54 B (<0x10000, Dead09EC2): MM_SRC_NAMES (32B) + mm_put_star (20B)
-STAGE7B_MM_087A2_CAVE = 0x087A2   # 52 B (<0x10000, Dead087A2): mm_control_knob entry & in-Matrix fast path
+STAGE7B_MM_REVP1B_CV  = 0x0A6EE   # 10 B (<0x10000, unlinked Reverb_P1 B): STR_MM_ARROW (" >\0", 3 B used, 7 B free!)
 STAGE7B_MM_04FB0_CAVE = 0x04FB0   # 12 B (<0x10000, Dead04FB0): STR_NOTCH ("NOTCH    \0", 10 B)
-STAGE7B_MM_CHORT_CAVE = 0x0A860   # 38 B (<0x10000, S5_ChorMega tail): mm_sel_install (install MM_DESC + blink LED)
-STAGE7B_MM_15EDA_CAVE = 0x15EDA   # 32 B (>=0x10000, Dead15EDA): mm_ctrl_popup (live Idle Quick-Depth popup)
+STAGE7B_MM_15EDA_CAVE = 0x15EDA   # 32 B (>=0x10000, Dead15EDA): mm_ctrl_popup + mm_fx_exit
 STAGE7B_MM_16A06_CAVE = 0x16A06   # 30 B (>=0x10000, Dead16A06): mm_popup_ret (0x080F6 normal-knob auto-return)
 STAGE7B_MM_SEL_PTR    = 0x0B51A   # Stock: 00 00 72 78 (cid 0x87 lower-right Select button)
 STAGE7B_MM_CTRL_PTR   = 0x0B60A   # Stock: 00 00 7F 98 (cid 0x88 lower-right Control knob)
 STAGE7B_MM_POPUP_HOOK = 0x080F6   # Stock: 6A 2E 00 01 F2 94 5A 00 D9 5C (POPUP_ARM menu return)
+# v1.7.0 Mega-Caves (>=0x10000) + Osc Semitone +-24 hooks (frees 0x087A2, 0x09BA6, 0x09EC2, 0x0A860 <0x10000!):
+STAGE7C_MOD_BR_ADDR   = 0x11CD4   # Stock: 78 60 6A 29 00 00 00 0A -> bra.w mod_drv + nop + nop
+STAGE7C_MOD_DRV_ADDR  = 0x11D56   # 60 B: 2 B rts + 58 B 3-osc PitchMod loop (ends 0x11D92 -> bra 0x11E72)
+STAGE7C_MOD_CAVE_ADDR = 0x11D92   # 224 B contiguous (>=0x10000): relocated v1.6.0b routines + mm_putN
+STAGE7C_PIT_BR_ADDR   = 0x11F56   # Stock: 6B 21 00 01 7A 86 -> bra.w pitch_drv + nop
+STAGE7C_PIT_DRV_ADDR  = 0x1202C   # 72 B: 2 B rts + 70 B 3-osc Pitch loop (ends 0x12074)
+STAGE7C_PIT_CAVE_ADDR = 0x12074   # 382 B contiguous (>=0x10000): MM_DST_NAMES(76B) + mm_enc_turn + osc_semi + s7_filt_notch
+STAGE7C_SEMI_POT_HOOK = 0x08AB8   # Stock: 78 60 6A 21 00 00 00 12 (mov.b @(0x12,er6),r1h) -> jsr @osc_semi_pot
+STAGE7C_SEMI_ENC_HOOK = 0x07F38   # Stock: 78 60 6A 2D 00 00 00 11 (mov.b @(0x11,er6),r5l) -> jsr @osc_semi_enc
 
 STAGE6_ENV3_SKIP_ADDR = 0x12D6A   # 16 B skip (mov.w #0x71,r4; bsr 0x11C4A; bsr 0x12E00; bra 0x12EC2)
 STAGE6_ENV3_CAVE_ADDR = 0x12D7A   # 134 B contiguous (0x12D7A..0x12DFF)
@@ -2793,6 +2799,11 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
         "LCD_PRINT_S8":     0x0000895A,
         "NTH_STR":          0x0000922C,
         "LFO_WAVE_STR":     0x00009776,
+        "SYNC_STR_FN":      0x00009866,  # Stock Arp/LFO sync string formatter (r6l=0..15 -> er6="32nd T".."1 bar")
+        "ARP_SET_SYNC":     0x00015F1A,  # Stock Arp clock divider updater (r1l=0..15; updates live Arp timer!)
+        "OSC_MOD_BODY":     0x00011CDC,  # Shared 122 B Osc 1/2/3 PitchMod body (ends in rts @ 0x11D56)
+        "FILT_MOD_CONT":    0x00011E72,  # Stock Filter Mod continuation after Osc 3 PitchMod
+        "OSC_PITCH_BODY":   0x00011F5C,  # Shared 208 B Osc 1/2/3 Pitch body (ends in rts @ 0x1202C)
         "STR_STOCK_OFF":    0x0000991E,  # Stock ROM "OFF\0"
         "STR_STOCK_ON":     0x00009922,  # Stock ROM "ON \0"
         "STR_L3_DEST":      str_base + 0,
@@ -2888,41 +2899,19 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_send.mark("STR_L3_PHASE")
     s6b_send.emit(*b"LFO 3 Init Phase\x00\x00")           # 17 B + 1 B even pad
 
-    # v1.6.0a Filter Type Button Max=3 Hook (0x073B2 -> jsr @s7_filt_type_max; 28 B)
-    # In Synth Mode (@0x1D288==0x29) & Filter Type ctrl ((@(0x15,er6)&0x3F)==0x31), expand max 2 -> 3 (Notch)!
+    # v1.7.0 Filter Type Button Max=4 Hook (0x073B2 -> jsr @s7_filt_type_max; 28 B)
+    # In Synth Mode (@0x1D288==0x29) & Filter Type ctrl ((@(0x15,er6)&0x3F)==0x31), expand max 2 -> 4 (LP/BP/HP/Notch/Phaser)!
     s6b_send.mark("s7_filt_type_max")
     s6b_send.emit(0x6E, 0x61, 0x00, 0x12)                 # mov.b @(0x12, er6), r1h (stock max)
     s6b_send.emit(0x6A, 0x20, 0x00, 0x01, 0xD2, 0x88, 0xA0, 0x29)  # Synth Mode?
     s6b_send.bcc8(0x46, "ftm_rts")
     s6b_send.emit(0x6E, 0x60, 0x00, 0x15, 0xE0, 0x3F, 0xA0, 0x31)  # bit5 + fmt ID 0x11 == Filter Type!
     s6b_send.bcc8(0x46, "ftm_rts")
-    s6b_send.emit(0xF1, 0x03)                             # max = 3 (LP/BP/HP/Notch!)
+    s6b_send.emit(0xF1, 0x04)                             # max = 4 (LP/BP/HP/Notch/Phaser!)
     s6b_send.mark("ftm_rts")
     s6b_send.emit(0x54, 0x70)                             # rts
 
-    # v1.6.0a Procedural 10x8 Filter LCD Graphic Notch V-Dip Branch (jumped from C13 flp; 40 B)
-    s6b_send.mark("s7_filt_notch")
-    s6b_send.emit(0xAB, 0x03)                             # cmp.b #3, r3l (Type == Notch?)
-    s6b_send.bcc8(0x47, "fn_do")
-    s6b_send.emit(0x0C, 0x48, 0x18, 0x28)                 # displaced flp: r0l = x - fc_col (sets Z/N!)
-    s6b_send.jmp24("C13_FLP_CONT")                        # LP/BP/HP -> exact stock C13 path!
-    s6b_send.mark("fn_do")
-    s6b_send.emit(0x0C, 0x48, 0x18, 0x28)                 # diff = x - fc_col
-    s6b_send.bcc8(0x4A, "fn_abs")
-    s6b_send.emit(0x17, 0x88)                             # r0l = |diff|
-    s6b_send.mark("fn_abs")
-    s6b_send.emit(0xFC, 0x03, 0xA8, 0x00)                 # default passband y = 3; |diff| == 0?
-    s6b_send.bcc8(0x46, "fn_side")
-    s6b_send.emit(0xFC, 0x07)                             # deep V-dip bottom y = 7 at fc_col!
-    s6b_send.bcc8(0x40, "fn_plot")
-    s6b_send.mark("fn_side")
-    s6b_send.emit(0xA8, 0x01)                             # |diff| == 1?
-    s6b_send.bcc8(0x46, "fn_plot")
-    s6b_send.emit(0xFC, 0x06, 0x18, 0xAC)                 # walls: y = 6 - res_h (wide V -> surgical narrow notch!)
-    s6b_send.mark("fn_plot")
-    s6b_send.jmp24("C13_FPL")                             # -> plot_vline in C13!
-
-    # v1.6.0b Mod Matrix HI08 Streamer (X:$050D X_MM_ANY + X:$050E..$0516 3x3 unpacked slots)
+    # v1.6.0b / v1.7.0 Mod Matrix HI08 Streamer (X:$050D X_MM_ANY + X:$050E..$0516 3x3 unpacked slots)
     # Called from s6_lfo3_send (er5 = 0x600000 already initialized!). Preserves er3, er5, er6!
     s6b_send.mark("mm_hi08_send")
     s6b_send.emit(0x01, 0x00, 0x6D, 0xF3)                 # push.l er3
@@ -2948,10 +2937,10 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_send.emit(0, 0, 0, 0)
     s6b_send.emit(0x1A, 0x91, 0x68, 0x01)                 # er1 = 0; r1h = src_off (0..8)
     s6b_send.bsr16("HI08_WR_X")
-    # Word 1: dst_id = cfg & 0x0F (clamp >10 -> 0)
-    s6b_send.emit(0x1A, 0x91, 0x0C, 0xA1, 0xE1, 0x0F, 0xA1, 0x0A)  # er1=0; r1h=cfg&0xF; cmp #10
+    # Word 1: dst_id = cfg & 0x0F (clamp >14 -> 0)
+    s6b_send.emit(0x1A, 0x91, 0x0C, 0xA1, 0xE1, 0x0F, 0xA1, 0x0E)  # er1=0; r1h=cfg&0xF; cmp #14
     s6b_send.bcc8(0x43, "mm_dok")                         # bls mm_dok
-    s6b_send.emit(0x18, 0x11)                             # clamp >10 -> 0 (OFF)
+    s6b_send.emit(0x18, 0x11)                             # clamp >14 -> 0 (OFF)
     s6b_send.mark("mm_dok")
     s6b_send.bsr16("HI08_WR_X")
     # Word 2: depth_q23 = (s7(patch[dep_off]) << 17) -> top byte r1h = (dep & 0x7F) << 1 -> e1=r1; r1h=0!
@@ -2962,13 +2951,13 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_send.bcc8(0x46, "mm_tx_lp")
     s6b_send.emit(0x01, 0x00, 0x6D, 0x73, 0x54, 0x70)     # pop.l er3; rts
 
-    # v1.6.0b Shared Matrix LCD Renderer (Line 1: "M1:*ENV2 -> DETU", Line 2: " Depth: +36" / "*Depth: OFF")
+    # v1.7.0 Shared Matrix LCD Renderer (Line 1: "M1:*ENV2 > CUTOF", Line 2: " Depth: +36" / "*Depth: OFF")
     # mm_draw_menu: shows '*' cursor (r4l=1); mm_draw_common: caller sets r4l (1=Menu, 0=Live Control Popup)
     s6b_send.mark("mm_draw_menu")
     s6b_send.emit(0xFC, 0x01)                             # mov.b #1, r4l (show '*' cursor)
     s6b_send.mark("mm_draw_common")
     s6b_send.emit(0x01, 0x00, 0x6D, 0xF2, 0x01, 0x00, 0x6D, 0xF3, 0x01, 0x00, 0x6D, 0xF5)  # push er2,er3,er5
-    s6b_send.jsr24("mm_get_slot_ptrs")                    # er2=&cfg, er3=&dep (preserves r4l!)
+    s6b_send.bsr16("mm_get_slot_ptrs")                    # er2=&cfg, er3=&dep (preserves r4l!)
     s6b_send.jsr24("LCD_LINE1_POS")                       # Line 1 Col 0
     s6b_send.emit(0xFE, 0x4D)                             # 'M'
     s6b_send.jsr24("LCD_PUTCH")
@@ -2976,34 +2965,36 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_send.jsr24("LCD_PUTCH")
     s6b_send.emit(0xFE, 0x3A)                             # ':'
     s6b_send.jsr24("LCD_PUTCH")
-    s6b_send.emit(0xF8, 0x00)                             # field 0 = *SRC
-    s6b_send.jsr24("mm_put_star")
-    # 4-char SRC name: er5 = MM_SRC_NAMES + 4*((@er2 >> 4) & 7)
-    s6b_send.emit(0x1A, 0xD5, 0x68, 0x2D, 0x11, 0x0D, 0x11, 0x0D, 0xED, 0x1C)  # r5l = ((@er2>>2) & 0x1C) = 4*src!
+    s6b_send.emit(0xF8, 0x00)                             # field 0 = *SRC (Col 3)
+    s6b_send.bsr16("mm_put_star")
+    # 4-char SRC name (Cols 4..7): er5 = MM_SRC_NAMES + 4*((@er2 >> 4) & 7)
+    s6b_send.emit(0x1A, 0xD5, 0x68, 0x2D, 0x11, 0x0D, 0x11, 0x0D, 0xED, 0x1C)  # r5l = 4*src
     s6b_send.emit(0x7A, 0x15)                             # add.l #MM_SRC_NAMES, er5
     s6b_send.fixups.append((len(s6b_send.buf), "MM_SRC_NAMES", 4))
     s6b_send.emit(0, 0, 0, 0)
-    s6b_send.jsr24("mm_put4")
-    # " ->" (3 chars: Cols 8..10 via STR_MM_ARROW!)
+    s6b_send.emit(0xF0, 0x04)                             # r0h = 4 chars
+    s6b_send.bsr16("mm_putN")
+    # " >" (2 chars: Cols 8..9 via STR_MM_ARROW!)
     s6b_send.movl_imm(6, "STR_MM_ARROW")
     s6b_send.jsr24("LCD_PRINT_STR")
-    s6b_send.emit(0xF8, 0x01)                             # field 1 = *DST (Col 11)
-    s6b_send.jsr24("mm_put_star")
-    # 4-char DST name: er5 = MM_DST_NAMES + 4*(@er2 & 0x0F, clamp >10 -> 0)
-    s6b_send.emit(0x1A, 0xD5, 0x68, 0x2D, 0xED, 0x0F, 0xAD, 0x0A)
+    s6b_send.emit(0xF8, 0x01)                             # field 1 = *DST (Col 10)
+    s6b_send.bsr16("mm_put_star")
+    # 5-char DST name (Cols 11..15): er5 = MM_DST_NAMES + 5*(@er2 & 0x0F, clamp >14 -> 0)
+    s6b_send.emit(0x1A, 0xD5, 0x68, 0x2D, 0xED, 0x0F, 0xAD, 0x0E)
     s6b_send.bcc8(0x43, "mmd_ok")
     s6b_send.emit(0x18, 0xDD)
     s6b_send.mark("mmd_ok")
-    s6b_send.emit(0x10, 0x0D, 0x10, 0x0D)                 # r5l = 4 * dst
+    s6b_send.emit(0x0C, 0xD8, 0x10, 0x0D, 0x10, 0x0D, 0x08, 0x8D)  # r5l = 5 * dst (max 70 <= 255!)
     s6b_send.emit(0x7A, 0x15)                             # add.l #MM_DST_NAMES, er5
     s6b_send.fixups.append((len(s6b_send.buf), "MM_DST_NAMES", 4))
     s6b_send.emit(0, 0, 0, 0)
-    s6b_send.jsr24("mm_put4")
+    s6b_send.emit(0xF0, 0x05)                             # r0h = 5 chars!
+    s6b_send.bsr16("mm_putN")
     # Line 2: LCD_CLR_L2 (0x06E4C, zero bleed!) + "*Depth: " + "OFF" / signed -64..+63!
     s6b_send.jsr24("LCD_CLR_L2")
     s6b_send.jsr24("LCD_LINE2_POS")
     s6b_send.emit(0xF8, 0x02)                             # field 2 = *Depth
-    s6b_send.jsr24("mm_put_star")
+    s6b_send.bsr16("mm_put_star")
     s6b_send.movl_imm(6, "STR_MM_DEPTH")                  # "Depth: "
     s6b_send.jsr24("LCD_PRINT_STR")
     s6b_send.emit(0x68, 0x3E, 0xEE, 0x7F)                 # r6l = @er3 & 0x7F (0 = OFF!)
@@ -3017,26 +3008,22 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_send.mark("mm_dr_dn")
     s6b_send.emit(0x01, 0x00, 0x6D, 0x75, 0x01, 0x00, 0x6D, 0x73, 0x01, 0x00, 0x6D, 0x72, 0x54, 0x70)
 
-    # 0b2. v1.6.0a s7_filt_type_str + v1.6.1 11x4 MM_DST_NAMES & mm_put4 in Delay_P1 (< 0x10000: 74 / 82 B!)
-    s7_ft_str = H8Asm(STAGE7_DELAY_P1_CAVE, 82, "S7_DelayP1_NotchStr")
+    # 0b2. v1.7.0 s7_filt_type_str (Notch + Phaser) in Delay_P1 (< 0x10000: 38 / 82 B -> 44 B FREE <0x10000!)
+    s7_ft_str = H8Asm(STAGE7_DELAY_P1_CAVE, 82, "S7_DelayP1_TypeStr")
     s7_ft_str.mark("s7_filt_type_str")
     s7_ft_str.emit(0xAE, 0x03)                            # cmp.b #3, r6l
     s7_ft_str.bcc8(0x47, "ft_notch")
+    s7_ft_str.emit(0xAE, 0x04)                            # cmp.b #4, r6l
+    s7_ft_str.bcc8(0x47, "ft_phaser")
     s7_ft_str.jmp24("ORIG_98D0")                          # 0..2 -> stock LOW-PASS / BAND-PASS / HIGH-PASS
     s7_ft_str.mark("ft_notch")
     s7_ft_str.movl_imm(6, "STR_NOTCH")                    # 3 -> "NOTCH    " (in Dead04FB0!)
     s7_ft_str.emit(0x54, 0x70)
-    # v1.6.1 11 x 4-char Destination Names (44 B) + mm_put4 helper (14 B) = 58 B -> total 74 / 82 B (+8 B spare!)
-    s7_ft_str.mark("MM_DST_NAMES")
-    s7_ft_str.emit(*b"OFF CUT RES DRV CHARPITCAMPRL1RTL2RTLFAMAMPD")  # 44 B (ends even!)
-    s7_ft_str.mark("mm_put4")                             # 14 B: print 4 chars from @er5+ via LCD_PUTCH
-    s7_ft_str.emit(0xF0, 0x04)                            # mov.b #4, r0h
-    s7_ft_str.mark("p4_lp")
-    s7_ft_str.emit(0x6C, 0x5E)                            # mov.b @er5+, r6l
-    s7_ft_str.jsr24("LCD_PUTCH")
-    s7_ft_str.emit(0x1A, 0x00)                            # dec.b r0h
-    s7_ft_str.bcc8(0x46, "p4_lp")
-    s7_ft_str.emit(0x54, 0x70)                            # rts
+    s7_ft_str.mark("ft_phaser")
+    s7_ft_str.movl_imm(6, "STR_PHASER")                   # 4 -> "PHASER   "
+    s7_ft_str.emit(0x54, 0x70)
+    s7_ft_str.mark("STR_PHASER")
+    s7_ft_str.emit(*b"PHASER   \x00")                     # 10 B (total 38 / 82 B -> 44 B free!)
 
     # 0b2b. Dead04FB0 (0x04FB0..0x04FBB, 10 / 12 B < 0x10000): STR_NOTCH ("NOTCH    \0")
     mm_04fb0 = H8Asm(STAGE7B_MM_04FB0_CAVE, 12, "S7b_04FB0_NotchStr")
@@ -3072,62 +3059,252 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     mm_revp1.mark("STR_MM_OFF")                           # 4 B
     mm_revp1.emit(*b"OFF\x00")
 
-    # 0b3b. Reverb_P1 part B (0x0A6EE..0x0A6F7, 4 / 10 B): STR_MM_ARROW
+    # 0b3b. Reverb_P1 part B (0x0A6EE..0x0A6F7, 3 / 10 B): STR_MM_ARROW (" >\0", v1.7.0 5-char DST layout!)
     mm_revp1b = H8Asm(STAGE7B_MM_REVP1B_CV, 10, "S7b_RevP1B_Arrow")
-    mm_revp1b.mark("STR_MM_ARROW")                        # 4 B
-    mm_revp1b.emit(*b" ->\x00")
+    mm_revp1b.mark("STR_MM_ARROW")                        # 3 B (" >\0", 7 B spare!)
+    mm_revp1b.emit(*b" >\x00")
 
-    # 0b3c. Dead09BA6 (0x09BA6..0x09BC9, 36 / 36 B < 0x10000): mm_get_slot_ptrs (er2=&cfg, er3=&dep; preserves r1,r4,r5,r6!)
-    mm_09ba6 = H8Asm(STAGE7B_MM_09BA6_CAVE, 36, "S7b_09BA6_SlotPtrs")
-    mm_09ba6.mark("mm_get_slot_ptrs")
-    mm_09ba6.emit(0x1A, 0x80, 0x6A, 0x08, 0xF4, 0x0C, 0x10, 0x08)  # er0=0; r0l=@0xFFF40C<<1 (0,2,4)
-    mm_09ba6.emit(0x7A, 0x10)                                      # add.l #MM_SLOT_OFFS, er0
-    mm_09ba6.fixups.append((len(mm_09ba6.buf), "MM_SLOT_OFFS", 4))
-    mm_09ba6.emit(0, 0, 0, 0)
-    mm_09ba6.emit(0x1A, 0xA2, 0x6C, 0x0A, 0x7A, 0x12, 0x00, 0x01, 0x85, 0x76)  # er2 = 0x18576 + cfg_off
-    mm_09ba6.emit(0x1A, 0xB3, 0x68, 0x0B, 0x7A, 0x13, 0x00, 0x01, 0x85, 0x76)  # er3 = 0x18576 + dep_off
-    mm_09ba6.emit(0x54, 0x70)                                      # rts
+    # 0b3c. v1.7.0 Mega-Cave 2: Osc 1/2/3 PitchMod Dedup (0x11CD4..0x11E71 -> frees 224 B @ 0x11D92!)
+    #       Hosts relocated v1.6.0b routines (freeing 0x087A2, 0x09BA6, 0x09EC2, 0x0A860 = +180 B < 0x10000!) + mm_putN
+    s7c_mod_br = H8Asm(STAGE7C_MOD_BR_ADDR, 8, "S7c_OscModBr")
+    s7c_mod_br.bcc16(0x00, "osc_mod_drv")                 # 4 B: bra.w osc_mod_drv (0x11D58)
+    s7c_mod_br.emit(0x00, 0x00, 0x00, 0x00)               # 4 B: clean nop pad
 
-    # 0b4. v1.6.0b MM_SRC_NAMES (32 B) + mm_put_star (20 B) in Dead09EC2 (< 0x10000: 52 / 54 B!)
-    mm_09ec2 = H8Asm(STAGE7B_MM_09EC2_CAVE, 54, "S7b_09EC2_SrcStar")
-    mm_09ec2.mark("MM_SRC_NAMES")                         # 32 B: 8 x 4-char Source Names
-    mm_09ec2.emit(*b"LFO1LFO2LFO3ENV1ENV2VELOAFTTMODW")
-    mm_09ec2.mark("mm_put_star")                          # 20 B: r4l=show_cursor, r0l=field_id -> '*' or ' '
-    mm_09ec2.emit(0xFE, 0x20, 0x0C, 0xCC)                 # r6l=' '; tst r4l
-    mm_09ec2.bcc8(0x47, "ps_go")
-    mm_09ec2.emit(0x6A, 0x00, 0xF4, 0x0D, 0x1C, 0x80)     # r0h=@0xFFF40D (mm_field); cmp r0l, r0h
-    mm_09ec2.bcc8(0x46, "ps_go")
-    mm_09ec2.emit(0xFE, 0x2A)                             # '*'
-    mm_09ec2.mark("ps_go")
-    mm_09ec2.jmp24("LCD_PUTCH")                           # tail-call!
+    s7c_mod_drv = H8Asm(STAGE7C_MOD_DRV_ADDR, 60, "S7c_OscModDrv")
+    s7c_mod_drv.emit(0x54, 0x70)                          # 0x11D56: rts (terminates shared 122 B OscMod body!)
+    s7c_mod_drv.mark("osc_mod_drv")                       # 0x11D58 (58 B -> ends 0x11D92!)
+    s7c_mod_drv.emit(0x01, 0x00, 0x6D, 0xF4, 0x0F, 0xE4)  # push.l er4; mov.l er6, er4 (strided patch_base)
+    s7c_mod_drv.emit(0xFA, 0x37, 0xF2, 0x03)              # r2l = 0x37 (HI08 addr), r2h = 3 oscs
+    s7c_mod_drv.mark("om_lp")
+    s7c_mod_drv.emit(0x6D, 0xF2)                          # push.w r2
+    s7c_mod_drv.emit(0x6E, 0x49, 0x00, 0x0A)              # mov.b @(0x0A:16, er4), r1l (patch[0x0A + 8*i])
+    s7c_mod_drv.bsr16("OSC_MOD_BODY")                     # shared 122 B PitchMod body -> er1 (er4/er6 untouched!)
+    s7c_mod_drv.emit(0x6D, 0x72)                          # pop.w r2
+    s7c_mod_drv.emit(0x01, 0x00, 0x6D, 0xF4)              # push.l er4
+    s7c_mod_drv.emit(0x0C, 0xAC, 0x18, 0x44)              # r4l = r2l; r4h = 0 -> r4 = 0x0037/42/4D
+    s7c_mod_drv.bsr16("HI08_VOICE_WR")                    # write HI08!
+    s7c_mod_drv.emit(0x01, 0x00, 0x6D, 0x74)              # pop.l er4
+    s7c_mod_drv.emit(0x7A, 0x14, 0x00, 0x00, 0x00, 0x08)  # add.l #8, er4
+    s7c_mod_drv.emit(0x8A, 0x0B, 0x1A, 0x02)              # add.b #0x0B, r2l; dec.b r2h
+    s7c_mod_drv.bcc8(0x46, "om_lp")                       # bne om_lp
+    s7c_mod_drv.emit(0x01, 0x00, 0x6D, 0x74)              # pop.l er4
+    s7c_mod_drv.bcc16(0x00, "FILT_MOD_CONT")              # bra.w 0x11E72 (stock Filter Mod!)
 
-    # 0b5. v1.6.0b mm_control_knob (Dead087A2 <0x10000: 52 / 52 B) + mm_ctrl_popup (Dead15EDA: 22 / 32 B)
-    mm_ctrl = H8Asm(STAGE7B_MM_087A2_CAVE, 52, "S7b_087A2_CtrlKnob")
-    mm_ctrl.mark("mm_control_knob")
-    mm_ctrl.emit(0x6A, 0x28, 0x00, 0x01, 0xD2, 0x88, 0xA8, 0x29)  # Synth Mode?
-    mm_ctrl.bcc16(0x60, "ORIG_7F98")                      # bne.w 0x07F98 (non-Synth -> 100% stock!)
-    mm_ctrl.emit(0x0C, 0x49, 0x89, 0xC0, 0xE9, 0x7F)      # r1l = (r4h - 0x40) & 0x7F (center 64 -> 0x00 OFF!)
-    mm_ctrl.jsr24("mm_get_slot_ptrs")                     # er3 = &patch_dep (preserves r1l!)
-    mm_ctrl.emit(0x68, 0xB9)                              # mov.b r1l, @er3
-    mm_ctrl.jsr24("s6_lfo3_send")                         # stream Mod Matrix HI08 immediately!
-    mm_ctrl.emit(0x01, 0x00, 0x6B, 0x20, 0x00, 0x01, 0x90, 0xD8)  # er0 = @0x190D8
-    mm_ctrl.emit(0x7A, 0x20)                              # cmp.l #MM_DESC, er0
-    mm_ctrl.fixups.append((len(mm_ctrl.buf), "MM_DESC", 4))
-    mm_ctrl.emit(0, 0, 0, 0)
-    mm_ctrl.bcc8(0x46, "ck_pop")                          # outside Matrix -> temporary popup!
-    mm_ctrl.jmp24("mm_draw_menu")                         # inside Matrix -> redraw in-place (cursor untouched!)
-    mm_ctrl.mark("ck_pop")
-    mm_ctrl.jmp24("mm_ctrl_popup")
+    s7c_mod_cave = H8Asm(STAGE7C_MOD_CAVE_ADDR, 224, "S7c_OscModCave")
+    # Relocated from 0x087A2 (<0x10000): mm_control_knob (52 B)
+    s7c_mod_cave.mark("mm_control_knob")
+    s7c_mod_cave.emit(0x6A, 0x28, 0x00, 0x01, 0xD2, 0x88, 0xA8, 0x29)  # Synth Mode?
+    s7c_mod_cave.bcc8(0x47, "ck_syn")
+    s7c_mod_cave.jmp24("ORIG_7F98")                                    # non-Synth -> 100% stock!
+    s7c_mod_cave.mark("ck_syn")
+    s7c_mod_cave.emit(0x0C, 0x49, 0x89, 0xC0, 0xE9, 0x7F)              # r1l = (r4h - 0x40) & 0x7F
+    s7c_mod_cave.bsr16("mm_get_slot_ptrs")                             # er3 = &patch_dep (preserves r1l!)
+    s7c_mod_cave.emit(0x68, 0xB9)                                      # mov.b r1l, @er3
+    s7c_mod_cave.bsr16("s6_lfo3_send")                                 # stream Mod Matrix HI08 immediately!
+    s7c_mod_cave.emit(0x01, 0x00, 0x6B, 0x20, 0x00, 0x01, 0x90, 0xD8)  # er0 = @0x190D8
+    s7c_mod_cave.emit(0x7A, 0x20)                                      # cmp.l #MM_DESC, er0
+    s7c_mod_cave.fixups.append((len(s7c_mod_cave.buf), "MM_DESC", 4))
+    s7c_mod_cave.emit(0, 0, 0, 0)
+    s7c_mod_cave.bcc8(0x46, "ck_pop")
+    s7c_mod_cave.bcc16(0x00, "mm_draw_menu")                           # inside Matrix -> redraw in-place!
+    s7c_mod_cave.mark("ck_pop")
+    s7c_mod_cave.jmp24("mm_ctrl_popup")
+    # Relocated from 0x09BA6 (<0x10000): mm_get_slot_ptrs (36 B)
+    s7c_mod_cave.mark("mm_get_slot_ptrs")
+    s7c_mod_cave.emit(0x1A, 0x80, 0x6A, 0x08, 0xF4, 0x0C, 0x10, 0x08)  # er0=0; r0l=@0xFFF40C<<1 (0,2,4)
+    s7c_mod_cave.emit(0x7A, 0x10)                                      # add.l #MM_SLOT_OFFS, er0
+    s7c_mod_cave.fixups.append((len(s7c_mod_cave.buf), "MM_SLOT_OFFS", 4))
+    s7c_mod_cave.emit(0, 0, 0, 0)
+    s7c_mod_cave.emit(0x1A, 0xA2, 0x6C, 0x0A, 0x7A, 0x12, 0x00, 0x01, 0x85, 0x76)  # er2 = 0x18576 + cfg_off
+    s7c_mod_cave.emit(0x1A, 0xB3, 0x68, 0x0B, 0x7A, 0x13, 0x00, 0x01, 0x85, 0x76)  # er3 = 0x18576 + dep_off
+    s7c_mod_cave.emit(0x54, 0x70)                                      # rts
+    # Relocated from 0x09EC2 (<0x10000): MM_SRC_NAMES (32 B) + mm_put_star (20 B)
+    s7c_mod_cave.mark("MM_SRC_NAMES")
+    s7c_mod_cave.emit(*b"LFO1LFO2LFO3ENV1ENV2VELOAFTTMODW")
+    s7c_mod_cave.mark("mm_put_star")                                   # r4l=show_cursor, r0l=field_id -> '*' or ' '
+    s7c_mod_cave.emit(0xFE, 0x20, 0x0C, 0xCC)                          # r6l=' '; tst r4l
+    s7c_mod_cave.bcc8(0x47, "ps_go")
+    s7c_mod_cave.emit(0x6A, 0x00, 0xF4, 0x0D, 0x1C, 0x80)              # r0h=@0xFFF40D; cmp r0l, r0h
+    s7c_mod_cave.bcc8(0x46, "ps_go")
+    s7c_mod_cave.emit(0xFE, 0x2A)                                      # '*'
+    s7c_mod_cave.mark("ps_go")
+    s7c_mod_cave.jmp24("LCD_PUTCH")
+    # Relocated from 0x0A860 (<0x10000): mm_sel_install (38 B)
+    s7c_mod_cave.mark("mm_sel_install")
+    s7c_mod_cave.emit(0x1A, 0x80, 0x01, 0x00, 0x6B, 0xA0, 0x00, 0x01, 0x91, 0x16)  # @0x19116 = 0
+    s7c_mod_cave.emit(0x6B, 0x80, 0xF4, 0x0A)                          # zero [C][V] caches
+    s7c_mod_cave.emit(0xF8, 0x01)                                      # r0l = 1 (Play/Synth mode)
+    s7c_mod_cave.movl_imm(5, "MM_DESC")                                # er5 = MM_DESC (<0x10000!)
+    s7c_mod_cave.jsr24("ORIG_70E0")                                    # install screen & call mm_draw_menu!
+    s7c_mod_cave.emit(0x79, 0x06, 0x00, 0xFA, 0x6B, 0x86, 0x47, 0x30, 0x54, 0x70)  # blink Play/Synth LED; rts!
+    # Parameterized N-char LCD printer (12 B; r0h = char count 4 or 5, er5 = src ptr)
+    s7c_mod_cave.mark("mm_putN")
+    s7c_mod_cave.emit(0x6C, 0x5E)                                      # mov.b @er5+, r6l
+    s7c_mod_cave.jsr24("LCD_PUTCH")
+    s7c_mod_cave.emit(0x1A, 0x00)                                      # dec.b r0h
+    s7c_mod_cave.bcc8(0x46, "mm_putN")
+    s7c_mod_cave.emit(0x54, 0x70)                                      # rts
 
-    # 0b5b. S5_ChorMega tail (0x0A860..0x0A885, 38 B <0x10000): mm_sel_install (install MM_DESC + blink Play/Synth LED!)
-    mm_sinst = H8Asm(STAGE7B_MM_CHORT_CAVE, 38, "S7b_ChorTail_Install")
-    mm_sinst.mark("mm_sel_install")
-    mm_sinst.emit(0x1A, 0x80, 0x01, 0x00, 0x6B, 0xA0, 0x00, 0x01, 0x91, 0x16)  # @0x19116 = 0
-    mm_sinst.emit(0x6B, 0x80, 0xF4, 0x0A)                                      # mov.w r0, @0xFFF40A:16 (zeroes [C][V]!)
-    mm_sinst.emit(0xF8, 0x01)                                                  # r0l = 1 (Play/Synth mode)
-    mm_sinst.movl_imm(5, "MM_DESC")                                            # er5 = MM_DESC (<0x10000!)
-    mm_sinst.jsr24("ORIG_70E0")                                                # install screen & call mm_draw_menu!
-    mm_sinst.emit(0x79, 0x06, 0x00, 0xFA, 0x6B, 0x86, 0x47, 0x30, 0x54, 0x70)  # blink Play/Synth LED (@0x4730:16); rts!
+    # 0b3d. v1.7.0 Mega-Cave 1: Osc 1/2/3 Pitch Dedup (0x11F56..0x121F1 -> frees 382 B @ 0x12074!)
+    #       Hosts MM_DST_NAMES (15x5 = 76 B), mm_enc_turn (110 B), osc_semi_chk/pot/enc (62 B), s7_filt_notch+Phaser (64 B)
+    s7c_pit_br = H8Asm(STAGE7C_PIT_BR_ADDR, 6, "S7c_OscPitchBr")
+    s7c_pit_br.bcc16(0x00, "osc_pitch_drv")                            # 4 B: bra.w osc_pitch_drv (0x1202E)
+    s7c_pit_br.emit(0x00, 0x00)                                        # 2 B: clean nop pad
+
+    s7c_pit_drv = H8Asm(STAGE7C_PIT_DRV_ADDR, 72, "S7c_OscPitchDrv")
+    s7c_pit_drv.emit(0x54, 0x70)                                       # 0x1202C: rts (terminates shared 208 B Pitch body!)
+    s7c_pit_drv.mark("osc_pitch_drv")                                  # 0x1202E (70 B -> ends 0x12074!)
+    s7c_pit_drv.emit(0x01, 0x00, 0x6D, 0xF4, 0x01, 0x00, 0x6D, 0xF6)   # push.l er4; push.l er6
+    s7c_pit_drv.emit(0x0F, 0xE4, 0x19, 0x22, 0xFA, 0x35)               # er4=unmodified patch_base; r2h=0, r2l=0x35
+    s7c_pit_drv.mark("op_lp")
+    s7c_pit_drv.emit(0x6D, 0xF2)                                       # push.w r2
+    s7c_pit_drv.emit(0x6B, 0x21, 0x00, 0x01, 0x7A, 0x86)               # displaced 0x11F56: mov.w @0x17A86, r1
+    s7c_pit_drv.emit(0x0C, 0x20)                                       # mov.b r2h, r0h (osc_idx 0/1/2 for 0x11F64 nop!)
+    s7c_pit_drv.bsr16("OSC_PITCH_BODY")                                # shared 208 B Pitch body -> er1 (er4/er6 untouched!)
+    s7c_pit_drv.emit(0x6D, 0x72)                                       # pop.w r2
+    s7c_pit_drv.emit(0x01, 0x00, 0x6D, 0xF4)                           # push.l er4
+    s7c_pit_drv.emit(0x0C, 0xAC, 0x18, 0x44)                           # r4 = 0x0035/40/4B
+    s7c_pit_drv.bsr16("HI08_VOICE_WR")                                 # write HI08!
+    s7c_pit_drv.emit(0x01, 0x00, 0x6D, 0x74)                           # pop.l er4
+    s7c_pit_drv.emit(0x7A, 0x16, 0x00, 0x00, 0x00, 0x08)               # add.l #8, er6 (strided Semitone/Detune/PB!)
+    s7c_pit_drv.emit(0x8A, 0x0B, 0x0A, 0x02, 0xA2, 0x03)               # r2l+=0x0B; inc.b r2h; cmp.b #3, r2h
+    s7c_pit_drv.bcc8(0x46, "op_lp")                                    # bne op_lp
+    s7c_pit_drv.emit(0x01, 0x00, 0x6D, 0x76, 0x01, 0x00, 0x6D, 0x74, 0x54, 0x70)  # pop er6; pop er4; rts
+
+    s7c_pit_cave = H8Asm(STAGE7C_PIT_CAVE_ADDR, 382, "S7c_OscPitchCave")
+    # 1. v1.7.0 15 x 5-char Mod Matrix Destination Names (75 B + 1 B even pad = 76 B)
+    mm_dst_5 = (
+        b"OFF  " b"CUTOF" b"RESON" b"DRIVE" b"CHAR "
+        b"PITCH" b"AMPRL" b"LFO1R" b"LFO2R" b"LFAMT"
+        b"AMPDC" b"FLTDC" b"FLTSU" b"M2AMT" b"M3AMT"
+    )
+    assert len(mm_dst_5) == 75
+    s7c_pit_cave.mark("MM_DST_NAMES")
+    s7c_pit_cave.emit(*mm_dst_5, 0x00)                                 # 76 B (even-aligned!)
+    # 2. v1.7.0 Osc Semitone -24..+24 hooks (shared predicate + pot scaler + encoder = 62 B!)
+    s7c_pit_cave.mark("osc_semi_chk")                                  # Z=1 if Synth Mode & CC 40/48/56; clobbers r0l only!
+    s7c_pit_cave.emit(0x6A, 0x28, 0x00, 0x01, 0xD2, 0x88, 0xA8, 0x29)  # @0x1D288 == 0x29 (Synth Mode)?
+    s7c_pit_cave.bcc8(0x46, "osc_no")
+    s7c_pit_cave.emit(0x6E, 0x68, 0x00, 0x10, 0xE8, 0x0F, 0xA8, 0x01)  # (@(0x10,er6) & 0x0F) == 1 (MIDI CC)?
+    s7c_pit_cave.bcc8(0x46, "osc_no")
+    s7c_pit_cave.emit(0x6E, 0x68, 0x00, 0x17)                          # r0l = @(0x17, er6) (CC#)
+    s7c_pit_cave.emit(0xA8, 0x28)                                      # CC 40 (Osc 1 Semi)?
+    s7c_pit_cave.bcc8(0x47, "osc_no")                                  # beq -> returns with Z=1!
+    s7c_pit_cave.emit(0xA8, 0x30)                                      # CC 48 (Osc 2 Semi)?
+    s7c_pit_cave.bcc8(0x47, "osc_no")                                  # beq -> returns with Z=1!
+    s7c_pit_cave.emit(0xA8, 0x38)                                      # CC 56 (Osc 3 Semi)? (sets Z=1 if match, Z=0 else!)
+    s7c_pit_cave.mark("osc_no")
+    s7c_pit_cave.emit(0x54, 0x70)                                      # rts
+    s7c_pit_cave.mark("osc_semi_pot")                                  # Hook @ 0x08AB8 (pot scaler): widen [52,76] -> [40,88]
+    s7c_pit_cave.emit(0x6E, 0x61, 0x00, 0x12)                          # displaced 0x08AB8: mov.b @(0x12,er6), r1h
+    s7c_pit_cave.bcc8(0x55, "osc_semi_chk")
+    s7c_pit_cave.bcc8(0x46, "osp_rts")
+    s7c_pit_cave.emit(0xF9, 0x28, 0x6A, 0xA9, 0x00, 0x01, 0xEB, 0x32)  # r1l = 40; @0x1EB32 = 40
+    s7c_pit_cave.emit(0xF1, 0x58)                                      # r1h = 88 (caller 0x08AC0 stores @0x1EB33!)
+    s7c_pit_cave.mark("osp_rts")
+    s7c_pit_cave.emit(0x54, 0x70)                                      # rts
+    s7c_pit_cave.mark("osc_semi_enc")                                  # Hook @ 0x07F38 (encoder): widen [52,76] -> [40,88]
+    s7c_pit_cave.emit(0x6E, 0x6D, 0x00, 0x11)                          # displaced 0x07F38: mov.b @(0x11,er6), r5l
+    s7c_pit_cave.bcc8(0x55, "osc_semi_chk")
+    s7c_pit_cave.bcc8(0x46, "ose_rts")
+    s7c_pit_cave.emit(0x79, 0x05, 0x58, 0x28)                          # mov.w #0x5828, r5 (r5h=88 max, r5l=40 min!)
+    s7c_pit_cave.mark("ose_rts")
+    s7c_pit_cave.emit(0x54, 0x70)                                      # rts
+    # 3. v1.7.0 Procedural 10x8 Filter LCD Graphic Notch (Type 3) + 2-Notch Phaser (Type 4) Branch (64 B)
+    s7c_pit_cave.mark("s7_filt_notch")
+    s7c_pit_cave.emit(0xAB, 0x03)                                      # cmp.b #3, r3l (Type >= 3?)
+    s7c_pit_cave.bcc8(0x44, "fn_do")                                   # bcc fn_do (3=Notch or 4=Phaser!)
+    s7c_pit_cave.emit(0x0C, 0x48, 0x18, 0x28)                          # displaced flp: r0l = x - fc_col
+    s7c_pit_cave.jmp24("C13_FLP_CONT")                                 # LP/BP/HP -> exact stock C13 path!
+    s7c_pit_cave.mark("fn_do")
+    s7c_pit_cave.emit(0x0C, 0x48, 0x18, 0x28)                          # diff = x - fc_col
+    s7c_pit_cave.bcc8(0x4A, "fn_abs")
+    s7c_pit_cave.emit(0x17, 0x88)                                      # r0l = |diff|
+    s7c_pit_cave.mark("fn_abs")
+    s7c_pit_cave.emit(0xFC, 0x03, 0xAB, 0x04)                          # default passband y = 3; Type == 4 (Phaser)?
+    s7c_pit_cave.bcc8(0x47, "fn_ph")
+    # Type 3: 1-Notch V-Dip
+    s7c_pit_cave.emit(0xA8, 0x00)                                      # |diff| == 0?
+    s7c_pit_cave.bcc8(0x46, "fn_side")
+    s7c_pit_cave.emit(0xFC, 0x07)                                      # deep V-dip bottom y = 7
+    s7c_pit_cave.bcc8(0x40, "fn_plot")
+    s7c_pit_cave.mark("fn_side")
+    s7c_pit_cave.emit(0xA8, 0x01)                                      # |diff| == 1?
+    s7c_pit_cave.bcc8(0x46, "fn_plot")
+    s7c_pit_cave.emit(0xFC, 0x06, 0x18, 0xAC)                          # walls: y = 6 - res_h
+    s7c_pit_cave.bcc8(0x40, "fn_plot")
+    # Type 4: 2-Notch Phaser (notches at |diff|==2, walls at 1 & 3, resonant center peak y = 3 - res_h at 0!)
+    s7c_pit_cave.mark("fn_ph")
+    s7c_pit_cave.emit(0xA8, 0x00)                                      # |diff| == 0?
+    s7c_pit_cave.bcc8(0x46, "fp_c2")
+    s7c_pit_cave.emit(0x18, 0xAC)                                      # y = 3 - res_h (0..3 center peak!)
+    s7c_pit_cave.bcc8(0x40, "fn_plot")
+    s7c_pit_cave.mark("fp_c2")
+    s7c_pit_cave.emit(0xA8, 0x02)                                      # |diff| == 2? (both notches!)
+    s7c_pit_cave.bcc8(0x46, "fp_w")
+    s7c_pit_cave.emit(0xFC, 0x07)                                      # deep notch bottom y = 7!
+    s7c_pit_cave.bcc8(0x40, "fn_plot")
+    s7c_pit_cave.mark("fp_w")
+    s7c_pit_cave.emit(0xA8, 0x01)                                      # |diff| == 1?
+    s7c_pit_cave.bcc8(0x47, "fp_wall")
+    s7c_pit_cave.emit(0xA8, 0x03)                                      # |diff| == 3?
+    s7c_pit_cave.bcc8(0x46, "fn_plot")                                 # |diff| >= 4 -> passband y = 3
+    s7c_pit_cave.mark("fp_wall")
+    s7c_pit_cave.emit(0xFC, 0x05)                                      # notch walls y = 5
+    s7c_pit_cave.mark("fn_plot")
+    s7c_pit_cave.jmp24("C13_FPL")                                      # -> plot_vline in C13!
+    s7c_pit_cave.mark("STR_ARP_TDIV")
+    s7c_pit_cave.emit(*b"Arp Time Div\x00\x00")                         # 13 B + 1 B even pad = 14 B
+    # 4. v1.7.0 Mod Matrix Data/Value Encoder Handler (MM_DESC+0x0A, DST wrap 0..14; 110 B)
+    s7c_pit_cave.mark("mm_enc_turn")
+    s7c_pit_cave.emit(0xF8, 0x01, 0x6A, 0xA8, 0x00, 0x01, 0xD3, 0x03)  # @0x1D303 = 1
+    s7c_pit_cave.emit(0x0C, 0xEE)                                      # delta r6l == 0?
+    s7c_pit_cave.bcc8(0x46, "me_go")
+    s7c_pit_cave.emit(0x54, 0x70)                                      # rts
+    s7c_pit_cave.mark("me_go")
+    s7c_pit_cave.bsr16("mm_get_slot_ptrs")                             # er2=&cfg, er3=&dep (preserves r6l!)
+    s7c_pit_cave.emit(0x6A, 0x08, 0xF4, 0x0D)                          # r0l = @0xFFF40D (mm_field: 0=SRC, 1=DST, 2=Depth)
+    s7c_pit_cave.bcc8(0x46, "me_chk1")
+    # Field 0 (*SRC): wrap 0..7 in high nibble of @er2
+    s7c_pit_cave.emit(0x68, 0x21, 0x0C, 0xE9)
+    s7c_pit_cave.emit(0x10, 0x09, 0x10, 0x09, 0x10, 0x09, 0x10, 0x09)
+    s7c_pit_cave.emit(0x08, 0x19, 0xE9, 0x70)
+    s7c_pit_cave.emit(0xE1, 0x0F, 0x14, 0x91, 0x68, 0xA1)
+    s7c_pit_cave.bcc8(0x40, "me_tx")
+    s7c_pit_cave.mark("me_chk1")
+    s7c_pit_cave.emit(0xA8, 0x01)                                      # Field 1 (*DST)?
+    s7c_pit_cave.bcc8(0x46, "me_dep")
+    # Field 1 (*DST): wrap 0..14 in low nibble of @er2
+    s7c_pit_cave.emit(0x68, 0x21, 0x0C, 0x19, 0xE9, 0x0F, 0x08, 0xE9)
+    s7c_pit_cave.bcc8(0x4A, "me_dp")
+    s7c_pit_cave.emit(0xF9, 0x0E)                                      # <0 -> wrap to 14 (M3AMT)
+    s7c_pit_cave.bcc8(0x40, "me_dst")
+    s7c_pit_cave.mark("me_dp")
+    s7c_pit_cave.emit(0xA9, 0x0F)                                      # >= 15?
+    s7c_pit_cave.bcc8(0x45, "me_dst")                                  # bcs (0..14 ok)
+    s7c_pit_cave.emit(0xF9, 0x00)                                      # >=15 -> wrap to 0 (OFF)
+    s7c_pit_cave.mark("me_dst")
+    s7c_pit_cave.emit(0xE1, 0xF0, 0x14, 0x91, 0x68, 0xA1)
+    s7c_pit_cave.bcc8(0x40, "me_tx")
+    # Field 2 (*Depth): sign-extend 7-bit -> 16-bit, add signed delta, clamp [-64..+63], store & 0x7F!
+    s7c_pit_cave.mark("me_dep")
+    s7c_pit_cave.emit(0x68, 0x39, 0x10, 0x09, 0x11, 0x89, 0x17, 0xD1)
+    s7c_pit_cave.emit(0x17, 0xD6, 0x09, 0x61)
+    s7c_pit_cave.emit(0x79, 0x21, 0xFF, 0xC0)
+    s7c_pit_cave.bcc8(0x4C, "me_hi")
+    s7c_pit_cave.emit(0xF9, 0x40)
+    s7c_pit_cave.bcc8(0x40, "me_ds")
+    s7c_pit_cave.mark("me_hi")
+    s7c_pit_cave.emit(0x79, 0x21, 0x00, 0x3F)
+    s7c_pit_cave.bcc8(0x4F, "me_dm")
+    s7c_pit_cave.emit(0xF9, 0x3F)
+    s7c_pit_cave.mark("me_dm")
+    s7c_pit_cave.emit(0xE9, 0x7F)
+    s7c_pit_cave.mark("me_ds")
+    s7c_pit_cave.emit(0x68, 0xB9)
+    s7c_pit_cave.mark("me_tx")
+    s7c_pit_cave.bsr16("s6_lfo3_send")                                 # stream Mod Matrix HI08!
+    s7c_pit_cave.bcc16(0x00, "mm_draw_menu")                           # redraw Matrix!
 
     mm_cpop = H8Asm(STAGE7B_MM_15EDA_CAVE, 32, "S7b_15EDA_CtrlPopup")
     mm_cpop.mark("mm_ctrl_popup")
@@ -3178,13 +3355,15 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     mm_vel_pg.emit(0x6A, 0x88, 0xF4, 0x0D)                # @0xFFF40D = r0l
     mm_vel_pg.jmp24("mm_draw_menu")                       # redraw Matrix with updated '*' cursor!
 
-    # 0c. S6b_Osc3Cave @ 0x12748 (622 B cap): MenuBtn 2 (Filter P2/P3) + MenuBtn 3 (LFO 3 P14/P15) + Relocated s6b_enc!
+    # 0c. S6b_Osc3Cave @ 0x12748 (622 B cap): MenuBtn 2 (Filter P2/P3) + MenuBtn 3 (LFO 3 P14/P15) + MenuBtn 8 (Arp P4)!
     s6b_ui = H8Asm(STAGE6B_OSC3_CAVE, 622, "S6b_Osc3Cave_Menu3")
-    # MenuBtn 2 (Filter) & MenuBtn 3 (LFO) wrap-around (0x0DA60 hook; preserves er0 using r1l!)
+    # MenuBtn 2 (Filter), MenuBtn 3 (LFO) & MenuBtn 8 (Arp) wrap-around (0x0DA60 hook; preserves er0 using r1l!)
     s6b_ui.mark("s6b_page_wrap")
     s6b_ui.emit(0x6A, 0x29, 0x00, 0x01, 0xF2, 0x94, 0xA9, 0x03)    # @0x1F294 == 3 (LFO)?
     s6b_ui.bcc8(0x47, "pw_wrap")
     s6b_ui.emit(0xA9, 0x02)                                        # @0x1F294 == 2 (Filter)?
+    s6b_ui.bcc8(0x47, "pw_wrap")
+    s6b_ui.emit(0xA9, 0x08)                                        # @0x1F294 == 8 (Arp)?
     s6b_ui.bcc8(0x46, "pw_stock")                                  # all other menus -> 100% stock clamp!
     s6b_ui.mark("pw_wrap")
     s6b_ui.emit(0x0C, 0xEE)                                        # test sign of r6l (0xFF underflow vs overflow)
@@ -3199,7 +3378,7 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.emit(0x0C, 0x6E, 0x1A, 0x0E)                            # mov.b r6h, r6l; dec.b r6l
     s6b_ui.jmp24("MENUBTN_STORE")
 
-    # Shared virtual page check: returns r0l = 2/3 (MenuBtn 2 Filter) or 14/15 (MenuBtn 3 LFO), else 0 (Z=1)
+    # Shared virtual page check: returns r0l = 2/3 (Filter), 4 (Arp Time Div), or 14/15 (LFO 3), else 0 (Z=1)
     # Preserves r6l (encoder delta)!
     s6b_ui.mark("s6b_chk_l3")
     s6b_ui.emit(0x6A, 0x28, 0x00, 0x01, 0xF2, 0x94, 0xA8, 0x03)    # @0x1F294 == 3?
@@ -3209,15 +3388,21 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.bcc8(0x40, "chk_no")
     s6b_ui.mark("chk_f")
     s6b_ui.emit(0xA8, 0x02)                                        # @0x1F294 == 2 (Filter Menu)?
-    s6b_ui.bcc8(0x46, "chk_no")
+    s6b_ui.bcc8(0x46, "chk_a")
     s6b_ui.emit(0x6A, 0x28, 0x00, 0x01, 0xB1, 0x95, 0xA8, 0x02)    # @0x1B195 >= 2?
+    s6b_ui.bcc8(0x44, "chk_yes")
+    s6b_ui.bcc8(0x40, "chk_no")
+    s6b_ui.mark("chk_a")
+    s6b_ui.emit(0xA8, 0x08)                                        # @0x1F294 == 8 (Arp Menu)?
+    s6b_ui.bcc8(0x46, "chk_no")
+    s6b_ui.emit(0x6A, 0x28, 0x00, 0x01, 0xB1, 0x9B, 0xA8, 0x04)    # @0x1B19B >= 4?
     s6b_ui.bcc8(0x44, "chk_yes")
     s6b_ui.mark("chk_no")
     s6b_ui.emit(0x18, 0x88)                                        # sub.b r0l, r0l (0)
     s6b_ui.mark("chk_yes")
     s6b_ui.emit(0x0C, 0x88, 0x54, 0x70)                            # mov.b r0l, r0l (sets Z); rts
 
-    # MenuBtn on_enter hook (0x0D954): stock jsr 0x4964 + jmp 0x49B2 unless virtual page (2/3/14/15)
+    # MenuBtn on_enter hook (0x0D954): stock jsr 0x4964 + jmp 0x49B2 unless virtual page (2/3/4/14/15)
     s6b_ui.mark("s6b_enter_disp")
     s6b_ui.bcc8(0x55, "s6b_chk_l3")
     s6b_ui.bcc8(0x46, "ent_l3")
@@ -3236,7 +3421,7 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.bcc8(0x46, "s6b_draw_page")
     s6b_ui.jmp24("ORIG_49B2")
 
-    # Render virtual page r0l in {2=Filter Model, 3=Overdrive Type, 14=LFO 3 Unipolar, 15=LFO 3 Init Phase}
+    # Render virtual page r0l in {2=Filter Model, 3=Overdrive Type, 4=Arp Time Div, 14=LFO 3 Unipolar, 15=LFO 3 Init Phase}
     s6b_ui.mark("s6b_draw_page")
     s6b_ui.emit(0xA8, 0x02)                                        # Filter Page 2 (Filter Model)?
     s6b_ui.bcc8(0x46, "dr_chk3")
@@ -3250,7 +3435,7 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.jmp24("LCD_PRINT_L2")
     s6b_ui.mark("dr_chk3")
     s6b_ui.emit(0xA8, 0x03)                                        # Filter Page 3 (Overdrive Type)?
-    s6b_ui.bcc8(0x46, "dr_chk14")
+    s6b_ui.bcc8(0x46, "dr_chk4")
     s6b_ui.movl_imm(6, "STR_OD_TYPE")
     s6b_ui.jsr24("LCD_PRINT_L1")
     s6b_ui.emit(0x6D, 0xF5)                                        # push.w r5
@@ -3261,6 +3446,14 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.movl_imm(6, "STR_OD_TBL")                               # "Tube\0Hard\0Digital\0"
     s6b_ui.jsr24("NTH_STR")
     s6b_ui.emit(0x6D, 0x75)                                        # pop.w r5
+    s6b_ui.bcc8(0x40, "dr_l2")
+    s6b_ui.mark("dr_chk4")
+    s6b_ui.emit(0xA8, 0x04)                                        # Arp Page 4 (Arp Time Div)?
+    s6b_ui.bcc8(0x46, "dr_chk14")
+    s6b_ui.movl_imm(6, "STR_ARP_TDIV")
+    s6b_ui.jsr24("LCD_PRINT_L1")
+    s6b_ui.emit(0x6A, 0x2E, 0x00, 0x01, 0x85, 0xCB, 0xEE, 0x0F)    # r6l = patch[0x55] & 0x0F (0..15)
+    s6b_ui.jsr24("SYNC_STR_FN")                                    # stock 0x09866 -> er6 = "32nd T".."1 bar"!
     s6b_ui.bcc8(0x40, "dr_l2")
     s6b_ui.mark("dr_chk14")
     s6b_ui.emit(0xA8, 0x0E)                                        # LFO 3 Page 14 (Unipolar)?
@@ -3280,7 +3473,7 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.emit(0x6A, 0x2E, 0x00, 0x01, 0x86, 0x32, 0xEE, 0x7F)    # r6l = patch[0xBC] & 0x7F (0..127)
     s6b_ui.jmp24("LCD_PRINT_U8")                                   # tail-call!
 
-    # Relocated & Expanded MenuBtn 2 + 3 Encoder Edit Hook (0x0DA1A; frees 96 B in S6_Env2Cave_RateEnc!)
+    # Expanded MenuBtn 2 + 3 + 8 Encoder Edit Hook (0x0DA1A)
     s6b_ui.mark("s6b_enc")
     s6b_ui.bsr16("s6b_chk_l3")
     s6b_ui.bcc8(0x46, "enc_virt")
@@ -3300,10 +3493,10 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.emit(0x72, 0x09)                                        # bclr #0, r1l (Analog)
     s6b_ui.mark("enc_sb2")
     s6b_ui.emit(0x6A, 0xA9, 0x00, 0x01, 0x86, 0x28)                # store patch[0xB2]
-    s6b_ui.bcc8(0x40, "enc_tx")
+    s6b_ui.bcc16(0x00, "enc_tx")
     s6b_ui.mark("enc_chk3")
     s6b_ui.emit(0xA8, 0x03)                                        # Filter Page 3 (Overdrive Type)?
-    s6b_ui.bcc8(0x46, "enc_chk14")
+    s6b_ui.bcc8(0x46, "enc_chk4")
     s6b_ui.emit(0x6A, 0x21, 0x00, 0x01, 0x86, 0x28, 0x0C, 0x19)    # r1h = patch[0xB2]; r1l = r1h
     s6b_ui.emit(0x11, 0x09, 0xE9, 0x03, 0x08, 0xE9)                # r1l = ((r1l>>1)&3) + delta
     s6b_ui.bcc8(0x4A, "enc_odpos")
@@ -3317,6 +3510,24 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.emit(0x10, 0x09, 0xE1, 0xF9, 0x14, 0x91)                # r1l<<=1; r1h&=0xF9; r1h|=r1l
     s6b_ui.emit(0x6A, 0xA1, 0x00, 0x01, 0x86, 0x28)                # store patch[0xB2]
     s6b_ui.bcc8(0x40, "enc_tx")
+    s6b_ui.mark("enc_chk4")
+    s6b_ui.emit(0xA8, 0x04)                                        # Arp Page 4 (Arp Time Div)?
+    s6b_ui.bcc8(0x46, "enc_chk14")
+    s6b_ui.emit(0x6A, 0x29, 0x00, 0x01, 0x85, 0xCB, 0xE9, 0x0F, 0x08, 0xE9)  # r1l = (patch[0x55]&0xF) + delta
+    s6b_ui.bcc8(0x4A, "enc_apos")
+    s6b_ui.emit(0xF9, 0x00)                                        # clamp 0 (32nd T)
+    s6b_ui.bcc8(0x40, "enc_ast")
+    s6b_ui.mark("enc_apos")
+    s6b_ui.emit(0xA9, 0x0F)                                        # <= 15?
+    s6b_ui.bcc8(0x43, "enc_ast")
+    s6b_ui.emit(0xF9, 0x0F)                                        # clamp 15 (1 bar)
+    s6b_ui.mark("enc_ast")
+    s6b_ui.emit(0x6A, 0xA9, 0x00, 0x01, 0x85, 0xCB)                # store patch[0x55] (@0x185CB)
+    s6b_ui.emit(0x6D, 0xF2, 0x6A, 0x22, 0x00, 0x01, 0x7A, 0xB4)    # push.w r2; r2h = @0x17AB4 (save part_idx)
+    s6b_ui.emit(0x18, 0x88, 0x6A, 0xA8, 0x00, 0x01, 0x7A, 0xB4)    # @0x17AB4 = 0 (Synth Part 0)
+    s6b_ui.jsr24("ARP_SET_SYNC")                                   # live Arp engine divider update!
+    s6b_ui.emit(0x6A, 0xA2, 0x00, 0x01, 0x7A, 0xB4, 0x6D, 0x72)    # restore @0x17AB4; pop.w r2
+    s6b_ui.bcc8(0x40, "enc_dn")                                    # redraw Arp Time Div page!
     s6b_ui.mark("enc_chk14")
     s6b_ui.emit(0xA8, 0x0E)                                        # LFO 3 Page 14 (Unipolar) or 15 (Phase)?
     s6b_ui.bcc8(0x46, "enc_p15")
@@ -3356,58 +3567,7 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.mark("STR_OD_TBL")
     s6b_ui.emit(*b"Tube\x00Hard\x00")                              # 10 B
     s6b_ui.mark("STR_DIGITAL")
-    s6b_ui.emit(*b"Digital\x00\x00")                               # 8 B (shared!) + 1 B even pad for mm_enc_turn!
-
-    # v1.6.0b Mod Matrix Data/Value Encoder Handler (MM_DESC+0x0A, r6l = signed delta; 110 B in Osc3Cave tail!)
-    s6b_ui.mark("mm_enc_turn")
-    s6b_ui.emit(0xF8, 0x01, 0x6A, 0xA8, 0x00, 0x01, 0xD3, 0x03)    # @0x1D303 = 1
-    s6b_ui.emit(0x0C, 0xEE)                                        # delta r6l == 0?
-    s6b_ui.bcc8(0x46, "me_go")
-    s6b_ui.emit(0x54, 0x70)                                        # rts
-    s6b_ui.mark("me_go")
-    s6b_ui.jsr24("mm_get_slot_ptrs")                               # er2=&cfg, er3=&dep (preserves r6l!)
-    s6b_ui.emit(0x6A, 0x08, 0xF4, 0x0D)                            # r0l = @0xFFF40D (mm_field: 0=SRC, 1=DST, 2=Depth)
-    s6b_ui.bcc8(0x46, "me_chk1")
-    # Field 0 (*SRC): wrap 0..7 in high nibble of @er2 (shift delta << 4 once -> saves 8 B!)
-    s6b_ui.emit(0x68, 0x21, 0x0C, 0xE9)                            # r1h = @er2; r1l = delta
-    s6b_ui.emit(0x10, 0x09, 0x10, 0x09, 0x10, 0x09, 0x10, 0x09)    # r1l = delta << 4
-    s6b_ui.emit(0x08, 0x19, 0xE9, 0x70)                            # r1l = (cfg + (delta<<4)) & 0x70
-    s6b_ui.emit(0xE1, 0x0F, 0x14, 0x91, 0x68, 0xA1)                # @er2 = (dst) | new_src_hi
-    s6b_ui.bcc8(0x40, "me_tx")
-    s6b_ui.mark("me_chk1")
-    s6b_ui.emit(0xA8, 0x01)                                        # Field 1 (*DST)?
-    s6b_ui.bcc8(0x46, "me_dep")
-    # Field 1 (*DST): wrap 0..10 in low nibble of @er2
-    s6b_ui.emit(0x68, 0x21, 0x0C, 0x19, 0xE9, 0x0F, 0x08, 0xE9)    # r1h=@er2; r1l=(dst)+delta
-    s6b_ui.bcc8(0x4A, "me_dp")                                     # bpl
-    s6b_ui.emit(0xF9, 0x0A)                                        # <0 -> wrap to 10 (AMPD)
-    s6b_ui.bcc8(0x40, "me_dst")
-    s6b_ui.mark("me_dp")
-    s6b_ui.emit(0xA9, 0x0B)                                        # >= 11?
-    s6b_ui.bcc8(0x45, "me_dst")                                    # bcs (0..10 ok)
-    s6b_ui.emit(0xF9, 0x00)                                        # >=11 -> wrap to 0 (OFF)
-    s6b_ui.mark("me_dst")
-    s6b_ui.emit(0xE1, 0xF0, 0x14, 0x91, 0x68, 0xA1)                # @er2 = (src<<4) | new_dst
-    s6b_ui.bcc8(0x40, "me_tx")
-    # Field 2 (*Depth): sign-extend 7-bit -> 16-bit, add signed delta, clamp [-64..+63], store & 0x7F!
-    s6b_ui.mark("me_dep")
-    s6b_ui.emit(0x68, 0x39, 0x10, 0x09, 0x11, 0x89, 0x17, 0xD1)    # r1 = exts.w(s7(@er3))
-    s6b_ui.emit(0x17, 0xD6, 0x09, 0x61)                            # r6 = exts.w(delta); r1 += r6
-    s6b_ui.emit(0x79, 0x21, 0xFF, 0xC0)                            # cmp.w #-64, r1
-    s6b_ui.bcc8(0x4C, "me_hi")                                     # bge me_hi
-    s6b_ui.emit(0xF9, 0x40)                                        # clamp -64 (7-bit 0x40)
-    s6b_ui.bcc8(0x40, "me_ds")
-    s6b_ui.mark("me_hi")
-    s6b_ui.emit(0x79, 0x21, 0x00, 0x3F)                            # cmp.w #+63, r1
-    s6b_ui.bcc8(0x4F, "me_dm")                                     # ble me_dm
-    s6b_ui.emit(0xF9, 0x3F)                                        # clamp +63 (7-bit 0x3F)
-    s6b_ui.mark("me_dm")
-    s6b_ui.emit(0xE9, 0x7F)                                        # mask 7-bit MIDI-safe!
-    s6b_ui.mark("me_ds")
-    s6b_ui.emit(0x68, 0xB9)                                        # @er3 = new_dep
-    s6b_ui.mark("me_tx")
-    s6b_ui.bsr16("s6_lfo3_send")                                   # stream Mod Matrix HI08!
-    s6b_ui.bcc16(0x00, "mm_draw_menu")                             # redraw Matrix!
+    s6b_ui.emit(*b"Digital\x00")                                   # 8 B (shared!)
 
     # 1. Env3 skip + Env 1 PADR caller @ 0x12D6A (16 / 16 B)
     env3_skip = H8Asm(STAGE6_ENV3_SKIP_ADDR, 16, "S6_Env3Skip")
@@ -3654,10 +3814,12 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
         mm_04fb0,
         mm_revp1,
         mm_revp1b,
-        mm_09ba6,
-        mm_09ec2,
-        mm_ctrl,
-        mm_sinst,
+        s7c_mod_br,
+        s7c_mod_drv,
+        s7c_mod_cave,
+        s7c_pit_br,
+        s7c_pit_drv,
+        s7c_pit_cave,
         mm_cpop,
         mm_pret,
         mm_vel_pg,
@@ -3723,15 +3885,6 @@ def apply_stage6_lfo3(rom: bytearray, stage2_syms: dict[str, int]) -> dict[str, 
     assert bytes(rom[STAGE7B_MM_REVP1B_CV : STAGE7B_MM_REVP1B_CV + 8]) == bytes.fromhex("7A06 0000 A6D8 5800"), (
         "Unexpected stock bytes in unlinked Reverb_P1 part B cave 0x0A6EE"
     )
-    assert bytes(rom[STAGE7B_MM_09BA6_CAVE : STAGE7B_MM_09BA6_CAVE + 8]) == bytes.fromhex("6DF6 0C0E 5C00 FEB0"), (
-        "Unexpected stock bytes in dead 0x09BA6 cave"
-    )
-    assert bytes(rom[STAGE7B_MM_09EC2_CAVE : STAGE7B_MM_09EC2_CAVE + 8]) == bytes.fromhex("0100 6DF0 0100 6DF6"), (
-        "Unexpected stock bytes in dead 0x09EC2 cave"
-    )
-    assert bytes(rom[STAGE7B_MM_087A2_CAVE : STAGE7B_MM_087A2_CAVE + 8]) == bytes.fromhex("FEF0 5C00 FCEC FE7F"), (
-        "Unexpected stock bytes in dead 0x087A2 cave"
-    )
     assert bytes(rom[STAGE7B_MM_04FB0_CAVE : STAGE7B_MM_04FB0_CAVE + 8]) == bytes.fromhex("7A05 0000 4CBE F803"), (
         "Unexpected stock bytes in dead 0x04FB0 cave"
     )
@@ -3741,8 +3894,30 @@ def apply_stage6_lfo3(rom: bytearray, stage2_syms: dict[str, int]) -> dict[str, 
     assert bytes(rom[STAGE7B_MM_16A06_CAVE : STAGE7B_MM_16A06_CAVE + 8]) == bytes.fromhex("0100 6DF0 0100 6DF1"), (
         "Unexpected stock bytes in dead 0x16A06 cave"
     )
+    assert bytes(rom[STAGE7C_MOD_BR_ADDR : STAGE7C_MOD_BR_ADDR + 8]) == bytes.fromhex("7860 6A29 0000 000A"), (
+        "Unexpected stock bytes at Osc 1 PitchMod entry 0x11CD4"
+    )
+    assert bytes(rom[STAGE7C_MOD_DRV_ADDR : STAGE7C_MOD_DRV_ADDR + 8]) == bytes.fromhex("7904 0037 5C00 FF5E"), (
+        "Unexpected stock bytes at Osc 1 PitchMod tail 0x11D56"
+    )
+    assert bytes(rom[STAGE7C_PIT_BR_ADDR : STAGE7C_PIT_BR_ADDR + 16]) == bytes.fromhex(
+        "6B21 0001 7A86 7860 6A28 0000 0006 F000"
+    ), "Unexpected stock bytes at Osc 1 Pitch entry 0x11F56"
+    assert bytes(rom[0x11FAE:0x11FB6]) == bytes.fromhex("7860 6A2A 0000 0000"), (
+        "Unexpected stock bytes at Osc 1 Pitch unstrided patch[0x00] load 0x11FAE"
+    )
+    assert bytes(rom[STAGE7C_PIT_DRV_ADDR : STAGE7C_PIT_DRV_ADDR + 8]) == bytes.fromhex("7904 0035 5C00 FC88"), (
+        "Unexpected stock bytes at Osc 1 Pitch tail 0x1202C"
+    )
+    assert bytes(rom[STAGE7C_SEMI_POT_HOOK : STAGE7C_SEMI_POT_HOOK + 8]) == bytes.fromhex("7860 6A21 0000 0012"), (
+        "Unexpected stock bytes at Pot Scaler max load 0x08AB8"
+    )
+    assert bytes(rom[STAGE7C_SEMI_ENC_HOOK : STAGE7C_SEMI_ENC_HOOK + 8]) == bytes.fromhex("7860 6A2D 0000 0011"), (
+        "Unexpected stock bytes at Encoder min load 0x07F38"
+    )
     assert rom[STAGE6B_MB2_CNT_ADDR] == 0x02, "Unexpected stock MenuBtn 2 (Filter) page count at 0x0D85E"
     assert rom[STAGE6B_MB3_CNT_ADDR] == 0x0E, "Unexpected stock MenuBtn 3 page count at 0x0D85F"
+    assert rom[STAGE7C_MB8_CNT_ADDR] == 0x04, "Unexpected stock MenuBtn 8 (Arp) page count at 0x0D864"
     assert bytes(rom[STAGE7_FT_MAX_HOOK : STAGE7_FT_MAX_HOOK + 8]) == bytes.fromhex("7860 6A21 0000 0012"), (
         "Unexpected stock opcode at Filter Type step-max site 0x073B2"
     )
@@ -3811,6 +3986,13 @@ def apply_stage6_lfo3(rom: bytearray, stage2_syms: dict[str, int]) -> dict[str, 
     rom[0x122BE:0x122C0] = bytes.fromhex("0CB0")
     #    - (0x134B4..0x134EF stock VX_ENV1_PEAK restored; 0x13478..0x134B3 overwritten by S7b_VelFix_PageBtn below!)
 
+    # 2b. v1.7.0 Parameterize shared Osc 1/2/3 Pitch body (0x11F5C..0x1202B):
+    #     - Redirect 2 unstrided patch loads (0x06 @ 0x11F5C, 0x00 @ 0x11FAE) from er6 -> er4 (unmodified patch_base!)
+    #     - Replace mov.b #0, r0h (0x11F64..0x11F65) with mov.b r0h, r0h (0C 00: sets Z=(osc_idx==0) for 0x11F66 beq!)
+    rom[0x11F5D] = 0x40
+    rom[0x11F64:0x11F66] = bytes([0x0C, 0x00])
+    rom[0x11FAF] = 0x40
+
     # 3. Patch 0x12FEE & Note-On tail 0x12208 -> bra lfo12_driver (0x13156)
     drv_disp = s6_syms["lfo12_driver"] - (STAGE6_LFO1_ENTRY + 4)
     rom[STAGE6_LFO1_ENTRY : STAGE6_LFO1_ENTRY + 4] = bytes([0x58, 0x00]) + drv_disp.to_bytes(2, "big", signed=True)
@@ -3831,9 +4013,10 @@ def apply_stage6_lfo3(rom: bytearray, stage2_syms: dict[str, int]) -> dict[str, 
     rom[STAGE6_SPEED_KNOB_PTR : STAGE6_SPEED_KNOB_PTR + 4] = s6_syms["s6_lfo_knob"].to_bytes(4, "big")
     rom[STAGE6_DELAY_KNOB_PTR : STAGE6_DELAY_KNOB_PTR + 4] = s6_syms["s6_lfo_knob"].to_bytes(4, "big")
 
-    # 7. Stage 6b + v1.6.0a MenuBtn 2 (Filter P2/P3) & MenuBtn 3 (LFO 3 P14/P15) + 12 dB Notch hooks
+    # 7. Stage 6b + v1.6.0a + v1.7.0 MenuBtn 2 (Filter P2/P3), MenuBtn 3 (LFO 3 P14/P15), MenuBtn 8 (Arp P4) + Notch/Phaser hooks
     rom[STAGE6B_MB2_CNT_ADDR] = 0x04
     rom[STAGE6B_MB3_CNT_ADDR] = 0x10
+    rom[STAGE7C_MB8_CNT_ADDR] = 0x05
     rom[STAGE6B_MB3_ENT_HOOK : STAGE6B_MB3_ENT_HOOK + 4] = bytes([0x5A]) + s6_syms["s6b_enter_disp"].to_bytes(3, "big")
     rom[STAGE6B_MB3_ENC_HOOK : STAGE6B_MB3_ENC_HOOK + 8] = (
         bytes([0x5A]) + s6_syms["s6b_enc"].to_bytes(3, "big") + bytes([0x00, 0x00, 0x00, 0x00])
@@ -3842,7 +4025,7 @@ def apply_stage6_lfo3(rom: bytearray, stage2_syms: dict[str, int]) -> dict[str, 
         bytes([0x5A]) + s6_syms["s6b_page_wrap"].to_bytes(3, "big") + bytes([0x00, 0x00])
     )
     rom[STAGE6B_MB3_DISP_HOOK : STAGE6B_MB3_DISP_HOOK + 4] = bytes([0x5E]) + s6_syms["s6b_disp"].to_bytes(3, "big")
-    # 12 dB Notch: 0x073B2 button max=3 hook, 0x0DAA6 <0x10000 string ptr, C13 flp -> s7_filt_notch
+    # Notch & Phaser: 0x073B2 button max=4 hook, 0x0DAA6 <0x10000 string ptr, C13 flp -> s7_filt_notch
     rom[STAGE7_FT_MAX_HOOK : STAGE7_FT_MAX_HOOK + 8] = (
         bytes([0x5E]) + s6_syms["s7_filt_type_max"].to_bytes(3, "big") + bytes([0x00, 0x00, 0x00, 0x00])
     )
@@ -3855,6 +4038,14 @@ def apply_stage6_lfo3(rom: bytearray, stage2_syms: dict[str, int]) -> dict[str, 
     rom[STAGE7B_MM_CTRL_PTR : STAGE7B_MM_CTRL_PTR + 4] = s6_syms["mm_control_knob"].to_bytes(4, "big")
     rom[STAGE7B_MM_POPUP_HOOK : STAGE7B_MM_POPUP_HOOK + 10] = (
         bytes([0x5A]) + s6_syms["mm_popup_ret"].to_bytes(3, "big") + bytes(6)
+    )
+
+    # 9. v1.7.0 Osc Semitone -24..+24 hooks (Pot Scaler 0x08AB8 & Encoder 0x07F38; Synth Mode CC 40/48/56 only!)
+    rom[STAGE7C_SEMI_POT_HOOK : STAGE7C_SEMI_POT_HOOK + 8] = (
+        bytes([0x5E]) + s6_syms["osc_semi_pot"].to_bytes(3, "big") + bytes([0x00, 0x00, 0x00, 0x00])
+    )
+    rom[STAGE7C_SEMI_ENC_HOOK : STAGE7C_SEMI_ENC_HOOK + 8] = (
+        bytes([0x5E]) + s6_syms["osc_semi_enc"].to_bytes(3, "big") + bytes([0x00, 0x00, 0x00, 0x00])
     )
 
     summary = ", ".join(f"{n}@0x{b:05X}[{len(p)}/{l}B]" for n, (b, l, p) in caves.items())

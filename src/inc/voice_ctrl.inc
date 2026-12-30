@@ -16,10 +16,10 @@
 ; =============================================================================
 
 ctrl_update_block:
-        ; --- 1. Smooth 7 Global Pots & MIDI Mod Controllers (fs/16 = 3 kHz) ---
+        ; --- 1. Smooth 7 Global Pots & MIDI Mod Controllers (fs/32 = 1.5 kHz) ---
         move    #<X_MAIN_VOL,r1
         move    #<Y_SM_MAIN_VOL,r4
-        move    #>$004000,x1            ; ~170 ms full-scale slew @ 3 kHz
+        move    #>$008000,x1            ; ~170 ms full-scale slew @ 1.5 kHz
         do      #$07,cub_pots_end
         move    x:(r1)+,x0      y:(r4),a
         sub     x0,a
@@ -31,32 +31,33 @@ ctrl_update_block:
         move    a,y:(r4)+
 cub_pots_end:
 
-        ; Compute 16-sample linear ramp steps for Main & Phones Volume
+        ; Compute 32-sample linear ramp steps for Main & Phones Volume
         move    y:>Y_SM_MAIN_VOL,a
         move    y:<Y_VOL_MAIN_CUR,x0
         sub     x0,a
-        asr     #$04,a,a
+        asr     #$05,a,a
         move    a,y:<Y_VOL_MAIN_STEP
 
         move    y:>Y_SM_PHONES_VOL,a
         move    y:<Y_VOL_PH_CUR,x0
         sub     x0,a
-        asr     #$04,a,a
-        move    a,y:>Y_VOL_PH_STEP
+        asr     #$05,a,a
+        move    a,x:<X_VOL_PH_STEP
 
-        ; --- 2. Stock Global Pan Mod LFO (X:$051A..$051C -> Y_PAN_VAL) ---
+        ; --- 2. Stock Global Pan Mod LFO (X:$051A..$051C -> Y_PAN_VAL; x2 for fs/32) ---
         clr     a
         move    x:>X_PAN_RATE,a1
         move    x:>X_PAN_SYNC,x0
         move    x:<X_TEMPO_RATE,y1
         mac     x0,y1,a
         jeq     <cub_pan_st             ; Rate==0 && Sync==0 -> a=0 (centered)
+        asl     a                       ; Scale fs/16 H8S rate -> fs/32
         clr     b
-        move    y:>Y_PAN_LFO_PH,b1
+        move    x:<X_PAN_LFO_PH,b1
         add     b,a
-        move    a1,y:>Y_PAN_LFO_PH
+        move    a1,x:<X_PAN_LFO_PH
         lsr     #$0e,a
-        move    #>X_SINE_LUT,r2
+        move    x:<X_P_SINE,r2
         move    a1,n2
         nop
         nop
@@ -127,7 +128,7 @@ cub_voices_go:
         move    #<Y_VOICE_STRIDE,n4
         move    #<Y_VOICE_BASE+VY_GATE_FLAGS,r3
         move    #<Y_VOICE_STRIDE,n3
-        move    #>X_VSTATE_BASE,r5
+        move    x:<X_P_VSTATE,r5
         move    #<X_VSTATE_STRIDE,n5
 
 cub_voice_loop:
@@ -152,7 +153,7 @@ vc_active:
 
         ; Snap per-voice base cutoff & VS_FILT_CUR on Note-On (instant keytracking, zero slide!)
         move    y:<Y_TMP4,n2            ; v (0..7)
-        move    #>Y_FILT_BASE_SM,r2
+        move    x:<X_P_FBSM,r2
         move    x:(r0+VX_FILT_CUTOFF),x0
         move    #<0,y0
         move    x0,y:(r2+n2)            ; Snap Y_FILT_BASE_SM[v] = new note's keytracked cutoff
@@ -164,46 +165,24 @@ vc_active:
         move    x0,y:(r4+VY_PORTA_CUR)
 
 vc_chk_lfo1_rst:
-        ; LFO 1 Delay/Fade Reset (bit 22: 0=Fade-In from 0, bit 16=Gate Delay from -1.0)
-        jclr    #$16,a1,vc_lfo1_dly_ok
-        move    #<0,x0
-        jclr    #$10,a1,vc_lfo1_dly_st
-        move    #<$80,x0
-vc_lfo1_dly_st:
-        move    x0,y:(r4+VY_LFO1_DLY)
-vc_lfo1_dly_ok:
-        ; LFO 1 Common (bit 18) or Key Sync / One-Shot (bits 17, 16)
-        jclr    #$12,a1,vc_lfo1_ks
-        move    y:>Y_VOICE_BASE+VY_LFO1_PH,x0
-        move    x0,y:(r4+VY_LFO1_PH)
-        jmp     <vc_chk_lfo2_rst
-vc_lfo1_ks:
-        jset    #$11,a1,vc_lfo1_zero
-        jclr    #$10,a1,vc_chk_lfo2_rst
-vc_lfo1_zero:
-        move    #<0,x0
-        move    x0,y:(r4+VY_LFO1_PH)
-
-vc_chk_lfo2_rst:
-        ; LFO 2 Delay/Fade Reset (bit 23: 0=Fade-In from 0, bit 19=Gate Delay from -1.0)
-        jclr    #$17,a1,vc_lfo2_dly_ok
-        move    #<0,x0
-        jclr    #$13,a1,vc_lfo2_dly_st
-        move    #<$80,x0
-vc_lfo2_dly_st:
-        move    x0,y:(r4+VY_LFO2_DLY)
-vc_lfo2_dly_ok:
-        ; LFO 2 Common (bit 21) or Key Sync / One-Shot (bits 20, 19)
-        jclr    #$15,a1,vc_lfo2_ks
-        move    y:>Y_VOICE_BASE+VY_LFO2_PH,x0
-        move    x0,y:(r4+VY_LFO2_PH)
-        jmp     <vc_chk_phrst
-vc_lfo2_ks:
-        jset    #$14,a1,vc_lfo2_zero
-        jclr    #$13,a1,vc_chk_phrst
-vc_lfo2_zero:
-        move    #<0,x0
-        move    x0,y:(r4+VY_LFO2_PH)
+        ; Shared LFO 1 & LFO 2 Delay/Common/KeySync/OneShot reset on Note-On
+        move    r4,b
+        add     #<VY_LFO1_PH,b
+        move    b1,r2
+        move    #>Y_VOICE_BASE+VY_LFO1_PH,r1
+        move    #<$03,n2
+        move    #<$03,n1
+        tfr     a,b                     ; LFO 1 flags: b22=DlyRst, b18=Common, b17=KS, b16=OneShot
+        jsr     <vc_lfo_rst_sub
+        move    (r2)+n2                 ; r2 -> VY_LFO2_PH
+        move    (r1)+n1                 ; r1 -> Y_VOICE_BASE+VY_LFO2_PH
+        tfr     a,b
+        lsr     #$03,b                  ; LFO 2 b19..21 -> b16..18
+        bclr    #$16,b1                 ; Clear b22 before copying LFO 2 b23!
+        jclr    #$17,a1,vc_lfo2_rst_go
+        bset    #$16,b1
+vc_lfo2_rst_go:
+        jsr     <vc_lfo_rst_sub
 
 vc_chk_phrst:
         ; Bits 15..8: oscillator phase start (0 = free-run, non-zero = reset phases
@@ -219,39 +198,41 @@ vc_chk_phrst:
         add     #<VS_FS1_PH0,b
         move    b1,r2
         move    a1,x0
-        do      #$06,vc_fs_phrst_end    ; +$20..+$25 (FS1_PH0..1, FS2_PH0..1, FS3_PH0..1)
+        rep     #$06                    ; +$20..+$25 (FS1_PH0..1, FS2_PH0..1, FS3_PH0..1)
         move    x0,x:(r2)+
-vc_fs_phrst_end:
         move    y:<Y_TMP4,b
         lsl     #$04,b
         add     #>X_SS_PH_BASE,b
         move    b1,r2
         clr     a                       ; Hides r2 AGU latency & prepares zero for HPF clear!
-        do      #$10,vc_ss_phrst_end    ; X_SS_PH_BASE+v*$10 +$00..+$0F (SS1/2 PH0..6 + HPF)
+        rep     #$10                    ; X_SS_PH_BASE+v*$10 +$00..+$0F (SS1/2 PH0..6 + HPF)
         move    x0,x:(r2)+
-vc_ss_phrst_end:
         ; Zero Supersaw HPF (+$07/+$0F); preserve active VS_FILT_S1..S4 on retrigger/steal
         ; to avoid single-sample zero-drop pops (fresh idle voices are already 0 from L384!)
         move    a,x:(r2-$09)            ; SS1_HPF (base + $07)
         move    a,x:(r2-$01)            ; SS2_HPF (base + $0F)
 vc_no_trig:
 
-        ; --- 4b. Portamento Update (Exact Stock Linear + Exp Glide) ---
+        ; --- 4b. Portamento Update (fs/32 rescaled Linear + Exp Glide) ---
         move    x:(r0+VX_PORTA_TGT),x0
         move    y:(r4+VY_PORTA_CUR),a
         sub     x0,a
-        move    x:(r0+VX_PORTA_LIN),x1
+        move    x:(r0+VX_PORTA_LIN),b
+        asl     b                       ; x2 for fs/32 control rate
+        move    b,x1
         add     x1,a ifmi
         sub     x1,a ifpl
         cmpm    x1,a
         clr     a ifle
-        move    x:(r0+VX_PORTA_EXP),y1
+        move    x:(r0+VX_PORTA_EXP),b
+        asl     b                       ; x2 for fs/32 control rate
+        move    b,y1
         move    a,x1
         add     x0,a
         mac     -y1,x1,a
         move    a,y:(r4+VY_PORTA_CUR)   ; H8S reads Y:$0085 + v*$15 for legato glide
         move    a,x0
-        move    #>$555555,y0            ; 2/3: 12 semitones ($0C0000) -> 1 oct ($080000)
+        move    x:<X_P_555555,y0        ; 2/3: 12 semitones ($0C0000) -> 1 oct ($080000)
         mpy     y0,x0,b
         move    b,y:(r4+VY_PORTA_DELTA)
 
@@ -269,7 +250,7 @@ vc_no_trig:
         move    x:(r0+VX_VOICE_LVL),y0
         mpy     y0,x0,a
         move    a,x0
-        move    #>$7fffff,a
+        move    x:<X_P_ONE,a
         move    y:<Y_L3_AMP,y0          ; 0 when inactive (exact unity), [-1..0] for Amp Trem / Entropy
         add     y0,a
         clr     a ifmi
@@ -294,7 +275,7 @@ vc_pan_gains:
         ;   gain_L = clamp(1.0 - pan, 0, 1.0), gain_R = clamp(1.0 + pan, 0, 1.0)
         ;   At depth=0 (center): L=1.0, R=1.0; at depth=127: hard L/R alternating!
         move    a,x1                    ; x1 = saturated pan in [-1, +1)
-        move    #>$7fffff,y1            ; Hoist 1.0 across L & R
+        move    x:<X_P_ONE,y1           ; Hoist 1.0 across L & R
         tfr     y1,a
         sub     x1,a
         clr     a ifmi
@@ -303,7 +284,7 @@ vc_pan_gains:
         mpy     x0,y0,a                 ; amp_L_tgt
         move    x:(r5+VS_AMP_CUR),x0
         sub     x0,a
-        asr     #$04,a,a
+        asr     #$05,a,a
         move    a,x:(r5+VS_AMP_STEP)
 
         tfr     y1,a
@@ -313,7 +294,7 @@ vc_pan_gains:
         mpy     x0,y0,a                 ; amp_R_tgt
         move    x:(r5+VS_AMP_R_CUR),x0
         sub     x0,a
-        asr     #$04,a,a
+        asr     #$05,a,a
         move    a,x:(r5+VS_AMP_R_STEP)
 
         ; Snap completely silent voices to exact 0 so audio block skips them cleanly
@@ -337,6 +318,7 @@ vc_pan_gains:
         move    a,x:(r5+VS_FILT_S2)
         move    a,x:(r5+VS_FILT_S3)
         move    a,x:(r5+VS_FILT_S4)
+        move    a,x:(r5+VS_FILT_DEN)    ; Clear Phaser ap4_prev feedback state on idle!
 
 vc_env2:
         move    r0,a
@@ -373,12 +355,12 @@ vc_env2:
         jsr     <vc_lfo_step
         move    a,y:(r4+VY_LFO2_OUT)
 
-        ; --- 4d2. v1.6.1 3-Slot Modulation Matrix (fs/16, 8 Sources -> 11 Destinations) ---
-        ; Zero 11-word zero-page bus Y:$0000..$000A; fast-skip DO #$03 if X_MM_ANY == 0!
+        ; --- 4d2. v1.7.0 3-Slot Modulation Matrix (fs/32, 8 Sources -> 15 Destinations incl. M2AM/M3AM) ---
+        ; Zero 15-word zero-page bus Y:$0000..$000E; fast-skip DO #$03 if X_MM_ANY == 0!
         move    #<Y_MM_DST,r2
         move    #<0,x0
         move    #>X_MM_ANY,r1
-        rep     #$0b
+        rep     #$0f
         move    x0,y:(r2)+
         move    x:(r1)+,a               ; X_MM_ANY (r1 auto-inc -> X_MM_SLOTS!)
         tst     a
@@ -395,30 +377,32 @@ vc_env2:
 vc_mm_src_end:
         move    x:(r0+VX_VEL),x0
         move    x0,y:(r2)+
-        ; 3-slot bipolar MAC loop (0 stalls, automatic multi-slot stacking!)
+        ; 3-slot bipolar MAC loop with Cross-Mod (r7 reads $0C=0 on Slot 0, $0D=M2AM on Slot 1, $0E=M3AM on Slot 2!)
         move    #<Y_MM_SRCS,r6
         move    #<Y_MM_DST,r2
+        move    #<Y_MM_FLTS,r7
         do      #$03,vc_mm_slot_end
         move    x:(r1)+,n6              ; src_off (0..8 -> Y:$0066..$006E)
-        move    x:(r1)+,n2              ; dst_id  (0..10 -> Y:$0000..$000A)
-        move    x:(r1)+,x0              ; signed depth_q23 (-1.0..+0.984, 0=Off)
+        move    x:(r1)+,n2              ; dst_id  (0..14 -> Y:$0000..$000E)
+        move    x:(r1)+,a               ; signed base depth_q23 (-1.0..+0.984, 0=Off)
+        move    y:(r7)+,x0              ; Cross-Mod delta (0, M2AM, M3AM)
+        add     x0,a                    ; eff_depth = sat(depth + cross_mod)
+        move    a,x0
         move    y:(r6+n6),y0
         move    y:(r2+n2),a
         mac     x0,y0,a
         move    a,y:(r2+n2)
 vc_mm_slot_end:
 vc_mm_commit:
-        ; Commit 1-block persistent destinations (AMPR, L1RT, L2RT, LFAM, AMPD) -> X_VSTATE+$26..$2A
+        ; Commit 1-block persistent destinations (AMPR, L1RT, L2RT, LFAM, AMPD, FLTD, FLTS) -> X_VSTATE+$26..$2C
         move    #<Y_MM_AMPR,r6          ; Hoisted before r1 calc -> hides AGU latency on r6 & r1!
         move    r5,a
         add     #<VS_MM_REL,a
         move    a1,r1
-        move    y:(r6)+,a
-        move    a,x:(r1)+       y:(r6)+,b
-        move    b,x:(r1)+       y:(r6)+,a
-        move    a,x:(r1)+       y:(r6)+,b
-        move    b,x:(r1)+       y:(r6)+,a
-        move    a,x:(r1)+
+        do      #$07,vc_mm_cm_end
+        move    y:(r6)+,x0
+        move    x0,x:(r1)+
+vc_mm_cm_end:
 
         ; --- 4e. Stage 3 ZDF Filter Control (Full Stock Menu Parity + Hoisting) ---
         jsr     <vc_calc_filter
@@ -550,6 +534,30 @@ cub_next_voice:
 cub_done:
         rts
 
+; Shared Note-On LFO 1/2 Delay/Common/KeySync/OneShot reset (preserves a, r1, r2, r4, r5!)
+; Inputs: r2 = &VY_LFOx_PH (r2+2 = DLY), r1 = &Y_VOICE_BASE+VY_LFOx_PH,
+;         b1 = normalized flags (b22=DlyRst, b18=Common, b17=KeySync, b16=OneShot)
+vc_lfo_rst_sub:
+        jclr    #$16,b1,vlr_dly_ok
+        move    #<0,x0
+        jclr    #$10,b1,vlr_dly_st
+        move    #<$80,x0
+vlr_dly_st:
+        move    x0,y:(r2+$02)
+vlr_dly_ok:
+        jclr    #$12,b1,vlr_ks
+        move    y:(r1),x0
+        move    x0,y:(r2)
+        rts
+vlr_ks:
+        jset    #$11,b1,vlr_zero
+        jclr    #$10,b1,vlr_ret
+vlr_zero:
+        move    #<0,x0
+        move    x0,y:(r2)
+vlr_ret:
+        rts
+
 ; -----------------------------------------------------------------------------
 ; Unified Analog RC-Attack & Exponential Decay/Release Helper (Env 1 & Env 2)
 ;   - Analog RC-charge Attack toward 1.25*peak overshoot target (razor-sharp
@@ -574,25 +582,32 @@ vc_env_step:
         move    y:(r3),b
         and     x0,b                    ; Attack phase?
         jne     <ves_atk
-        ; Decay -> Sustain: half_tgt = 0.5 * peak * sus, raw_rate = x:(r1+$02)
-        move    x:(r1+$04),x0           ; x0 = sus
+        ; Decay -> Sustain: half_tgt = 0.5 * peak * clamp(sus + FLTS_mod), raw_rate = x:(r1+$02)
+        move    x:(r1+$04),a            ; sus
+        jclr    #$04,x1,ves_sus_ok      ; Env 1 (x1=$08) skips FLTS; Env 2 (x1=$10) adds VS_MM_FLTS
+        move    x:(r5+VS_MM_FLTS),x0
+        add     x0,a
+        clr     a ifmi
+ves_sus_ok:
+        move    a,x0                    ; x0 = modulated sustain in [0, $7FFFFF]
         mpy     y0,x0,b
         asr     b                       ; 0.5 * sus_tgt
         move    b,y:<Y_TMP1             ; Y_TMP1 = half_tgt
         move    x:(r1+$02),a            ; raw H8S dec
-        move    x:(r5+VS_MM_DEC),b      ; v1.6.3 Dest 10: Amp Env 1 Decay mod
+        move    x:(r5+VS_MM_DEC),b      ; Dest 10: Amp Env 1 Decay mod (AMPD)
+        jclr    #$04,x1,ves_dr_bias
+        move    x:(r5+VS_MM_FLTD),b     ; Dest 11: Filter Env 2 Decay mod (FLTD)
         jmp     <ves_dr_bias
 ves_rel:
         clr     b
         move    b,y:<Y_TMP1             ; Y_TMP1 = half_tgt = 0
         move    x:(r1+$03),a            ; raw H8S rel
-        move    x:(r5+VS_MM_REL),b      ; v1.6.3 Dest 6: Amp Env 1 Release mod
+        move    x:(r5+VS_MM_REL),b      ; Dest 6: Amp Env 1 Release mod (AMPR)
+        jclr    #$04,x1,ves_dr_bias
+        clr     b                       ; Env 2 Release unmodulated
 ves_dr_bias:
-        move    #<$67,y1                ; Dec/Rel bias = $670000 (251 ms @ 64, 8.84 s @ 127)
-        jclr    #$04,x1,ves_dr_mm       ; v1.6.3: Amp Env 1 (x1=$08) keeps mod; Env 2 (x1=$10) clears!
-        clr     b
-ves_dr_mm:
-        move    b,y:<Y_TMP3             ; Save Env 1 Dec/Rel mod (0 for Env 2!)
+        move    #<$6f,y1                ; Dec/Rel bias = $6F0000 (+1 oct for fs/32: 251 ms @ 64, 8.84 s @ 127)
+        move    b,y:<Y_TMP3             ; Save Dec/Rel mod (AMPD/AMPR for Env 1, FLTD for Env 2!)
         move    #<0,x0                  ; Y_TMP2 = 0 (not attacking)
         move    x0,y:<Y_TMP2
         jmp     <ves_do_remap
@@ -606,7 +621,7 @@ ves_atk:
         add     b,a                     ; 0.625 * peak
         move    a,y:<Y_TMP1             ; Y_TMP1 = half_tgt
         move    x:(r1+$01),a            ; raw H8S atk
-        move    #<$6e,y1                ; Atk bias = $6E0000 (1.33 ms @ 0, 227 ms @ 64, 8.06 s @ 127)
+        move    #<$76,y1                ; Atk bias = $760000 (+1 oct for fs/32: 1.33 ms @ 0, 227 ms @ 64)
         clr     b
         move    b,y:<Y_TMP3             ; Attack never modulated by AMPD/AMPR!
         move    x0,y:<Y_TMP2            ; Save atk_mask
@@ -635,9 +650,9 @@ ves_do_remap:
         sub     b,a                     ; -1.0 * mod (pos mod -> slower rate = longer time!)
         asr     b
         sub     b,a                     ; -1.5 * mod (full 0..127 sweep for bipolar LFO ±0.5!)
-        cmp     y1,a                    ; y1 == $670000 (~slider 0, 6.3 ms)
+        cmp     y1,a                    ; y1 == $6F0000 (~slider 0, 6.3 ms)
         tfr     y1,a ifgt
-        move    #<$14,x0                ; $140000 (~slider 127, 8.84 s, zero stall!)
+        move    #<$1c,x0                ; $1C0000 (~slider 127, 8.84 s @ fs/32, zero stall!)
         cmp     x0,a
         tfr     x0,a iflt
 ves_exp_call:
@@ -700,6 +715,7 @@ vc_lfo_step:
         move    x:(r1)+,x0              ; +$03: VX_LFOx_SYNC
         move    x:<X_TEMPO_RATE,y1
         mac     x0,y1,a
+        asl     a                       ; Scale fs/16 H8S rate -> fs/32
         ; Stage 6 Dest 6 (Cross-LFO FM) + v1.6.1 Dest 7/8 (L1RT/L2RT) Exponential Rate Mod
         ; Independent per-LFO routing (x1=$01: LFO 1, x1=$08: LFO 2, x1=0: LFO 3 bypass)
         ; Exponential 2^(11*mod) via vc_exp_lut (~±5.4 oct = 42.6x @ LFO ±0.5, drives 64->127, never stalls!)
@@ -732,7 +748,7 @@ vls_fm_add:
         move    a,y0
         mpy     x0,y0,a                 ; 48-bit exact product in a1:a0
         asl     #$06,a,a                ; * 64 (full 56-bit headroom!)
-        move    #>$0aaa00,x0            ; Max LFO rate clamp (exact knob 127 = 125 Hz!)
+        move    #>$155400,x0            ; Max LFO rate clamp (exact knob 127 = 125 Hz @ fs/32!)
         cmp     x0,a
         tfr     x0,a    ifgt
         move    y:<Y_TMP1,r2
@@ -799,7 +815,7 @@ vls_sine:
         clr     a
         move    b1,a1
         lsr     #$0e,a
-        move    #>X_SINE_LUT,r2
+        move    x:<X_P_SINE,r2
         move    a1,n2
         nop
         nop
@@ -877,7 +893,7 @@ vls_exp:
         jeq     <vls_half
         cmp     #$09,b
         jgt     <vls_sq
-        move    #>$7fffff,b
+        move    x:<X_P_ONE,b
         sub     a,b                     ; 1 - u for Exp Decay
         tfr     b,a
 vls_sq:
@@ -890,7 +906,7 @@ vls_half:
 vls_arch:
         move    b1,a
         abs     a
-        move    #>$7fffff,b
+        move    x:<X_P_ONE,b
         sub     a,b
         tfr     b,a
         jmp     <vls_sq
@@ -921,6 +937,7 @@ vls_scale:
         move    x:(r1+$02),x0           ; VX_LFOx_DSYNC
         move    x:<X_TEMPO_RATE,y1
         mac     x0,y1,b                 ; delay_step = DELAY + DSYNC * TEMPO
+        asl     b                       ; Scale fs/16 H8S delay rate -> fs/32
         move    y:(r2+$02),y0           ; cur_dly
         add     y0,b                    ; new_dly = sat(cur_dly + delay_step)
         move    b,y:(r2+$02)            ; Store updated VY_LFOx_DLY
@@ -954,7 +971,7 @@ vls_mul_scale:
 vc_cpu_guard:
         move    #<Y_VOICE_BASE,r4
         move    #<Y_VOICE_STRIDE,n4
-        move    #>$7fffff,b             ; Best (quietest) releasing env level
+        move    x:<X_P_ONE,b            ; Best (quietest) releasing env level
         move    b,x0                    ; Best (quietest) held env level (1w!)
         move    x0,y:<Y_TMP0
         move    #<0,r2                  ; Ptr to quietest releasing voice
@@ -1040,7 +1057,7 @@ vc_calc_filter:
         move    x:(r1)+,a               ; +$32: VX_FILT_QNORM
         tst     a
         jne     <vcf_qn_ok
-        move    #>$7fffff,a
+        move    x:<X_P_ONE,a
 vcf_qn_ok:
         move    a,x:(r5+VS_FILT_GAIN)
 
@@ -1066,7 +1083,7 @@ vcf_qn_ok:
         ; while Note-On snaps Y_FILT_BASE_SM[v] & VS_FILT_CUR immediately (instant keytrack!)
         ; and Env2 / LFO2 / MW / AT / Breath / PortaKeytrk bypass the 1-pole lag completely!
         move    y:<Y_TMP4,n2            ; v (0..7)
-        move    #>Y_FILT_BASE_SM,r2
+        move    x:<X_P_FBSM,r2
         move    x:(r1)+,a               ; +$34: raw VX_FILT_CUTOFF
         move    a,y:<Y_TMP0             ; Save raw target
         move    y:(r2+n2),x0            ; Current smoothed base cutoff
@@ -1078,7 +1095,7 @@ vcf_qn_ok:
         move    y:<Y_TMP0,a             ; Settled -> snap exact
         jmp     <vcf_bsm_st
 vcf_bsm_slew:
-        asr     #$05,a,a                ; 1/32 per 0.333 ms block (~10.7 ms tau!)
+        asr     #$04,a,a                ; 1/16 per 0.667 ms block (~10.7 ms tau!)
         add     x0,a
 vcf_bsm_st:
         move    a,y:(r2+n2)             ; Store smoothed base cutoff
@@ -1110,7 +1127,7 @@ vcf_sm_mac_end:
         asr     b
         move    b,y:<Y_TMP7
         ; Branchless strict 56-bit clamp [$2C0000, $7FC000] (~19 Hz .. ~19.7 kHz @ 48 kHz)
-        move    #>$7fc000,x0
+        move    x:<X_P_7FC000,x0
         cmp     x0,a
         tfr     x0,a    ifgt
         move    #<$2c,x0
@@ -1130,7 +1147,7 @@ vcf_sm_mac_end:
         mpy     x0,x0,b
         move    b,x1
         move    #>$67ae14,y1            ; 0.81
-        move    #>$7fffff,a
+        move    x:<X_P_ONE,a
         mac     -x1,y1,a
         move    #>$3243f7,y0            ; pi/8 = 0.3927
         mpy     x0,y0,b
@@ -1140,9 +1157,15 @@ vcf_sm_mac_end:
         tfr     x0,a    ifgt
         move    a,y:<Y_TMP0             ; g_q21 = g / 4
 
-        ; 3. Build VS_FILT_MODE from +$3B (Type 0..3) & +$3C (Slope) + Bypass + X_FILT_CHAR (Model/OD)
-        move    x:(r1)+,b               ; +$3B: VX_FILT_TYPE (0=LP,1=BP,2=HP,3=12dB Notch)
-        and     #$03,b
+        ; 3. Build VS_FILT_MODE from +$3B (Type 0..4) & +$3C (Slope) + Bypass + X_FILT_CHAR (Model/OD)
+        move    x:(r1)+,b               ; +$3B: VX_FILT_TYPE (0=LP,1=BP,2=HP,3=12dB Notch,4=4-Stage Phaser)
+        and     #$07,b
+        cmp     #$04,b                  ; Type 4 = Per-Voice 4-Stage Phaser (b9=1, b2=0!)
+        jne     <vcf_chk_byp
+        clr     b                       ; Clear bit 2 (12 dB SVF flag) before setting bit 9!
+        bset    #$09,b1
+        jmp     <vcf_chk_char
+vcf_chk_byp:
         ; Wide-Open LP Bypass: Type==LP && drive==0 && res==0 (raw>=$597000) && eff_fc==127
         move    y:<Y_TMP1,a             ; drive == 0?
         move    b1,x0                   ; Type == 0 (LP)?
@@ -1173,7 +1196,8 @@ vcf_chk_char:
         move    y:<Y_TMP1,a             ; Overdrive > 0?
         tst     a
         jne     <vcf_has_od
-        and     #$3f,b                  ; Drive==0: clear b6..7 (keep b0..5)
+        bclr    #$06,b1                 ; Drive==0: clear b6..7 ODType (preserve b0..5 & b9 Phaser!)
+        bclr    #$07,b1
         jset    #$05,b1,vcf_mode_rd     ; Digital Model -> pure linear ZDF (b3=0)
         move    y:<Y_TMP2,a             ; Analog Model: NL feedback when Res >= 0.90 ($733333)
         cmp     #>$733333,a
@@ -1221,7 +1245,7 @@ vcf_sm_run:
         tfr     b,a
         move    x:(r5+VS_FILT_CUR),x0
         sub     x0,a
-        asr     #$04,a,a                ; Exact 16-sample linear ramp (no extra lag!)
+        asr     #$05,a,a                ; Exact 32-sample linear ramp (no extra lag!)
         move    a,x:(r5+VS_FILT_STEP)
         move    x:(r5+VS_FILT_CUR),a
 
@@ -1248,20 +1272,22 @@ vcf_coeff_go:
         move    a,y0
         mac     -x0,y0,a
 vcf_24_k_ok:
+        jclr    #$09,y:<Y_TMP3,vcf_24_k_dig
+        ; Per-Voice 4-Stage Phaser: feedback fb = clamp(0.85 * res_lin) -> VS_FILT_K!
+        move    y:<Y_TMP2,x0            ; res_lin in [0, 1.0)
+        move    #>$6ccccd,y0            ; 0.85 max feedback (lush vocal resonance, 100% stable!)
+        mpy     x0,y0,a
+        jmp     <vcf_24_k_st
+vcf_24_k_dig:
         jclr    #$05,y:<Y_TMP3,vcf_24_k_st
         move    #<$7c,x0                ; Digital linear cap: k <= 3.875 (+30 dB, zero unit-circle runaway!)
         cmp     x0,a
         tfr     x0,a    ifgt
 vcf_24_k_st:
         move    a,x:(r5+VS_FILT_K)
-        ; Hoist moderate Overdrive + Roland/Prophet resonance comp (Analog) / flat 0.5 (Digital) + Q-Norm
-        move    a,x0                    ; k_q21
-        move    #<$40,a                 ; 0.5 Q23 (flat Digital passband, 1w!)
-        jset    #$05,y:<Y_TMP3,vcf_24_comp_go
-        move    #>$2ccccd,y0            ; 0.35 Q23
-        mac     x0,y0,a                 ; Analog: 0.5 + 0.35*k_q21 bass comp
-vcf_24_comp_go:
-        move    a,x0
+        ; Hoist flat 0.50 (<<1 -> 1.0x) * Q-Normalize * (1 + 2*drive) -> VS_FILT_COMP
+        ; (v1.7.0 Analog resonance bass comp moved into exact ZDF feedback node c = 0.50!)
+        move    #<$40,x0                ; 0.50 Q23 (1w!)
         move    x:(r5+VS_FILT_GAIN),y0  ; Q-Normalize
         mpy     x0,y0,a
         move    y:<Y_TMP1,x0            ; drive (0..1)
@@ -1269,12 +1295,14 @@ vcf_24_comp_go:
         mac     x0,y0,a                 ; *(1 + drive)
         mac     x0,y0,a                 ; *(1 + 2*drive) -> 1x..3x moderate progressive drive!
         move    a,x:(r5+VS_FILT_COMP)
+        jset    #$09,y:<Y_TMP3,vcf_24_rts ; Phaser keeps VS_FILT_DEN as ap4_prev feedback state!
         move    x:(r5+VS_FILT_K),y0
         mpy     x1,y0,a                 ; (k/4) * G^4
         move    #<$20,b                 ; 0.25 Q23 (1w!)
         add     b,a                     ; 0.25 + (k/4)*G^4
         jsr     <vc_div_q23             ; 1 / (1 + k * G^4)
         move    a,x:(r5+VS_FILT_DEN)
+vcf_24_rts:
         rts
 
 vcf_prep_12db:
@@ -1283,7 +1311,7 @@ vcf_prep_12db:
         ; Rescale 12 dB SVF damping so self-oscillation starts cleanly around Res 110-115
         move    y:<Y_TMP2,x0            ; res_lin
         mpy     x0,x0,a                 ; res_sq = res_lin^2
-        move    #>$7fffff,b
+        move    x:<X_P_ONE,b
         sub     a,b                     ; 1 - res_sq
         move    b,x0
         move    #>$3d70a4,y0            ; 0.48
@@ -1466,23 +1494,15 @@ vco_sm_mac_end:
         clr     a ifmi
         move    a,x:(r6+$01)
 
-        ; Precompute exact 1/inc (clb + Y:$0800 LUT) & tightened Mipmap band ptr
+        ; Precompute exact 1/inc (shared vc_inv_lut) & tightened Mipmap band ptr
         move    x:(r6+$01),a
         tst     a
         jne     <vc_inc_nz
         move    #<$01,a1
 vc_inc_nz:
         move    a,y:<Y_TMP9             ; Save raw inc for tightened mipmap selector
-        clb     a,b
-        move    b1,x:(r6+OSC_CLB)
-        normf   b1,a
-        asr     #$0d,a,a
-        and     #>$0001ff,a
-        move    #>Y_INV_LUT,r2
-        move    a1,n2
-        nop
-        nop
-        move    y:(r2+n2),x0
+        jsr     <vc_inv_lut             ; x1 = clb(inc), x0 = 0.25 / norm(inc)
+        move    x1,x:(r6+OSC_CLB)
         move    x0,x:(r6+OSC_INV)
 
         ; Tighten octave-switch thresholds: band = clamp(clb(1.5 * inc) + 6, 0, 7)
@@ -1498,6 +1518,7 @@ vc_inc_nz:
         move    #<$07,b1
 vc_mip_ok:
         lsl     #$08,b
-        add     #>X_MIP_CLEAN,b
+        move    x:<X_P_MIPCLN,x0
+        add     x0,b
         move    b1,x:(r6+OSC_MIP)
         rts

@@ -16,16 +16,15 @@
 ; =============================================================================
 
 render_block_8_voices:
-        ; Clear 16-sample stereo synth bus accumulators Y_MIX_BUF_L & Y_MIX_BUF_R ($1140..$115F)
-        move    #>Y_MIX_BUF_L,r4
+        ; Clear stereo synth bus accumulators Y_MIX_BUF_L & Y_MIX_BUF_R (64 words)
+        move    x:<X_P_MIXL,r4
         move    #<0,x0
-        do      #$20,rb_clr_bus_end
+        rep     #$40
         move    x0,y:(r4)+
-rb_clr_bus_end:
 
         clr     a
         move    a,y:<Y_TMP4             ; Voice index v = 0..7
-        move    #>X_VSTATE_BASE,r5
+        move    x:<X_P_VSTATE,r5
         move    #<X_VSTATE_STRIDE,n5
 
 rb_voice_loop:
@@ -45,12 +44,11 @@ rb_voice_loop:
         clr     a
         move    a,y:<Y_TMP3             ; Hard Sync wrapped-this-block flag = 0
 
-        ; Clear per-voice 16-sample mix buffer Y_VOICE_MIX[16]
-        move    #>Y_VOICE_MIX,r4
+        ; Clear per-voice mix buffer Y_VOICE_MIX (32 words)
+        move    x:<X_P_VMIX,r4
         move    #<0,x0
-        do      #$10,rb_clr_vm_end
+        rep     #$20
         move    x0,y:(r4)+
-rb_clr_vm_end:
 
         ; =====================================================================
         ; 1. OSC 2 (Hard Sync Master, Ring Mod Source, TZFM Modulator)
@@ -58,22 +56,22 @@ rb_clr_vm_end:
         jset    #$15,y:<Y_TMP5,rb_o2_sync_path
         jclr    #$11,y:<Y_TMP5,rb_osc1  ; Fast skip if Sync OFF & Osc 2 muted!
 
-        ; Normal no-sync Osc 2 -> X_OSC2_BUF[16]
+        ; Normal no-sync Osc 2 -> X_OSC2_BUF
         move    r5,a
         add     #<VS_PH2,a
         move    a1,r6
         nop
-        jsr     <va_gen_phases          ; Fills X_PH_BUF[16] (skips if Wave 8!)
-        move    #>X_OSC2_BUF,r3
-        jsr     <va_run_osc_r3          ; Render 16 samples -> X_OSC2_BUF[16]
+        jsr     <va_gen_phases          ; Fills X_PH_BUF (skips if Wave 8!)
+        move    x:<X_P_OSC2BUF,r3
+        jsr     <va_run_osc_r3          ; Render block -> X_OSC2_BUF
         jmp     <rb_o2_mix
 
 rb_o2_sync_path:
-        ; Hard Sync ON: advance Osc 2 for 16 samples, recording X_PH_BUF & X_SYNC_TM!
+        ; Hard Sync ON: advance Osc 2, recording X_PH_BUF & X_SYNC_TM!
         move    r5,a
         add     #<VS_PH2,a
         move    a1,r6
-        move    #>X_PH_BUF,r0
+        move    x:<X_P_PHBUF,r0
         move    #>X_SYNC_TM,r3
         clr     a
         move    x:(r6+OSC_PH),a1        ; a = 00 : ph2 : 000000
@@ -81,7 +79,7 @@ rb_o2_sync_path:
         move    x:(r6+OSC_INC),b1       ; b = 00 : inc2 : 000000 (hoisted across DO #16!)
         move    a1,y:<Y_TMP6            ; Running ph2 across DO #16
 
-        do      #$10,rb_o2_sync_end
+        do      #$20,rb_o2_sync_end
         clr     a
         move    y:<Y_TMP6,a1
         add     b,a                     ; 56-bit add: carry into a2 bit 0 == exact 24-bit wrap!
@@ -100,7 +98,7 @@ rb_o2_sync_path:
         bset    #$00,y:<Y_TMP3          ; sync_wrapped = 1
         jmp     <rb_o2_tm_st
 rb_o2_no_wrap:
-        move    #>$ffffff,a             ; -1 (no wrap on this sample)
+        move    x:<X_P_FFFFFF,a         ; -1 (no wrap on this sample)
 rb_o2_tm_st:
         nop                             ; Keep target <= LA-2!
         move    a,x:(r3)+
@@ -110,7 +108,7 @@ rb_o2_sync_end:
         move    x0,x:(r6+OSC_PH)        ; Commit final ph2!
 
         jclr    #$11,y:<Y_TMP5,rb_osc1
-        move    #>X_OSC2_BUF,r3
+        move    x:<X_P_OSC2BUF,r3
         jsr     <va_run_osc_r3
 
 rb_o2_mix:
@@ -118,7 +116,7 @@ rb_o2_mix:
         tst     a
         jeq     <rb_osc1
         move    a,y0
-        move    #>X_OSC2_BUF,r0
+        move    x:<X_P_OSC2BUF,r0
         jsr     <va_mix_osc_block
 
         ; =====================================================================
@@ -132,13 +130,12 @@ rb_osc1:
         jmp     <rb_o1_render
 
 rb_o1_sync_ph:
-        ; Build 16-sample Hard-Synced X_PH_BUF[16] from X_SYNC_TM[16]!
+        ; Build Hard-Synced X_PH_BUF from X_SYNC_TM!
         move    #>X_SYNC_TM,r1
-        move    #>X_PH_BUF,r0
+        move    x:<X_P_PHBUF,r0
         move    x:(r6+OSC_PH),a
         move    x:(r6+OSC_INC),y0
-        nop
-        do      #$10,rb_o1_sp_end
+        do      #$20,rb_o1_sp_end
         move    x:(r1)+,b               ; t_m (>= 0 if master wrapped, < 0 if not)
         tst     b
         jmi     <rb_o1_sp_free
@@ -161,18 +158,17 @@ rb_o1_render:
         tst     a
         jeq     <rb_ring_chk
         move    a,y0
-        move    #>X_OSC_BUF,r0
+        move    x:<X_P_OSCBUF,r0
         jsr     <va_mix_osc_block
 
 rb_ring_chk:
         jclr    #$13,y:<Y_TMP5,rb_osc3
         ; Ring Modulator block: Y_VOICE_MIX[i] += ((X_OSC_BUF[i]*X_OSC2_BUF[i])<<1) * VS_MIX_RING
-        move    #>X_OSC_BUF,r0
-        move    #>X_OSC2_BUF,r1
-        move    #>Y_VOICE_MIX,r4
+        move    x:<X_P_OSCBUF,r0
+        move    x:<X_P_OSC2BUF,r1
+        move    x:<X_P_VMIX,r4
         move    x:(r5+VS_MIX_RING),y1
-        nop
-        do      #$10,rb_ring_end
+        do      #$20,rb_ring_end
         move    x:(r0)+,x0
         move    x:(r1)+,y0
         mpy     x0,y0,b
@@ -194,13 +190,12 @@ rb_osc3:
         nop
         jsr     <va_gen_phases          ; Unmodulated carrier ph3 -> X_PH_BUF[16]
 
-        ; Apply Osc 2 -> Osc 3 TZFM phase modulation across all 16 samples if active
+        ; Apply Osc 2 -> Osc 3 TZFM phase modulation across block if active
         jclr    #$16,y:<Y_TMP5,rb_o3_render
-        move    #>X_OSC2_BUF,r1
-        move    #>X_PH_BUF,r0
+        move    x:<X_P_OSC2BUF,r1
+        move    x:<X_P_PHBUF,r0
         move    x:(r5+VS_FM_LVL),y0
-        nop
-        do      #$10,rb_o3_fm_end
+        do      #$20,rb_o3_fm_end
         move    x:(r1)+,x0              ; osc2_out (±0.5)
         mpy     x0,y0,a
         asl     #$02,a,a                ; ±4*pi rad thru-zero wrap
@@ -215,7 +210,7 @@ rb_o3_render:
         jsr     <va_run_osc
 
         move    x:(r5+VS_LVL3),y0
-        move    #>X_OSC_BUF,r0
+        move    x:<X_P_OSCBUF,r0
         jsr     <va_mix_osc_block
 
         ; =====================================================================
@@ -223,28 +218,29 @@ rb_o3_render:
         ; =====================================================================
 rb_noise:
         jclr    #$14,y:<Y_TMP5,rb_voice_amp
-        move    #>X_OSC_BUF,r3
-        jsr     <osc_w4_wht             ; Render 16 white noise samples -> X_OSC_BUF
+        move    x:<X_P_OSCBUF,r3
+        jsr     <osc_w4_wht             ; Render white noise samples -> X_OSC_BUF
         move    x:(r5+VS_MIX_NOISE),y0
-        move    #>X_OSC_BUF,r0
+        move    x:<X_P_OSCBUF,r0
         jsr     <va_mix_osc_block
 
         ; =====================================================================
-        ; 5. Stage 3 Block-Based ZDF Nonlinear Filter on Y_VOICE_MIX[16]
+        ; 5. Stage 3 Block-Based ZDF Nonlinear Filter on Y_VOICE_MIX
         ; =====================================================================
 rb_voice_amp:
+        jsr     <hi08_poll              ; Mid-voice HI08 drain (>= 24 kHz floor @ 32-smp block!)
         jsr     <filter_zdf_block
 
-        ; 6. Fused Stereo Linear-Ramped Voice Amplitude -> Y_MIX_BUF_L/R[16]
-        move    #>Y_VOICE_MIX,r0
-        move    #>Y_MIX_BUF_L,r4
-        move    #>Y_MIX_BUF_R,r1
+        ; 6. Fused Stereo Linear-Ramped Voice Amplitude -> Y_MIX_BUF_L/R[32]
+        move    x:<X_P_VMIX,r0
+        move    x:<X_P_MIXL,r4
+        move    x:<X_P_MIXR,r1
         move    x:(r5+VS_AMP_CUR),b
         move    x:(r5+VS_AMP_STEP),y1
         move    x:(r5+VS_AMP_R_CUR),x0
         move    x0,y:<Y_TMP0
         move    x:(r5+VS_AMP_R_STEP),x1
-        do      #$10,rb_amp_end
+        do      #$20,rb_amp_end
         move    y:(r0)+,x0              ; Read voice sample ONCE for both L & R!
         add     y1,b
         clr     b ifmi
@@ -284,9 +280,9 @@ va_gen_phases:
         jeq     <vgp_skip
         move    x:(r6+OSC_PH),a
         move    x:(r6+OSC_INC),x0
-        move    #>X_PH_BUF,r0
+        move    x:<X_P_PHBUF,r0
         nop
-        do      #$10,vgp_end
+        do      #$20,vgp_end
         add     x0,a
         move    a1,x:(r0)+
 vgp_end:
@@ -294,16 +290,4 @@ vgp_end:
 vgp_skip:
         rts
 
-; -----------------------------------------------------------------------------
-; Shared 3-Cycle/Sample Dual-Move Block Mixer: Y_VOICE_MIX[i] += X:(r0)[i] * y0
-; Inputs: r0 = X_OSC_BUF or X_OSC2_BUF (bank r0..3), y0 = mixer level (Q23)
-; -----------------------------------------------------------------------------
-va_mix_osc_block:
-        move    #>Y_VOICE_MIX,r4        ; Bank r4..7 (opposite r0 for dual X:Y!)
-        nop
-        do      #$10,vmo_end
-        move    x:(r0)+,x0      y:(r4),a
-        mac     x0,y0,a
-        move    a,y:(r4)+
-vmo_end:
-        rts
+; (va_mix_osc_block relocated to IVT Pocket 2 in fx_eq.inc!)

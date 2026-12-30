@@ -21,7 +21,7 @@ fx_eq_block:
         move    x:>X_EQ_MID,x0
         or      x0,a
         jne     <fxeq_active
-        move    #>Y_FX_EQ_L,r4          ; a == 0: clear Y_FX_EQ_L/R (8w) against stale pops!
+        move    x:<X_P_EQL,r4           ; a == 0: clear Y_FX_EQ_L/R (8w) against stale pops!
         rep     #$08
         move    a,y:(r4)+
         rts
@@ -36,13 +36,13 @@ fxeq_active:
         move    a,y:(r2)+
 fxeq_rc_end:
 
-        ; Process Left channel (Y_MIX_BUF_L[16], state Y_FX_EQ_L[4])
-        move    #>Y_MIX_BUF_L,r4
-        move    #>Y_FX_EQ_L,r5
+        ; Process Left channel (Y_MIX_BUF_L, state Y_FX_EQ_L[4])
+        move    x:<X_P_MIXL,r4
+        move    x:<X_P_EQL,r5
         jsr     <fx_eq_ch
 
-        ; Process Right channel (r4 already == Y_MIX_BUF_R after Left DO #$10!)
-        move    #>Y_FX_EQ_R,r5
+        ; Process Right channel (r4 == Y_MIX_BUF_R, r6 == Y_FX_EQ_R after Left fx_eq_ch!)
+        move    r6,r5
         jmp     <fx_eq_ch               ; Tail-call Right channel!
 
 ; -----------------------------------------------------------------------------
@@ -75,14 +75,14 @@ p_eq_consts:
 fx_eq_ch:
         move    r5,r6                   ; Save state base for writeback
         move    #<Y_TMP6,r2
-        move    #>X_EQ_CONSTS,r0        ; 0-wait X-RAM coeffs [G_lo,G_hi,a1,a2,a3]
+        move    x:<X_P_EQC,r0           ; 0-wait X-RAM coeffs [G_lo,G_hi,a1,a2,a3]
         move    #<$05,n0                ; 1-cycle rewind stride
         do      #$04,fxeq_ld_st
         move    y:(r5)+,x0
         move    x0,y:(r2)+
 fxeq_ld_st:
 
-        do      #$10,fxeq_loop_end
+        do      #$20,fxeq_loop_end
         move    y:(r4),a                ; a = x
         move    a,y:<Y_TMP3             ; save x
 
@@ -151,7 +151,6 @@ fxeq_loop_end:
 
         ; Save updated filter states back to Y_FX_EQ_L/R
         move    #<Y_TMP6,r2
-        nop
         do      #$04,fxeq_st_st
         move    y:(r2)+,x0
         move    x0,y:(r6)+
@@ -159,13 +158,12 @@ fxeq_st_st:
         rts
 
 ; -----------------------------------------------------------------------------
-; +12 dB (x4) Pre-FX Synth Bus Make-Up Gain on Y_MIX_BUF_L/R[16] (IVT pocket)
+; +12 dB (x4) Pre-FX Synth Bus Make-Up Gain on Y_MIX_BUF_L/R (IVT pocket)
 ; Brings nominal single-voice level from -30 dBFS -> -18 dBFS (chords -6..-3 dBFS)
 ; -----------------------------------------------------------------------------
 synth_bus_boost:
-        move    #>Y_MIX_BUF_L,r4
-        nop
-        do      #$20,sbb_end
+        move    x:<X_P_MIXL,r4
+        do      #$40,sbb_end
         move    y:(r4),a
         asl     #$02,a,a                ; +12 dB (4x) w/ hardware saturation
         move    a,y:(r4)+
@@ -173,26 +171,32 @@ sbb_end:
         rts
 
 ; -----------------------------------------------------------------------------
-; Exact Single-Lookup Q23 Division Helper (IVT Pocket 2): a = clamp(b / a, 0, 1)
+; Exact Single-Lookup Q23 Division & Shared 1/x Reciprocal LUT Helper (IVT2)
 ; Uses H8S boot-uploaded Y_INV_LUT (Y:$0800: 0.25 / norm_den for norm in [0.5,1))
-; Inputs:  b = numerator (>= 0, b <= a), a = denominator (> 0)
-; Output:  a = b / a (Q23, saturated to $7FFFFF)
+; vc_div_q23: b = num (>=0, <=a), a = den (>0) -> a = b / a (Q23)
+; vc_inv_lut: a = val (>0) -> x1 = clb(a) <= 0, x0 = 0.25 / norm(a)
 ; -----------------------------------------------------------------------------
 vc_div_q23:
         move    b,y:<Y_TMP9             ; Save numerator
-        clb     a,b                     ; b1 = shift <= 0 to normalize den
+        jsr     <vc_inv_lut
+        move    y:<Y_TMP9,b
+        normf   x1,b                    ; Scale num by same shift
+        move    b,y0
+        mpy     y0,x0,a                 ; a = 0.25 * (b / a)
+        asl     #$02,a,a                ; a = b / a (hardware-saturated Q23!)
+        rts
+
+vc_inv_lut:
+        clb     a,b                     ; b1 = shift <= 0 to normalize val
         move    b1,x1
         normf   x1,a                    ; a in [0.5, 1.0)
         asr     #$0d,a,a
         and     #>$0001ff,a
-        move    #>Y_INV_LUT,r2
+        move    x:<X_P_INVLUT,r2
         move    a1,n2
-        move    y:<Y_TMP9,b
-        normf   x1,b                    ; Scale num by same shift (2 insns after n2!)
-        move    y:(r2+n2),x0            ; x0 = 0.25 / norm(den)
-        move    b,y0
-        mpy     y0,x0,a                 ; a = 0.25 * (b / a)
-        asl     #$02,a,a                ; a = b / a (hardware-saturated Q23!)
+        nop
+        nop
+        move    y:(r2+n2),x0            ; x0 = 0.25 / norm(val)
         rts
 
 ; Compact Mixer Clamp + Flag Bitmask Helper (IVT Pocket 2: a=level, x0=mask -> b|=x0 if a>0)
@@ -231,9 +235,9 @@ vc_exp_lut:
 
 ; Shared tail-call oscillator dispatcher in IVT2 (r6 = osc struct, r3 = dest buf)
 va_run_osc:
-        move    #>X_OSC_BUF,r3
+        move    x:<X_P_OSCBUF,r3
 va_run_osc_r3:
-        move    #>X_PH_BUF,r0
+        move    x:<X_P_PHBUF,r0
         move    x:(r6+OSC_WAVE),r1
         move    x:(r6+OSC_PW),y1
         nop
@@ -263,4 +267,14 @@ owf_chk_lo:
         sub     x1,a
         sub     x1,a
 owf_f_ret:
+        rts
+
+; Shared 3-Cycle/Sample Dual-Move Block Mixer (IVT2): Y_VOICE_MIX[i] += X:(r0)[i] * y0
+va_mix_osc_block:
+        move    x:<X_P_VMIX,r4          ; Bank r4..7 (opposite r0 for dual X:Y!)
+        do      #$20,vmo_end
+        move    x:(r0)+,x0      y:(r4),a
+        mac     x0,y0,a
+        move    a,y:(r4)+
+vmo_end:
         rts

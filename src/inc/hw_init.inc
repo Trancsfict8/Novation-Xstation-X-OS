@@ -30,20 +30,21 @@ hw_init:
         move    x0,y:(r0)+
 clr_xy_end:
         move    #>$001800,x1
-        do      x1,clr_x_hi_end
+        rep     x1
         move    x0,x:(r0)+
-clr_x_hi_end:
 
         ; Clear entire 256K external SRAM ($040000..$07FFFF: #<4 loads MSB $040000 = 262,144w!)
         move    #>$040000,r0
         move    #<4,x1
-        do      x1,clr_ext_end
+        rep     x1
         move    x0,x:(r0)+
-clr_ext_end:
+
+        ; Populate zero-page constant/pointer pool X:$0008..$001C (21 words)
+        jsr     <boot_init_zp_pool
 
         ; --- Generate 1024-sample Sine LUT at X:$1000..X:$13FF (peak 0.5 Q23) ---
         ; Symplectic quadrature oscillator (max error < -82 dB, zero P-RAM table bloat)
-        move    #>X_SINE_LUT,r0
+        move    x:<X_P_SINE,r0
         move    #<0,y0              ; sin(0) = 0
         move    #<$40,y1            ; cos(0) = +0.5 (6 dB headroom, 1w!)
         move    #>$00c910,x0        ; 2*pi/1024 in Q23
@@ -64,42 +65,35 @@ gen_sine_end:
         movep   #>$00c000,x:<<M_HDDR
         movep   y0,x:<<M_HDR
 
-        ; --- DMA Channels 0..4 (16-Sample Ping-Pong ESAI Audio I/O) & DMA5 ---
-        ; Hardware starts on Half 0 (Y:$1000..$111F); audio_isr swaps halves every 16 frames.
-        move    #>$000002,x1
-        movep   #>$285ac4,x:<<M_DCR0
-        movep   x1,x:<<M_DCO0
+        ; --- DMA Channels 0..4 (Ping-Pong ESAI Audio I/O) & DMA5 ---
+        ; Hardware starts on Half 0; ESAI TE/RE disabled until below so DE=1 inline is safe!
+        move    #<$02,r1
+        movep   r1,x:<<M_DCO0
         movep   #>$ffffa8,x:<<M_DSR0
         movep   #>Y_DMA_RX0_H0,x:<<M_DDR0
+        movep   #>$a85ac4,x:<<M_DCR0
 
-        movep   #>$285ac4,x:<<M_DCR4
-        movep   x1,x:<<M_DCO4
+        movep   r1,x:<<M_DCO4
         movep   #>$ffffa9,x:<<M_DSR4
         movep   #>Y_DMA_RX1_H0,x:<<M_DDR4
+        movep   #>$a85ac4,x:<<M_DCR4
 
         ; Contiguous descending DMA1..3 setup (M_DSR1=$FFFFEB .. M_DCR3=$FFFFE0)
         move    #>M_DSR1,r0
-        move    #>$286251,x0
+        move    #>$a86251,x0
         move    #>Y_DMA_TX0_H0,a
         move    #>$ffffa0,b
         do      #$03,init_dma_tx_end
-        move    a1,x:(r0)-          ; M_DSR1/2/3 ($1080, $10C0, $1100)
+        move    a1,x:(r0)-          ; M_DSR1/2/3
         move    b1,x:(r0)-          ; M_DDR1/2/3 ($FFFFA0..$FFFFA2 = M_TX0..2)
-        move    x1,x:(r0)-          ; M_DCO1/2/3 (2)
-        move    x0,x:(r0)-          ; M_DCR1/2/3 ($286251, DE=0; enabled below)
-        add     #$20,a              ; DSR += $40
-        add     #$20,a
+        move    r1,x:(r0)-          ; M_DCO1/2/3 (2)
+        move    x0,x:(r0)-          ; M_DCR1/2/3 ($A86251, DE=1!)
+        add     #>$000080,a         ; DSR += $80 (32 stereo frames x 2 halves)
         add     #$01,b              ; DDR += 1
 init_dma_tx_end:
 
         move    #>Y_DMA_TX1_H0,x0
         move    x0,y:<Y_DAX_PTR
-
-        bset    #$17,x:<<M_DCR0
-        bset    #$17,x:<<M_DCR1
-        bset    #$17,x:<<M_DCR2
-        bset    #$17,x:<<M_DCR3
-        bset    #$17,x:<<M_DCR4
 
         movep   #>$2882c4,x:<<M_DCR5
         movep   #>$0003e8,x:<<M_DCO5
@@ -142,13 +136,45 @@ init_dma_tx_end:
         bclr    #$04,x:<<M_HCR
         jmp     <boot_handshake
 
+boot_init_zp_pool:
+        move    #>p_zp_pool,r0
+        move    #<X_P_ONE,r1
+        do      #$15,bio_zp_end
+        movem   p:(r0)+,x0
+        move    x0,x:(r1)+
+bio_zp_end:
+        rts
+
+p_zp_pool:
+        dc      $7fffff                 ; X_P_ONE
+        dc      Y_MIX_BUF_L             ; X_P_MIXL
+        dc      X_SINE_LUT              ; X_P_SINE
+        dc      X_OSC_BUF               ; X_P_OSCBUF
+        dc      X_PH_BUF                ; X_P_PHBUF
+        dc      Y_VOICE_MIX             ; X_P_VMIX
+        dc      X_OSC2_BUF              ; X_P_OSC2BUF
+        dc      Y_SS_ACC                ; X_P_SSACC
+        dc      Y_MIX_BUF_R             ; X_P_MIXR
+        dc      X_VSTATE_BASE           ; X_P_VSTATE
+        dc      $11eb85                 ; X_P_11EB85
+        dc      $000100                 ; X_P_0100
+        dc      X_WT_BASE               ; X_P_WTBASE
+        dc      Y_FX_EQ_L               ; X_P_EQL
+        dc      X_EQ_CONSTS             ; X_P_EQC
+        dc      Y_INV_LUT               ; X_P_INVLUT
+        dc      Y_FILT_BASE_SM          ; X_P_FBSM
+        dc      $555555                 ; X_P_555555
+        dc      $ffffff                 ; X_P_FFFFFF
+        dc      $7fc000                 ; X_P_7FC000
+        dc      X_MIP_CLEAN             ; X_P_MIPCLN
+
 codec_delay:
         rep     #$64
         nop
         rts
 
 codec_spi_send:
-        movep   #>$000042,y:<<M_PDRE
+        bclr    #$00,y:<<M_PDRE
         jsr     <codec_delay
         do      #$10,codec_spi_loop_end
         brset   #$0f,a1,codec_spi_hi
@@ -163,5 +189,5 @@ codec_spi_clk:
         jsr     <codec_delay
         lsl     a
 codec_spi_loop_end:
-        movep   #>$000043,y:<<M_PDRE
+        bset    #$00,y:<<M_PDRE
         jmp     <codec_delay

@@ -1312,15 +1312,21 @@ def run_checks(wav_dir: Path | None = None) -> None:
                     return self._finish_instr(pc, pc + 2)
                 return super().step(pc)
 
-        def _test_8v_dsp(spread_q: int, depth_q: int, rate_q: int) -> list[tuple[float, float]]:
+        def _init_emu_luts(e: _Emu) -> None:
+            for i in range(512):
+                e.Y[0x0600 + i] = exp_lut[i]
+                e.Y[0x0800 + i] = inv_lut[i]
+            for i in range(1024):
+                e.X[0x1000 + i] = int(round(0.5 * math.sin(2.0 * math.pi * i / 1024.0) * Q23_ONE)) & 0xFFFFFF
+            e.run_until(S["BOOT_INIT_ZP_POOL"], set(), max_steps=10000)
+
+        def _test_8v_dsp(spread_q: int, depth_q: int, rate_q: int) -> list[tuple[float, float, float, float]]:
             out = []
+            mix_l = S["Y_MIX_BUF_L"]
+            mix_r = S["Y_MIX_BUF_R"]
             for v in range(8):
                 emu = _Emu(p_words)
-                for i in range(512):
-                    emu.Y[0x0600 + i] = exp_lut[i]
-                    emu.Y[0x0800 + i] = inv_lut[i]
-                for i in range(1024):
-                    emu.X[0x1000 + i] = int(round(0.5 * math.sin(2.0 * math.pi * i / 1024.0) * Q23_ONE)) & 0xFFFFFF
+                _init_emu_luts(emu)
                 emu.X[S["X_PAN_SPREAD"]] = spread_q
                 emu.X[S["X_PAN_RATE"]] = rate_q
                 emu.X[S["X_PAN_SYNC"]] = 0
@@ -1342,13 +1348,13 @@ def run_checks(wav_dir: Path | None = None) -> None:
                 rms_l = rms_r = 0.0
                 for blk in range(4):
                     emu.run_until(S["CTRL_UPDATE_BLOCK"], set(), max_steps=60000)
-                    for i in range(16):
-                        emu.Y[0x1140 + i] = 0
-                        emu.Y[0x1150 + i] = 0
-                    emu.run_until(S["RENDER_BLOCK_8_VOICES"], set(), max_steps=60000)
+                    for i in range(32):
+                        emu.Y[mix_l + i] = 0
+                        emu.Y[mix_r + i] = 0
+                    emu.run_until(S["RENDER_BLOCK_8_VOICES"], set(), max_steps=120000)
                     if blk == 3:
-                        rms_l = math.sqrt(sum((s24(emu.Y[0x1140 + i]) / Q23_ONE) ** 2 for i in range(16)) / 16.0)
-                        rms_r = math.sqrt(sum((s24(emu.Y[0x1150 + i]) / Q23_ONE) ** 2 for i in range(16)) / 16.0)
+                        rms_l = math.sqrt(sum((s24(emu.Y[mix_l + i]) / Q23_ONE) ** 2 for i in range(32)) / 32.0)
+                        rms_r = math.sqrt(sum((s24(emu.Y[mix_r + i]) / Q23_ONE) ** 2 for i in range(32)) / 32.0)
                 amp_l = s24(emu.X[vs + S["VS_AMP_CUR"]]) / Q23_ONE
                 amp_r = s24(emu.X[vs + S["VS_AMP_R_CUR"]]) / Q23_ONE
                 assert emu.X[vs + S["VS_FLAGS"]] & 0x010000, f"v={v} Osc 1 flag clear!"
@@ -1374,11 +1380,7 @@ def run_checks(wav_dir: Path | None = None) -> None:
         track_incs: dict[int, tuple[int, int, int]] = {}
         for midi_note in (36, 48, 60):
             emu_k = _Emu(p_words)
-            for i in range(512):
-                emu_k.Y[0x0600 + i] = exp_lut[i]
-                emu_k.Y[0x0800 + i] = inv_lut[i]
-            for i in range(1024):
-                emu_k.X[0x1000 + i] = int(round(0.5 * math.sin(2.0 * math.pi * i / 1024.0) * Q23_ONE)) & 0xFFFFFF
+            _init_emu_luts(emu_k)
             emu_k.Y[S["Y_LFO3_DLY"]] = 0x7FFFFF
             emu_k.X[S["X_LFO3_WAVE"]] = 0x000499
             emu_k.X[S["X_LFO3_DEPTH"]] = 0
@@ -1417,6 +1419,88 @@ def run_checks(wav_dir: Path | None = None) -> None:
             f"PASS: Multi-Note Keyboard Tracking Gate verified across Osc 1/2/3 "
             f"(C2=0x{track_incs[36][0]:05X}, C3=0x{track_incs[48][0]:05X} [{r36_48:.3f}x], "
             f"C4=0x{track_incs[60][0]:05X} [{r48_60:.3f}x]; live DSP56300Emu)"
+        )
+
+        # v1.7.0 Live DSP56300Emu Gates: Analog c=0.50 Res Comp, Cross-Mod (M1->M2AM->M2->M3AM->M3->FLTS), 4-Stage Phaser
+        def _dc_gain_24db(fchar: int, res_raw: int) -> float:
+            ef = _Emu(p_words)
+            _init_emu_luts(ef)
+            ef.X[S["X_FILT_CHAR"]] = fchar
+            xb0 = S["X_VOICE_BASE"]
+            ef.X[xb0 + S["VX_FLAGS"]] = 0x000099
+            ef.X[xb0 + S["VX_SYNC_MODE"]] = 0x000006
+            ef.X[xb0 + S["VX_FILT_TYPE"]] = 0
+            ef.X[xb0 + S["VX_FILT_CUTOFF"]] = 0x620000
+            ef.X[xb0 + S["VX_FILT_RES"]] = res_raw
+            ef.X[xb0 + S["VX_ENV1_PEAK"]] = Q23_MAX
+            ef.X[xb0 + S["VX_ENV1_ATK"]] = Q23_MAX
+            ef.X[xb0 + S["VX_ENV1_SUS"]] = Q23_MAX
+            ef.X[xb0 + S["VX_VOICE_LVL"]] = Q23_MAX
+            for _ in range(12):
+                ef.run_until(S["CTRL_UPDATE_BLOCK"], set(), max_steps=60000)
+                for i in range(32):
+                    ef.Y[S["Y_VOICE_MIX"] + i] = 0x100000
+                ef.R[5] = S["X_VSTATE_BASE"]
+                ef.run_until(S["FILTER_ZDF_BLOCK"], set(), max_steps=60000)
+            return s24(ef.Y[S["Y_VOICE_MIX"] + 31]) / 0x100000
+
+        g_ana = _dc_gain_24db(0, 0x020000)
+        g_dig = _dc_gain_24db(1, 0x020000)
+        assert g_ana > 0.55 and g_ana > g_dig * 2.2, f"Analog c=0.50 bass comp regression: ana={g_ana:.3f}, dig={g_dig:.3f}"
+
+        # Chained Cross-Mod M1(MODW->M2AM) -> M2(MODW->M3AM) -> M3(MODW->FLTS)
+        em = _Emu(p_words)
+        _init_emu_luts(em)
+        em.X[S["X_MM_ANY"]] = 1
+        em.X[S["X_MM_SLOTS"] + 0], em.X[S["X_MM_SLOTS"] + 1], em.X[S["X_MM_SLOTS"] + 2] = 0, 13, 0x7E0000
+        em.X[S["X_MM_SLOTS"] + 3], em.X[S["X_MM_SLOTS"] + 4], em.X[S["X_MM_SLOTS"] + 5] = 0, 14, 0x000000
+        em.X[S["X_MM_SLOTS"] + 6], em.X[S["X_MM_SLOTS"] + 7], em.X[S["X_MM_SLOTS"] + 8] = 0, 12, 0x000000
+        em.X[S["X_MOD_WHEEL"]] = Q23_MAX
+        em.Y[S["Y_SM_MOD_WHEEL"]] = Q23_MAX
+        xb0 = S["X_VOICE_BASE"]
+        em.X[xb0 + S["VX_FLAGS"]] = 0x000099
+        em.X[xb0 + S["VX_ENV1_PEAK"]] = Q23_MAX
+        em.X[xb0 + S["VX_ENV1_ATK"]] = Q23_MAX
+        em.X[xb0 + S["VX_VOICE_LVL"]] = Q23_MAX
+        em.run_until(S["CTRL_UPDATE_BLOCK"], set(), max_steps=60000)
+        flts_mod = s24(em.X[S["X_VSTATE_BASE"] + S["VS_MM_FLTS"]]) / Q23_ONE
+        assert flts_mod > 0.90, f"Cross-Mod M1->M2AM->M2->M3AM->M3->FLTS failed: {flts_mod:.4f}"
+
+        # Per-Voice 4-Stage Phaser (Type 4): verify deep notch at ~880 Hz vs flat 2.1 kHz passband
+        def _phaser_db(freq_hz: float) -> float:
+            ep = _Emu(p_words)
+            _init_emu_luts(ep)
+            xb0 = S["X_VOICE_BASE"]
+            ep.X[xb0 + S["VX_FLAGS"]] = 0x000099
+            ep.X[xb0 + S["VX_SYNC_MODE"]] = 0x000006
+            ep.X[xb0 + S["VX_FILT_TYPE"]] = 4
+            ep.X[xb0 + S["VX_FILT_CUTOFF"]] = 0x480000
+            ep.X[xb0 + S["VX_FILT_RES"]] = Q23_MAX
+            ep.X[xb0 + S["VX_ENV1_PEAK"]] = Q23_MAX
+            ep.X[xb0 + S["VX_ENV1_ATK"]] = Q23_MAX
+            ep.X[xb0 + S["VX_ENV1_SUS"]] = Q23_MAX
+            ep.X[xb0 + S["VX_VOICE_LVL"]] = Q23_MAX
+            ph_s = 0.0
+            outs = []
+            for blk in range(16):
+                ep.run_until(S["CTRL_UPDATE_BLOCK"], set(), max_steps=60000)
+                for i in range(32):
+                    ep.Y[S["Y_VOICE_MIX"] + i] = int(round(0.25 * math.sin(ph_s) * Q23_ONE)) & 0xFFFFFF
+                    ph_s += 2.0 * math.pi * freq_hz / FS_DEFAULT
+                ep.R[5] = S["X_VSTATE_BASE"]
+                ep.run_until(S["FILTER_ZDF_BLOCK"], set(), max_steps=60000)
+                if blk >= 8:
+                    outs.extend(s24(ep.Y[S["Y_VOICE_MIX"] + i]) / Q23_ONE for i in range(32))
+            rms_o = math.sqrt(sum(v * v for v in outs) / len(outs))
+            return 20.0 * math.log10(max(rms_o / (0.25 / math.sqrt(2.0)), 1e-9))
+
+        ph_n1 = _phaser_db(880.0)
+        ph_ctr = _phaser_db(2100.0)
+        assert ph_n1 < -30.0 and abs(ph_ctr) < 1.5, f"Phaser 2-notch failed: 880Hz={ph_n1:.1f}dB, 2.1kHz={ph_ctr:.1f}dB"
+        print(
+            f"PASS: v1.7.0 Live DSP56300Emu Gates verified "
+            f"(Analog c=0.50 DC={g_ana:.3f} vs Digital={g_dig:.3f}, "
+            f"Cross-Mod FLTS={flts_mod:.3f}, Phaser 880Hz={ph_n1:.1f}dB / 2.1kHz={ph_ctr:+.2f}dB)"
         )
     else:
         print("PASS: 8-Voice Stereo Pan Regression Gate verified across v=0..7 (Q23 model)")

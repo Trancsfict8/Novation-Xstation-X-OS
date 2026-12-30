@@ -61,29 +61,29 @@ isr_dax_st:
 isr_dax_cs:
         movep   x0,x:<<M_XCS
 
-        ; --- Advance 0..15 block frame counter; fast-exit on frames 1..15 ---
+        ; --- Advance 0..31 block frame counter; fast-exit on frames 1..31 ---
         move    y:<Y_DMA_FRAME_CNT,a
         add     #$01,a
-        and     #$0f,a
+        and     #$1f,a
         move    a1,y:<Y_DMA_FRAME_CNT
         jne     <isr_exit
 
-        ; --- Frame 0 Boundary (every 16 samples): Measure SR & Swap Ping-Pong Half ---
+        ; --- Frame 0 Boundary (every 32 samples): Measure SR & Swap Ping-Pong Half ---
         movep   x:<<M_TCR1,a
         move    y:>Y_TMR_PREV,x0
         move    a,y:>Y_TMR_PREV
         sub     x0,a
-        lsr     #$04,a                  ; 24-bit logical shift on a1 (~$0714 @ 48k, ~$07B4 @ 44.1k)
+        lsr     #$05,a                  ; 24-bit logical shift on a1 (~$0714 @ 48k, ~$07B4 @ 44.1k)
         move    a1,y:>Y_TMR_PERIOD
 
         ; Toggle active DMA half (0 <-> 1) and reload DMA0..4 + Y_DAX_PTR branchlessly
-        ; (RX0=$1000, RX1=$1040, TX0=$1080, TX1=$10C0, TX2=$1100; H1 = H0 + $20)
+        ; (RX0=$1000, RX1=$1080, TX0=$1100, TX1=$1180, TX2=$1200; H1 = H0 + $40)
         move    y:<Y_DMA_HALF,a
         eor     #$01,a
         move    a1,y:<Y_DMA_HALF
-        lsl     #$05,a                  ; $0000 (Half 0) or $0020 (Half 1)
+        lsl     #$06,a                  ; $0000 (Half 0) or $0040 (Half 1)
         add     #>Y_DMA_RX0_H0,a
-        move    #>$000040,x0
+        move    #>$000080,x0
         movep   a1,x:<<M_DDR0           ; RX0
         add     x0,a
         movep   a1,x:<<M_DDR4           ; RX1
@@ -123,24 +123,24 @@ audio_write_block:
         ; Select INACTIVE ping-pong half (write Half 1 while DMA plays Half 0, and vice versa)
         move    y:<Y_DMA_HALF,a
         eor     #$01,a
-        lsl     #$05,a                  ; $0000 or $0020
+        lsl     #$06,a                  ; $0000 or $0040
         add     #>Y_DMA_TX0_H0,a
-        move    #>$000040,x0
+        move    #>$000080,x0
         move    a1,r1                   ; TX0
         add     x0,a
         move    a1,r2                   ; TX1
         add     x0,a
         move    a1,r3                   ; TX2
 
-        ; Pass 0: Master Output Brickwall Safety Limiter (-6 dBFS ceiling, instant atk)
+        ; Pass 0: Master Output Brickwall Safety Limiter (-3 dBFS ceiling, instant atk)
         jsr     <awb_master_limiter
 
         ; Pass 1: True Stereo Cubic Soft-Clip Limiter (shared fz_sat) on
-        ; Y_MIX_BUF_L/R[16], track stereo peak in Y_BLK_PEAK, write TX0 L/R!
-        move    #>Y_MIX_BUF_L,r4
-        move    #>Y_MIX_BUF_R,r0
+        ; Y_MIX_BUF_L/R[32], track stereo peak in Y_BLK_PEAK, write TX0 L/R!
+        move    x:<X_P_MIXL,r4
+        move    x:<X_P_MIXR,r0
         clr     b                       ; b = running stereo block peak
-        do      #$10,awb_tx0_end
+        do      #$20,awb_tx0_end
         move    y:(r4),a
         jsr     <fz_sat
         move    a,y:(r4)+               ; Store clipped L back in Y_MIX_BUF_L
@@ -165,7 +165,7 @@ awb_tx0_end:
         ; Pass 3: Linear-ramped Phones Volume -> TX2 L/R (r3) via shared helper
         move    r3,r2
         move    y:<Y_VOL_PH_CUR,b
-        move    y:>Y_VOL_PH_STEP,y1
+        move    x:<X_VOL_PH_STEP,y1
         jsr     <awb_scale_stereo
         move    b,y:<Y_VOL_PH_CUR
 
@@ -183,17 +183,19 @@ awb_tx0_end:
         bset    #$05,x:<<M_PRRC         ; In2 Clip: master bus hot
 
 awb_cpu_chk:
-        ; Measure wall-clock 16-sample block TCR1 ticks (48k budget = 16*$0714 = $7140)
+        ; Measure wall-clock 32-sample block TCR1 ticks and >> 1 to 16-smp scale ($7140 = 100% @ 48k)
+        ; Preserves all DSP thresholds & H8S Delay_P2 12.5 Hz telemetry untouched!
         movep   x:<<M_TCR1,a
         move    y:<Y_BLK_TCR1_S,x0
         sub     x0,a
         move    a1,x0
         clr     a
         move    x0,a1                   ; Wrap-safe unsigned 24-bit elapsed ticks
-        move    a1,y:>Y_CPU_LOAD_LAST   ; Saved for optional CPU guard in voice_ctrl!
+        lsr     a                       ; /2 -> 16-sample-normalized scale ($0000..$7140)
+        move    a1,y:>Y_CPU_LOAD_LAST   ; Saved for CPU guard & H8S idle meter!
         cmp     #>BLK_CPU80_THR,a       ; > ~80% ($5A00)
         jle     <awb_chk_ovr
-        move    #>$000100,x0            ; 256 blocks (~85 ms sticky hold @ 3 kHz)
+        move    x:<X_P_0100,x0          ; Sticky hold counter
         move    x0,y:<Y_LED_CPU80
         cmp     #>BLK_CPU95_THR,a       ; > ~95% ($6C00)
         jle     <awb_chk_ovr
@@ -201,7 +203,7 @@ awb_cpu_chk:
 awb_chk_ovr:
         ; If Y_BLOCK_READY already fired again while rendering, flag definite overrun!
         jclr    #$00,y:<Y_BLOCK_READY,awb_led_hold
-        move    #>$000100,x0
+        move    x:<X_P_0100,x0
         move    x0,y:<Y_LED_CPU80
         move    x0,y:<Y_LED_CPU95
 
@@ -228,9 +230,9 @@ awb_done:
 ; Output: b  = updated vol_cur after 16 samples
 ; -----------------------------------------------------------------------------
 awb_scale_stereo:
-        move    #>Y_MIX_BUF_L,r4
-        move    #>Y_MIX_BUF_R,r0
-        do      #$10,awb_ss_end
+        move    x:<X_P_MIXL,r4
+        move    x:<X_P_MIXR,r0
+        do      #$20,awb_ss_end
         add     y1,b
         move    b,y0
         move    y:(r4)+,x0

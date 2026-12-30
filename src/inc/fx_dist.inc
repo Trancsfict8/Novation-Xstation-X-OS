@@ -35,11 +35,9 @@ fx_dist_block:
         ;    Exact hardware values: 44.1k=$0002A0/$0003AE/$000541/$000692/$000933+
         ;                           48.0k=$0002DC/$000401/$0005B8/$000727/$000A03+
         move    x:>X_DIST_TYPE,a
-        clr     b                       ; Default Mode 0 = Tube (slot 0 & slots 4..5 '--')
+        clr     b                       ; Default Mode 0 = Tube (slot 0; H8S RevTbl maps 4..5 -> 0)
         cmp     #>$000340,a
         jlt     <fxd_type_ok
-        cmp     #>$000820,a
-        jge     <fxd_type_ok
         move    #<$01,b1                ; Mode 1 = Hard Clip (slot 1, 1w!)
         cmp     #>$0004a0,a
         jlt     <fxd_type_ok
@@ -61,10 +59,10 @@ fxd_type_ok:
         move    a,x0                    ; x0 = hardware-saturated d_tgt in [0, $7FFFFF]
         move    x0,a                    ; Clamp 56-bit A strictly <= 1.0 before smoother!
 
-        ; 2. Smooth d_cur toward d_tgt (>> 5, ~11 ms @ 3 kHz block rate for smooth engage)
+        ; 2. Smooth d_cur toward d_tgt (>> 4, ~11 ms @ 1.5 kHz block rate for smooth engage)
         move    y:<Y_FX_DIST_CUR,b
         sub     b,a
-        asr     #$05,a,a
+        asr     #$04,a,a
         add     b,a
         tfr     x0,b
         tst     b                       ; If d_tgt == 0 and d_cur < $000800 -> snap 0
@@ -83,19 +81,12 @@ fxd_chk_active:
 
         ; --- Distortion Bypassed: clear states once, then apply Output Level if != 0 dB ---
         move    a,y:<Y_FX_DIST_CUR
-        move    y:>Y_FX_DIST_WAS,b
+        move    x:<X_FX_DIST_WAS,b
         tst     b
         jeq     <fxd_byp_outlvl
-        move    a,y:>Y_FX_DIST_WAS
+        move    a,x:<X_FX_DIST_WAS
         move    #>Y_FX_DIST_L_UP,r4
-        nop
-        do      #$18,fxd_clr_end
-        move    a,y:(r4)+
-fxd_clr_end:
-        move    #>Y_FX_DIST_L_SRR,r4    ; Also clear L/R SRR [ph, hold] state
-        move    a,y:(r4)+
-        move    a,y:(r4)+
-        move    a,y:(r4)+
+        rep     #$1c                    ; Contiguous 28w ($1190..$11AB incl. L/R SRR!)
         move    a,y:(r4)+
 
 fxd_byp_outlvl:
@@ -106,9 +97,8 @@ fxd_byp_outlvl:
         cmp     #>$1ff600,a
         jeq     <fxd_bypass_rts
         move    a,y0                    ; y0 = outlvl (0.25 = 0 dB)
-        move    #>Y_MIX_BUF_L,r4
-        nop
-        do      #$20,fxd_ol_end
+        move    x:<X_P_MIXL,r4
+        do      #$40,fxd_ol_end
         move    y:(r4),x0
         mpy     x0,y0,a
         asl     #$02,a,a                ; * 4 -> exact -12..+12 dB!
@@ -119,7 +109,7 @@ fxd_bypass_rts:
 
 fxd_active:
         move    a,y:<Y_FX_DIST_CUR
-        move    a,y:>Y_FX_DIST_WAS      ; Non-zero (a != 0) marks active state!
+        move    a,x:<X_FX_DIST_WAS      ; Non-zero (a != 0) marks active state!
         move    a,x0                    ; x0 = d_cur (0..$7FFFFF)
 
         ; 3. Block-rate drive parameters -> zero-page Y_TMP0, Y_TMP2 (srr_inc) & Y_TMP3
@@ -139,7 +129,7 @@ fxd_active:
 
         ;    Stock-matched Distortion Compensation (X_DIST_COMP: $400000..$7F0000)
         ;    + SRR phase increment Y_TMP2 = $008000 + 0.5*(1 - d_cur)^2 (48 kHz -> 375 Hz!)
-        move    #>$7fffff,a
+        move    x:<X_P_ONE,a
         sub     x0,a                    ; 1 - d_cur
         move    a,x0
         mpy     x0,x0,a                 ; (1 - d)^2
@@ -150,14 +140,14 @@ fxd_active:
         move    a,x0
         mpy     x0,x0,a                 ; (1 - d)^4
         move    a,x1
-        move    #>$7fffff,a
+        move    x:<X_P_ONE,a
         sub     x1,a                    ; c_curve = 1 - (1 - d)^4
         move    a,x1
         move    x:>X_DIST_COMP,a        ; $400000 (Comp=0) .. $7F0000 (Comp=127)
         asr     a                       ; 0.5 * X_DIST_COMP
         add     #>$380000,a             ; + 0.4375 -> [0.6875 .. 0.9335]
         move    a,y0
-        move    #>$7fffff,a
+        move    x:<X_P_ONE,a
         mac     -x1,y0,a                ; 1.0 - c_curve * eff_comp
         move    #<$08,b                 ; Floor = 0.0625 (squared -> -48 dB!)
         cmp     b,a
@@ -168,7 +158,7 @@ fxd_active:
         move    y:<Y_TMP1,b
         cmp     #$03,b
         jne     <fxd_comp_ok
-        move    #>$7fffff,a
+        move    x:<X_P_ONE,a
 fxd_comp_ok:
 
         ;    Combine comp_gain * X_DIST_OUTLVL (-24..+12 dB) -> Y_TMP3 (Q21!)
@@ -198,14 +188,14 @@ fxd_ol_ok:
         move    a,x0                    ; x0 = wet_mix
         mpy     x1,x0,a                 ; Y_TMP3 = comp_gain * outlvl * wet_mix / 4
         move    a,y:<Y_TMP3
-        move    #>$7fffff,a
+        move    x:<X_P_ONE,a
         sub     x0,a                    ; dry_mix = 1.0 - wet_mix (0 at 127!)
         move    a,x0
         mpy     x0,y0,a                 ; Y_TMP7 = (1 - wet_mix) * outlvl / 4
         move    a,y:<Y_TMP7
 
         ; 4. Run 2x oversampled distortion on Left & Right channels
-        move    #>Y_MIX_BUF_L,r4
+        move    x:<X_P_MIXL,r4
         move    #>Y_FX_DIST_L_UP,r5
         move    #>Y_FX_DIST_L_DO,r1
         move    #>Y_FX_DIST_L_ST,r2
@@ -283,7 +273,7 @@ fx_dist_ch:
         movec   #<$03,m1                ; Hardware modulo-4 on 4-aligned downsample ring (1w!)
         move    r2,r6                   ; Working state ptr (reset from r2 each sample)
 
-        do      #$10,fxd_loop_end
+        do      #$20,fxd_loop_end
         ; 1. Ring-buffer update + 4-tap halfband upsample:
         ;    u_odd = 9/16*(x[n-1]+x[n-2]) - 1/16*(x[n]+x[n-3]), u_even = x[n-1]
         move    y:(r4),x0               ; x[n]
@@ -337,7 +327,7 @@ fx_dist_ch:
         tfr     x0,a                    ; a = exact 24-bit y_scaled
         sub     x1,a                    ; y_scaled - dc_x1
         move    y:(r6),y1               ; dc_y1
-        move    #>$7fc000,y0            ; R = 0.998047 (~14.9 Hz @ 48 kHz)
+        move    x:<X_P_7FC000,y0        ; R = 0.998047 (~14.9 Hz @ 48 kHz)
         mac     y1,y0,a                 ; y_dc = y_scaled - dc_x1 + R * dc_y1
         move    a,y:(r6)                ; dc_y1_new = y_dc (wet-only DC blocker state)
         ; 5. Parallel 3.0-sample phase-aligned Dry/Wet blend -> *4 restores exact Output Level

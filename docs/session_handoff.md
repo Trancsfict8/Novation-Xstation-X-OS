@@ -1,26 +1,36 @@
-# Session Handoff — Novation X-Station X-OS `v1.6.3` (Released on `main` & `x-os`)
+# Session Handoff — Novation X-Station X-OS `v1.7.0` (`dev` — Awaiting Hardware Verification)
 
-**Date:** 2026-12-27 | **Current Branch:** `dev` (clean, synced with `main` @ `v1.6.3`)  
-**Latest Hardware-Verified Release (`main` & `x-os`):** **`v1.6.3`** (`dist/xstation_xos_v1.6.3.syx`, Grand Checksum **`0x039968EE3`**, SysEx Tag **`00 0e 03 00 00`** → flash screen **`RCVE 1.6.03`**, Global **`XStation XOS` / `1.6.3`**, Boot Logo **`X-OS 1.6.3`**, `.syx` SHA-256 `d313248690332ae3a70a99ad1659d582d7633d6cf72eb8c068e1638a4044c6ff`).  
-**Standalone Patcher Release:** `X-Station-XOS-Patcher_v1.6.3.exe` published on `Trancsfict8/Novation-Xstation-X-OS` (`v1.6.3` latest).
-
----
-
-## 1. Resource & Guardrail Snapshot (`v1.6.3`)
-- **DSP56367 P-RAM:** **`3,659 / 3,660` P-words (`100.0%`, `1`w Main Tail free)** — `0` undecoded Ghidra DSP words, `0` `lra` instructions. IVT1 = `60/60`w, IVT2 = `192/192`w.
-- **DSP56300Emu 8-Voice Cycles (48 kHz budget `~36,267` cyc):** 0 active Mod Matrix slots = `8,847` ctrl + `21,948` render (`30,795` tot, `84.9%`); 3 active slots (`AMPD`/`AMPR`/`L1RT`) = `9,567` ctrl + `21,948` render (`31,515` tot, `86.9%`, `+720` ctrl cyc).
-- **H8S/2320 Caves & Custom SRAM:** **`142 B`** remaining verified free cave reserve (**`44 B < 0x10000`** + **`98 B >= 0x10000`**); `0` undecoded Ghidra H8S instructions; **`6 B`** boot-zeroed internal RAM (`0xFFF408..0xFFF40D`). Full map in [`docs/CAVES.md`](CAVES.md).
-- **Bootloader Guardrail (`0x00000..0x03FFF`):** **`PASS`** before & after `.syx` round-trip.
-- **CGRAM Slots (`0x00..0x08`):** `0x02..0x04` (live Osc/Dist/Filter+Notch/ADSR/EQ graphics), `0x05` (Voice Stack), `0x06` (CPU Meter), **`0x07` FREE**, `0x08` (Lightning Bolt).
+**Date:** 2026-12-29 | **Current Branch:** `dev` (`v1.7.0` built & verified in emulators; do NOT merge/push to `main` or `x-os` until hardware-verified)  
+**Latest `dev` Build:** **`v1.7.0`** (`dist/xstation_xos_v1.7.0.syx`, Grand Checksum **`0x0399CC932`**, SysEx Tag **`00 0f 00 00 00`** → flash screen **`RCVE 1.7.00`**, Global **`XStation XOS` / `1.7.0`**, Boot Logo **`X-OS 1.7.0`**, `.syx` SHA-256 `6902f886f0cb7910b43d0113cf73b8bbf6eb750b522f6a1aa80461d0bcf74671`).  
+**Latest Hardware-Verified Release (`main` & `x-os`):** **`v1.6.3`** (`0x039968EE3`).
 
 ---
 
-## 2. Highlights Shipped in `v1.6.3` (Merged to `main` & `x-os`)
-- **Synth Core Polish (`v1.6.0a`):** Noise LFO waveform (Shape 31 `NOISE`), Colored Noise Osc → Env 2 Depth (`Waves 5..7`, ~5.5-oct cutoff sweep), `MenuBtn 2` Filter Pages 3 & 4 (`Analog`/`Digital` Filter Model, `Tube`/`Hard`/`Digital` wrap Overdrive), **12 dB Notch** (`Type 3` + 10×8 V-dip glyph), and redesigned intense Wavetables (`WT:SYNC`, `WT:GROWL`, `WT:METAL`, `WT:MONST`, `WT:ACID` + auto-generated 10×8 CGRAM glyphs).
-- **3-Slot Modulation Matrix & Polish (`v1.6.0b`–`v1.6.3`):** Restored Amp Env Velocity (`VX_ENV1_PEAK` + raw `VX_VEL`), LFO 3 **`Dest = 7 (OFF)`** override, 3-Slot Mod Matrix (**8 Sources** × **11 Destinations** incl. full-range exponential `L1RT`/`L2RT`/`AMPD`/`AMPR`), Synth-Mode lower-right front-panel UI (`Select`, `Bank/Page`, `Data/Value`, always-active `Control` Live Quick-Depth), and native Flash save/recall (`patch[0x7C/8B, D0/47, 5F/60]`).
+## 1. Resource & Verification Snapshot (`v1.7.0`)
+- **DSP56367 P-RAM:** **`3,619 / 3,660` P-words (`98.9%`, `41`w Main Tail free)** — `0` undecoded Ghidra DSP instructions, `0` `lra` instructions. IVT1 = `60/60`w, IVT2 = `192/192`w. PolyBLEP/PolyBLAMP, `SSAW7`, and 96 kHz 2× OS Distortion preserved 100% intact.
+- **DSP56300Emu 8-Voice Cycles (32-sample block, 48 kHz budget `72,534` cyc):**
+  - `0` active Mod Matrix + 24 dB Ladder: `9,089` ctrl + `43,434` render = `52,523` (**`72.4%`**, down from `84.9%` in `v1.6.3`)
+  - `3` active Mod Matrix + 24 dB Ladder: `9,513` ctrl + `43,434` render = `52,947` (**`73.0%`**, down from `86.9%` in `v1.6.3`)
+  - `3` active Mod Matrix + 4-Stage Phaser: `9,145` ctrl + `36,306` render = `45,451` (**`62.7%`**)
+- **H8S/2320 Caves & Custom SRAM:** **`489 B`** verified free cave reserve (**`267 B < 0x10000`** + **`222 B >= 0x10000`**, up from `142 B` in `v1.6.3`); **`6 B`** internal RAM (`0xFFF408..0xFFF40D`). Full map in [`docs/CAVES.md`](CAVES.md).
+- **All Automated Gates PASS:** `test_asm56367.py`, `dsp_sim.py --check` (incl. live `DSP56300Emu` Analog `c=0.50`, Cross-Mod `M1→M2AM→M2→M3AM→M3→FLTS`, and 4-Stage Phaser gates), `build_and_pack.py --verify-ghidra`, live-ROM H8/300H 6-test suite (100% bit-exact Osc Pitch & PitchMod dedup vs `stock_rom.bin`, Arp Time Div, Osc Semitone `±24`, 15×5 `>` Mod Matrix, Type 4 Phaser + 2-notch glyph), bootloader guardrail `PASS`, and `xos_patcher.py --self-test` byte-identical parity.
 
 ---
 
-## 3. Next Session Starting Point
-- `dev` and `main` are clean and aligned at hardware-verified **`v1.6.3`**.
-- Ready for next `dev` milestone (note: `1`w DSP P-RAM free + `142 B` H8S cave reserve remain — any new DSP feature will begin with a targeted P-word compaction pass first).
+## 2. Highlights Built in `v1.7.0` (`dev`)
+- **Core Performance & Compaction:** Zero-feature-cut DSP compaction (25-word zero-page `X:$08..$20` constant/pointer pool + scalar promotion, `DO→REP`, cold-path factoring, Path A Dist/EQ cleanup) + **Audio Block Size lifted `16 → 32` samples** (`0.67 ms` @ 48 kHz, `fs/32` rescaled Envs/LFOs/smoothers, `lsr a` normalized `Y_CPU_LOAD_LAST`, mid-voice + pre-FX `hi08_poll()`).
+- **Analog 24 dB Resonance Bass Compensation (`c = 0.50`):** Exact `u = x_in - k*(y4 - 0.5*x_in)` ZDF feedback comp in Analog mode (`+8.56 dB` low-end restored at high Q), removing the old `0.35*k` pre-gain hack.
+- **Per-Voice 4-Stage Phaser (`Type 4`, `"PHASER   "`):** Reuses `VS_FILT_S1..S4` + `VS_FILT_DEN`, `-43 dB` dual notches, `0..0.85` resonant feedback, full Cutoff/Env2/LFO2/Keytrack/LFO3/Mod Matrix tracking, and procedural 2-notch 10×8 LCD glyph.
+- **Mod Matrix Destinations `11..14` + `>` 5-Char Layout:** Added `FLTDC`, `FLTSU`, and sequential Cross-Mod `M2AMT` / `M3AMT`; updated Line 1 to `M1:*ENV2 > CUTOF` with clean 5-char destination names (`0..14`).
+- **Arp Time Division (`MenuBtn 8` Page 4) & Osc Semitone `-24..+24`:** Exposed all 16 stock Arp Clock Divisions (`patch[0x55]`, `0x15F1A` live sync, native Flash save/recall) and widened Osc 1/2/3 Semitone (`CC 40/48/56`) to `[40, 88]` (`-24..+24`, `64 = 0` legacy-safe) on both Pot (`0x08AB8`) and Encoder (`0x07F38`).
+
+---
+
+## 3. Hardware Verification Checklist (Before Merging `v1.7.0` to `main` / `x-os`)
+1. Flash `dist/xstation_xos_v1.7.0.syx` (`RCVE 1.7.00`); verify Boot Logo `X-OS 1.7.0` and idle `[C][V]` telemetry calibration.
+2. Play 8-voice poly chords (including dual `SSAW7` + 24 dB Ladder + 96 kHz Distortion): confirm lower CPU meter bar, zero audio clicks/underruns, crisp MIDI/knob responsiveness, and identical Osc 1/2/3 octave/pitch/pitch-mod tracking.
+3. Sweep Resonance `0 → 127` on 24 dB `Analog` vs `Digital` LP: verify full passband bass retention on `Analog`.
+4. Cycle Filter Type `LP → BP → HP → NOTCH → PHASER → LP`: verify `"PHASER   "` readout, 2-notch 10×8 LCD curve, dual-notch sweep + Resonance feedback.
+5. Open Mod Matrix (`Select`): verify `M1:*ENV2 > CUTOF` 5-char labels (`0..14`), test `FLTDC`/`FLTSU` and chained Cross-Mod (`LFO1 > M2AMT` modulating `LFO2 > CUTOF`), and confirm live `Control` knob Quick-Depth.
+6. Open Arp Menu (`MenuBtn 8`) → Page 4 `"Arp Time Div"`: sweep `32nd T .. 1 bar` with Arp running + save/recall patch.
+7. Sweep Osc 1/2/3 Semitone pots & encoder: verify `-24 .. +24` (`0` at center detent) and confirm non-Synth templates remain stock.

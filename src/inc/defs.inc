@@ -86,6 +86,33 @@ X_TEMPO_RATE    equ     $0004       ; Global MIDI clock tempo phase rate
 X_TEMPO_PER     equ     $0005       ; Global MIDI clock period
 X_IN1_GAIN      equ     $0006       ; Audio Input 1 digital gain
 X_IN2_GAIN      equ     $0007       ; Audio Input 2 digital gain
+; v1.7.0 Zero-Page Constant/Pointer Pool & Promoted DSP-Private Scalars (X:$0008..$0020)
+; Verified 0 H8S/2320 HI08 writes across entire stock_rom.bin! Enables 1w/1c `x:<...` loads.
+X_P_ONE         equ     $0008       ; $7FFFFF (Q23 +1.0)
+X_P_MIXL        equ     $0009       ; Y_MIX_BUF_L
+X_P_SINE        equ     $000a       ; X_SINE_LUT
+X_P_OSCBUF      equ     $000b       ; X_OSC_BUF
+X_P_PHBUF       equ     $000c       ; X_PH_BUF
+X_P_VMIX        equ     $000d       ; Y_VOICE_MIX
+X_P_OSC2BUF     equ     $000e       ; X_OSC2_BUF
+X_P_SSACC       equ     $000f       ; Y_SS_ACC
+X_P_MIXR        equ     $0010       ; Y_MIX_BUF_R
+X_P_VSTATE      equ     $0011       ; X_VSTATE_BASE
+X_P_11EB85      equ     $0012       ; $11EB85 (0.14 / 0.070 cyc)
+X_P_0100        equ     $0013       ; $000100 (256 / LED hold)
+X_P_WTBASE      equ     $0014       ; X_WT_BASE ($040000)
+X_P_EQL         equ     $0015       ; Y_FX_EQ_L
+X_P_EQC         equ     $0016       ; X_EQ_CONSTS
+X_P_INVLUT      equ     $0017       ; Y_INV_LUT
+X_P_FBSM        equ     $0018       ; Y_FILT_BASE_SM
+X_P_555555      equ     $0019       ; $555555 (2/3 Q23)
+X_P_FFFFFF      equ     $001a       ; $FFFFFF (-1)
+X_P_7FC000      equ     $001b       ; $7FC000 (DC blocker R / cutoff clamp)
+X_P_MIPCLN      equ     $001c       ; X_MIP_CLEAN
+X_LIM_GAIN      equ     $001d       ; Master output brickwall safety limiter gain (init $7FFFFF)
+X_FX_DIST_WAS   equ     $001e       ; Non-zero if Distortion was active last block (for clean clear)
+X_VOL_PH_STEP   equ     $001f       ; Phones Vol per-sample delta
+X_PAN_LFO_PH    equ     $0020       ; Global Pan Mod LFO 24-bit phase
 
 X_MAIN_VOL      equ     $0021       ; Physical Main Volume pot (0..$7E0200)
 X_PHONES_VOL    equ     $0022       ; Physical Headphones Volume pot (0..$7E0200)
@@ -246,44 +273,40 @@ Y_AUDIO_ROUTE   equ     $0045       ; Audio routing switches
 Y_IN1_PREAMP    equ     $0046       ; Analog input 1 hardware preamp gain
 Y_IN2_PREAMP    equ     $0047       ; Analog input 2 hardware preamp gain
 
-; Clean-Room 16-Sample Ping-Pong ESAI DMA Buffers in Internal Y-RAM (Y:$1000..$117F)
-; Verified 0 H8S hits in Y:$1000..$1BFF! Each half = 16 stereo frames = 32 words ($20).
-Y_DMA_RX0_H0    equ     $1000       ; ESAI RX0 Half 0 (Y:$1000..$101F)
-Y_DMA_RX0_H1    equ     $1020       ; ESAI RX0 Half 1 (Y:$1020..$103F)
-Y_DMA_RX1_H0    equ     $1040       ; ESAI RX1 Half 0 (Y:$1040..$105F)
-Y_DMA_RX1_H1    equ     $1060       ; ESAI RX1 Half 1 (Y:$1060..$107F)
-Y_DMA_TX0_H0    equ     $1080       ; ESAI TX0 (USB/Send) Half 0 (Y:$1080..$109F)
-Y_DMA_TX0_H1    equ     $10a0       ; ESAI TX0 (USB/Send) Half 1 (Y:$10A0..$10BF)
-Y_DMA_TX1_H0    equ     $10c0       ; ESAI TX1 (Main Out) Half 0 (Y:$10C0..$10DF)
-Y_DMA_TX1_H1    equ     $10e0       ; ESAI TX1 (Main Out) Half 1 (Y:$10E0..$10FF)
-Y_DMA_TX2_H0    equ     $1100       ; ESAI TX2 (Phones)   Half 0 (Y:$1100..$111F)
-Y_DMA_TX2_H1    equ     $1120       ; ESAI TX2 (Phones)   Half 1 (Y:$1120..$113F)
+; Clean-Room 32-Sample Ping-Pong ESAI DMA Buffers in Internal Y-RAM (Y:$1000..$127F)
+; Verified 0 H8S hits in Y:$1000..$1BFF! Each half = 32 stereo frames = 64 words ($40).
+Y_DMA_RX0_H0    equ     $1000       ; ESAI RX0 Half 0 (Y:$1000..$103F)
+Y_DMA_RX0_H1    equ     $1040       ; ESAI RX0 Half 1 (Y:$1040..$107F)
+Y_DMA_RX1_H0    equ     $1080       ; ESAI RX1 Half 0 (Y:$1080..$10BF)
+Y_DMA_RX1_H1    equ     $10c0       ; ESAI RX1 Half 1 (Y:$10C0..$10FF)
+Y_DMA_TX0_H0    equ     $1100       ; ESAI TX0 (USB/Send) Half 0 (Y:$1100..$113F)
+Y_DMA_TX0_H1    equ     $1140       ; ESAI TX0 (USB/Send) Half 1 (Y:$1140..$117F)
+Y_DMA_TX1_H0    equ     $1180       ; ESAI TX1 (Main Out) Half 0 (Y:$1180..$11BF)
+Y_DMA_TX1_H1    equ     $11c0       ; ESAI TX1 (Main Out) Half 1 (Y:$11C0..$11FF)
+Y_DMA_TX2_H0    equ     $1200       ; ESAI TX2 (Phones)   Half 0 (Y:$1200..$123F)
+Y_DMA_TX2_H1    equ     $1240       ; ESAI TX2 (Phones)   Half 1 (Y:$1240..$127F)
 
-; 16-Sample Block Audio Mix & Accumulator Buffers in Internal Y-RAM (0-wait!)
-Y_MIX_BUF_L     equ     $1140       ; Stereo Synth Bus L (16 words: Y:$1140..$114F)
-Y_MIX_BUF_R     equ     $1150       ; Stereo Synth Bus R (16 words: Y:$1150..$115F)
-Y_VOICE_MIX     equ     $1160       ; Per-voice oscillator sum (16 words: Y:$1160..$116F)
-Y_SS_ACC        equ     $1170       ; Virus FatSaw 2-saw accumulator (16 words: Y:$1170..$117F)
-; Stage 4 Stereo Distortion + 3-Band TPT EQ State in 0-Wait Internal Y-RAM (Y:$1180..$11AF)
-; (Y_FX_DIST_CUR promoted to zero-page Y:$003F; Y:$1180, $1182..$118F free!)
-Y_FX_DIST_WAS   equ     $1181       ; Non-zero if Distortion was active last block (for clean clear)
-
+; 32-Sample Block Audio Mix & Accumulator Buffers in Internal Y-RAM (0-wait!)
+Y_MIX_BUF_L     equ     $1280       ; Stereo Synth Bus L (32 words: Y:$1280..$129F)
+Y_MIX_BUF_R     equ     $12a0       ; Stereo Synth Bus R (32 words: Y:$12A0..$12BF)
+Y_VOICE_MIX     equ     $12c0       ; Per-voice oscillator sum (32 words: Y:$12C0..$12DF)
+Y_SS_ACC        equ     $12e0       ; Virus FatSaw 2-saw accumulator (32 words: Y:$12E0..$12FF)
+; Stage 4 Stereo Distortion + 3-Band TPT EQ State in 0-Wait Internal Y-RAM (Y:$1300..$1323)
 ; Distortion 4-word hardware modulo ring buffers (strictly 4-aligned: addr & 3 == 0 for m=3!)
-; Contiguous $1190..$11A7 (24 words) cleared in one DO #$18 on bypass!
-Y_FX_DIST_L_UP  equ     $1190       ; L 4-tap upsample ring buffer (Y:$1190..$1193, 4-aligned)
-Y_FX_DIST_L_DO  equ     $1194       ; L 4-tap downsample odd ring  (Y:$1194..$1197, 4-aligned)
-Y_FX_DIST_L_ST  equ     $1198       ; L state [we1,we2,dc_x1,dc_y1](Y:$1198..$119B)
-Y_FX_DIST_R_UP  equ     $119c       ; R 4-tap upsample ring buffer (Y:$119C..$119F, 4-aligned)
-Y_FX_DIST_R_DO  equ     $11a0       ; R 4-tap downsample odd ring  (Y:$11A0..$11A3, 4-aligned)
-Y_FX_DIST_R_ST  equ     $11a4       ; R state [we1,we2,dc_x1,dc_y1](Y:$11A4..$11A7)
+; Contiguous $1300..$131B (28 words incl. L/R SRR) cleared in one `rep #$1c` on bypass!
+Y_FX_DIST_L_UP  equ     $1300       ; L 4-tap upsample ring buffer (Y:$1300..$1303, 4-aligned)
+Y_FX_DIST_L_DO  equ     $1304       ; L 4-tap downsample odd ring  (Y:$1304..$1307, 4-aligned)
+Y_FX_DIST_L_ST  equ     $1308       ; L state [we1,we2,dc_x1,dc_y1](Y:$1308..$130B)
+Y_FX_DIST_R_UP  equ     $130c       ; R 4-tap upsample ring buffer (Y:$130C..$130F, 4-aligned)
+Y_FX_DIST_R_DO  equ     $1310       ; R 4-tap downsample odd ring  (Y:$1310..$1313, 4-aligned)
+Y_FX_DIST_R_ST  equ     $1314       ; R state [we1,we2,dc_x1,dc_y1](Y:$1314..$1317)
+Y_FX_DIST_L_SRR equ     $1318       ; Distortion Mode 3 (SRR) Left state  [srr_ph, srr_hold] ($1318..$1319)
+Y_FX_DIST_R_SRR equ     $131a       ; Distortion Mode 3 (SRR) Right state [srr_ph, srr_hold] ($131A..$131B)
 
 ; 3-Band TPT EQ per-channel state (4 words/ch: s_lo, s_hi, ic1_mid, ic2_mid)
-Y_FX_EQ_L       equ     $11a8       ; Left channel EQ state  (Y:$11A8..$11AB)
-Y_FX_EQ_R       equ     $11ac       ; Right channel EQ state (Y:$11AC..$11AF)
-Y_LIM_GAIN      equ     $11b0       ; Master output brickwall safety limiter gain (init $7FFFFF)
-Y_FX_DIST_L_SRR equ     $11b2       ; Distortion Mode 3 (SRR) Left state  [srr_ph, srr_hold] ($11B2..$11B3)
-Y_FX_DIST_R_SRR equ     $11b4       ; Distortion Mode 3 (SRR) Right state [srr_ph, srr_hold] ($11B4..$11B5)
-; Y:$11B6..$1BFF (2,634 words) free internal Y-RAM!
+Y_FX_EQ_L       equ     $131c       ; Left channel EQ state  (Y:$131C..$131F)
+Y_FX_EQ_R       equ     $1320       ; Right channel EQ state (Y:$1320..$1323)
+; Y:$1324..$1BFF (2,268 words) free internal Y-RAM!
 
 Y_SM_MAIN_VOL   equ     $0062       ; Smoothed X:$0021..$0027 (7 words)
 Y_SM_PHONES_VOL equ     $0063
@@ -326,12 +349,12 @@ Y_H8S_LUT_DONE  equ     $0fff       ; Set non-zero by H8S after initial LUT uplo
 ; Internal X-RAM (Hard hardware ceiling: X:$2BFF; X:$2C00+ unmapped on silicon!)
 X_SINE_LUT      equ     $1000       ; 1024-word sine LUT (X:$1000..$13FF, ±0.5 Q23)
 X_MIP_CLEAN     equ     $1400       ; 8-band Clean Saw mipmap (8x256 = $0800: X:$1400..$1BFF)
-; 16-Sample Block Oscillator Scratch Buffers in Internal X-RAM (0-wait, 64 words!)
-X_OSC_BUF       equ     $1c00       ; Current osc rendered block (16 words: X:$1C00..$1C0F)
-X_OSC2_BUF      equ     $1c10       ; Osc 2 rendered block for Ring/TZFM (X:$1C10..$1C1F)
-X_SYNC_TM       equ     $1c20       ; Hard Sync sub-sample t_m block (<0 = no wrap; X:$1C20..$1C2F)
-X_PH_BUF        equ     $1c30       ; Effective 24-bit phase block (16 words: X:$1C30..$1C3F)
-; X:$1C40..$1FFF (960 words) free internal X-RAM
+; 32-Sample Block Oscillator Scratch Buffers in Internal X-RAM (0-wait, 128 words!)
+X_OSC_BUF       equ     $1c00       ; Current osc rendered block (32 words: X:$1C00..$1C1F)
+X_OSC2_BUF      equ     $1c20       ; Osc 2 rendered block for Ring/TZFM (X:$1C20..$1C3F)
+X_SYNC_TM       equ     $1c40       ; Hard Sync sub-sample t_m block (<0 = no wrap; X:$1C40..$1C5F)
+X_PH_BUF        equ     $1c60       ; Effective 24-bit phase block (32 words: X:$1C60..$1C7F)
+; X:$1C80..$1FFF (896 words) free internal X-RAM
 
 ; Clean-room per-voice hot audio state in X-RAM: X:$2000 + v * $40 (8 voices = 512 words: $2000..$21FF)
 ; Unified 8-word per-oscillator blocks (+0=PH,+1=INC,+2=WAVE,+3=LVL,+4=PW,+5=CLB,+6=INV,+7=MIP)
@@ -399,7 +422,9 @@ VS_MM_LFO1R     equ     $27         ; v1.6.1 Mod Matrix per-voice LFO 1 Rate mod
 VS_MM_LFO2R     equ     $28         ; v1.6.1 Mod Matrix per-voice LFO 2 Rate mod (1-block latency)
 VS_MM_LFOA      equ     $29         ; v1.6.1 Mod Matrix per-voice LFO 1+2 Amount mod (1-block latency)
 VS_MM_DEC       equ     $2a         ; v1.6.3 Mod Matrix per-voice Amp Env 1 Decay mod (1-block latency)
-; +$2B..+$2D (3 words/voice) free inside X_VSTATE (SSAW7 phases moved to X_SS_PH_BASE!)
+VS_MM_FLTD      equ     $2b         ; v1.7.0 Mod Matrix per-voice Filter Env 2 Decay mod (1-block latency)
+VS_MM_FLTS      equ     $2c         ; v1.7.0 Mod Matrix per-voice Filter Env 2 Sustain mod (1-block latency)
+; +$2D (1 word/voice) free inside X_VSTATE!
 VS_AMP_R_CUR    equ     $2e         ; Right-ch smoothed voice amplitude (VS_AMP_CUR = Left)
 VS_AMP_R_STEP   equ     $2f         ; Right-ch 16-sample amplitude ramp step
 VS_NOISE_Z2     equ     $30         ; Colored noise 2nd-pole state z2
@@ -453,6 +478,10 @@ Y_MM_LFO1R      equ     $0007       ; Dest 7: LFO 1 Rate (exponential ±5.4 oct 
 Y_MM_LFO2R      equ     $0008       ; Dest 8: LFO 2 Rate (exponential ±5.4 oct @ LFO ±0.5)
 Y_MM_LFOAMT     equ     $0009       ; Dest 9: Combined LFO 1+2 Amount
 Y_MM_DEC        equ     $000a       ; Dest 10: Amp Env 1 Decay (exponential full 0..127 sweep)
+Y_MM_FLTD       equ     $000b       ; Dest 11: Filter Env 2 Decay (exponential full 0..127 sweep)
+Y_MM_FLTS       equ     $000c       ; Dest 12: Filter Env 2 Sustain
+Y_MM_M2AM       equ     $000d       ; Dest 13: Cross-Mod -> Mod Matrix Slot 2 Depth
+Y_MM_M3AM       equ     $000e       ; Dest 14: Cross-Mod -> Mod Matrix Slot 3 Depth
 
 ; Clean-room zero-page hot scratch (Y:$0010 .. Y:$002A — verified untouched by H8S!)
 ; Enables 1-word / 1-cycle short-address moves (`y:<...`) across all ISR & block loops!
@@ -507,9 +536,7 @@ Y_FX_DIST_CUR   equ     $003f       ; Smoothed Distortion drive amount (0..$7FFF
 
 ; Clean-room private Y-RAM tables & telemetry (Y:$0530 .. Y:$053F)
 Y_SS_RATIOS     equ     $0530       ; 7 asymmetric JP-8000 Supersaw detune ratios (Y:$0530..$0536)
-Y_VOL_PH_STEP   equ     $053b       ; Phones Vol per-sample delta ((Y_SM_PHONES_VOL - cur) >> 4)
-Y_CPU_LOAD_LAST equ     $053c       ; Last measured 16-sample block TCR1 ticks (polled by H8S @ Y:$053C!)
-Y_PAN_LFO_PH    equ     $053d       ; Global Pan Mod LFO 24-bit phase
+Y_CPU_LOAD_LAST equ     $053c       ; Last measured block TCR1 ticks (16-smp normalized; polled by H8S @ Y:$053C!)
 
 SR_THRESHOLD    equ     $000763     ; Timer 1 midpoint between 48k ($0714) and 44.1k ($07B4)
 BLK_CPU80_THR   equ     $005a00     ; ~80% of 16-sample 48kHz budget (16 * $0714 = $7140)
