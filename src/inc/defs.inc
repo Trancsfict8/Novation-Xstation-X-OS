@@ -482,6 +482,7 @@ Y_MM_FLTD       equ     $000b       ; Dest 11: Filter Env 2 Decay (exponential f
 Y_MM_FLTS       equ     $000c       ; Dest 12: Filter Env 2 Sustain
 Y_MM_M2AM       equ     $000d       ; Dest 13: Cross-Mod -> Mod Matrix Slot 2 Depth
 Y_MM_M3AM       equ     $000e       ; Dest 14: Cross-Mod -> Mod Matrix Slot 3 Depth
+Y_GLFO_VBASE    equ     $000f       ; v1.7.1 Last active voice &VX_LFO1_WAVE ptr (0 before first note; 0 H8S hits!)
 
 ; Clean-room zero-page hot scratch (Y:$0010 .. Y:$002A — verified untouched by H8S!)
 ; Enables 1-word / 1-cycle short-address moves (`y:<...`) across all ISR & block loops!
@@ -536,6 +537,8 @@ Y_FX_DIST_CUR   equ     $003f       ; Smoothed Distortion drive amount (0..$7FFF
 
 ; Clean-room private Y-RAM tables & telemetry (Y:$0530 .. Y:$053F)
 Y_SS_RATIOS     equ     $0530       ; 7 asymmetric JP-8000 Supersaw detune ratios (Y:$0530..$0536)
+Y_GLFO1_PH      equ     $0538       ; v1.7.1 True free-running global LFO 1 phase (Common=ON, immune to H8S 0x14512!)
+Y_GLFO2_PH      equ     $0539       ; v1.7.1 True free-running global LFO 2 phase (Common=ON, immune to H8S 0x14512!)
 Y_CPU_LOAD_LAST equ     $053c       ; Last measured block TCR1 ticks (16-smp normalized; polled by H8S @ Y:$053C!)
 
 SR_THRESHOLD    equ     $000763     ; Timer 1 midpoint between 48k ($0714) and 44.1k ($07B4)

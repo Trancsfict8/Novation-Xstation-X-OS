@@ -70,6 +70,21 @@ cub_pan_st:
         move    a,y:<Y_PAN_VAL
 
         ; --- 2b. Stage 6 Global LFO 3 & Pre-Decoded 7-Slot Router (Y:$0034..$003A) ---
+        ; v1.7.1 LFO 3 Delay: scan all 8 voices' VX_FLAGS bit 7 BEFORE LFO 3 runs so any
+        ; fresh Note-On resets Y_LFO3_DLY = 0 with zero Block-0 100% spike (Fix 2A forces
+        ; instant $7FFFFF when LFO 3 Delay == 0 or uninitialized!).
+        move    #<0,x1                  ; Hoisted: 0 for Y_LFO3_DLY reset & vc_lfo_step x1=0
+        move    #<X_VOICE_BASE,r1
+        move    #<X_VOICE_STRIDE,n1
+        clr     a
+        do      #$08,cub_l3t_end
+        move    x:(r1)+n1,x0
+        or      x0,a
+cub_l3t_end:
+        btst    #$07,a1
+        jcc     <cub_l3_go
+        move    x1,y:<Y_LFO3_DLY
+cub_l3_go:
         ; Reuses vc_lfo_step unmodified (all 32 factory shapes; x1=0 guards Cross-LFO FM).
         ; Anchor r5 so r5+VS_MM_LFOA reads permanently-zero X_MM_ZERO during global LFO 3!
         move    #>X_MM_ZERO-VS_MM_LFOA,r5
@@ -77,7 +92,6 @@ cub_pan_st:
         move    #<Y_LFO3_PH,r2
         move    #<Y_LFO3_GATE,r3
         move    #>X_LFO3_SH,r6
-        move    #<0,x1
         jsr     <vc_lfo_step            ; a = ±0.5 * X_LFO3_DEPTH; y0 = raw pre-depth ±0.5!
         move    y0,y:>Y_MM_LFO3         ; v1.6.0b Mod Matrix raw LFO 3 source (active even if LFO3 Depth==0!)
         move    #<Y_L3_CUT,r2
@@ -166,16 +180,16 @@ vc_active:
 
 vc_chk_lfo1_rst:
         ; Shared LFO 1 & LFO 2 Delay/Common/KeySync/OneShot reset on Note-On
+        ; v1.7.1: Common=ON copies true free-running Y_GLFO1_PH / Y_GLFO2_PH (Y:$0538..$0539)!
         move    r4,b
         add     #<VY_LFO1_PH,b
         move    b1,r2
-        move    #>Y_VOICE_BASE+VY_LFO1_PH,r1
+        move    #>Y_GLFO1_PH,r1
         move    #<$03,n2
-        move    #<$03,n1
         tfr     a,b                     ; LFO 1 flags: b22=DlyRst, b18=Common, b17=KS, b16=OneShot
         jsr     <vc_lfo_rst_sub
         move    (r2)+n2                 ; r2 -> VY_LFO2_PH
-        move    (r1)+n1                 ; r1 -> Y_VOICE_BASE+VY_LFO2_PH
+        move    (r1)+                   ; r1 -> Y_GLFO2_PH
         tfr     a,b
         lsr     #$03,b                  ; LFO 2 b19..21 -> b16..18
         bclr    #$16,b1                 ; Clear b22 before copying LFO 2 b23!
@@ -332,6 +346,7 @@ vc_env2:
         ; --- 4d. LFO 1 & LFO 2 via Shared Factory-Shape vc_lfo_step ---
         move    r0,a
         add     #>VX_LFO1_WAVE,a
+        move    a1,y:<Y_GLFO_VBASE      ; v1.7.1: Latch latest active voice &VX_LFO1_WAVE for global LFO 1/2!
         move    a1,r1
         move    r4,a
         add     #<VY_LFO1_PH,a
@@ -344,12 +359,10 @@ vc_env2:
         move    a,y:(r4+VY_LFO1_OUT)
 
         ; Advance r1 (+4 -> VX_LFO2_WAVE), r2 (+3 -> VY_LFO2_PH), r6 (+1 -> VS_LFO2_SH)
-        move    r1,a
-        add     #$04,a
-        move    a1,r1
-        move    r2,a
-        add     #$03,a
-        move    a1,r2
+        move    #<$04,n1
+        move    #<$03,n2
+        move    (r1)+n1
+        move    (r2)+n2
         move    (r6)+
         move    #<$08,x1                ; LFO 2 One-Shot bit 19 ($080000)
         jsr     <vc_lfo_step
@@ -532,6 +545,29 @@ cub_next_voice:
         cmp     #$08,a
         jlt     <cub_voice_loop
 cub_done:
+        ; v1.7.1 Fix 1: Advance true free-running global LFO 1 & LFO 2 phases once per block
+        ; (after cub_voice_loop -> exact 0-block skew between new & already-playing voices!)
+        move    y:<Y_GLFO_VBASE,a
+        tst     a
+        jeq     <cub_glfo_rts
+        add     #$02,a                  ; &VX_LFO1_WAVE + 2 -> &VX_LFO1_RATE
+        move    a1,r1
+        move    #<$06,n1                ; Stride from +$54 -> +$5A (&VX_LFO2_RATE)
+        move    #>Y_GLFO1_PH,r2
+        move    x:<X_TEMPO_RATE,y1
+        do      #$02,cub_glfo_end
+        clr     a
+        move    x:(r1)+,a1              ; VX_LFOx_RATE
+        move    x:(r1)+,x0              ; VX_LFOx_SYNC
+        mac     x0,y1,a
+        asl     a                       ; Scale fs/16 H8S rate -> fs/32
+        clr     b
+        move    y:(r2),b1
+        add     b,a
+        move    a1,y:(r2)+
+        move    (r1)+n1
+cub_glfo_end:
+cub_glfo_rts:
         rts
 
 ; Shared Note-On LFO 1/2 Delay/Common/KeySync/OneShot reset (preserves a, r1, r2, r4, r5!)
@@ -754,6 +790,20 @@ vls_fm_add:
         move    y:<Y_TMP1,r2
         move    y:<Y_TMP3,x1
 vls_no_fm:
+        ; v1.7.1 Fix 2A: Instant 100% LFO 1/2/3 on Block 0 when LFO Delay == 0 ($10C800@48k /
+        ; $12C000@44.1k -> >= $100000) or uninitialized LFO 3 (DELAY==0 && DSYNC==0).
+        ; Keeps Delay >= 1 (<= $0EC000) & Tempo Delay Sync intact at both 44.1k & 48k!
+        move    x:(r1+$01),b            ; VX_LFOx_DELAY
+        move    #<$10,x0                ; $100000 MSB-aligned threshold
+        cmp     x0,b
+        jge     <vls_dly_one
+        move    x:(r1+$02),x0           ; VX_LFOx_DSYNC
+        or      x0,b                    ; 0 only for uninitialized LFO 3 (boot/legacy sim)
+        jne     <vls_dly_ok
+vls_dly_one:
+        move    x:<X_P_ONE,x0           ; $7FFFFF (+1.0)
+        move    x0,y:(r2+$02)           ; Force VY_LFOx_DLY = $7FFFFF (zero hold/fade lag!)
+vls_dly_ok:
         ; Gate Delay hold: if VY_LFOx_DLY (r2+$02) < 0, freeze phase advance!
         move    y:(r2+$02),b
         tst     b
@@ -1230,13 +1280,14 @@ vcf_mode_rd:
         jsr     <vc_div_q23             ; a = G = g/(1+g)
         tfr     a,b
 vcf_sm_go:
-        ; Note-On / cold-start snap (VS_FILT_CUR == 0): snap VS_FILT_CUR = tgt, STEP = 0!
-        ; Otherwise linear 16-sample per-block ramp (step = (tgt - cur) >> 4) so fast
-        ; Mod Env plucks & LFO2 sweeps respond instantaneously with zero zipper noise!
+        ; Note-On / cold-start snap (VS_FILT_CUR == 0) & v1.7.1 Fix 2B Wide-Open LP Bypass
+        ; tracking (b4 == 1): snap VS_FILT_CUR = tgt, STEP = 0!
+        jset    #$04,y:<Y_TMP3,vcf_sm_snap
         move    x:(r5+VS_FILT_CUR),a
         tst     a
         jne     <vcf_sm_run
-        move    b,x:(r5+VS_FILT_CUR)    ; Instant Note-On snap on block 0!
+vcf_sm_snap:
+        move    b,x:(r5+VS_FILT_CUR)    ; Instant Note-On / Bypass snap!
         clr     a
         move    a,x:(r5+VS_FILT_STEP)
         tfr     b,a

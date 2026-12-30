@@ -2685,7 +2685,7 @@ STAGE6_OSC3_ENTRY     = 0x12740   # 8 B: osc3_entry (er3 = 2; bra osc_common_run
 STAGE6B_OSC3_CAVE     = 0x12748   # 622 B contiguous (0x12748..0x129B5) -> S6b_Osc3Cave_Menu3 + v1.6.0b mm_enc_turn
 STAGE6_VEL_HOOK       = 0x13478   # 60 B (0x13478..0x134B3, stock bypassed VX_ENV3_PEAK; 0x134B4..0x134EF VX_ENV1_PEAK restored!)
 STAGE6B_MB2_CNT_ADDR  = 0x0D85E   # Stock: 0x02 (2 pages) -> 0x04 (4 pages: +Filter Model, +Overdrive Type)
-STAGE6B_MB3_CNT_ADDR  = 0x0D85F   # Stock: 0x0E (14 pages) -> 0x10 (16 pages: 0..15)
+STAGE6B_MB3_CNT_ADDR  = 0x0D85F   # Stock: 0x0E (14 pages) -> 0x11 (17 pages: 0..16 incl. LFO 3 Unipolar/Phase/Delay!)
 STAGE7C_MB4_CNT_ADDR  = 0x0D860   # v1.7.0 Stock: 0x07 (7 pages, Arp Menu) -> 0x08 (8 pages: +Page 7 Arp Time Div)
 STAGE6B_MB3_ENT_HOOK  = 0x0D954   # Stock: 5E 00 49 64 (jsr @0x04964) -> jmp @s6b_enter_disp
 STAGE6B_MB3_ENC_HOOK  = 0x0DA1A   # Stock: F8 01 6A A8 00 01 D3 03 -> jmp @s6b_enc + nop + nop
@@ -2712,6 +2712,9 @@ STAGE7C_PIT_DRV_ADDR  = 0x1202C   # 72 B: 2 B rts + 70 B 3-osc Pitch loop (ends 
 STAGE7C_PIT_CAVE_ADDR = 0x12074   # 382 B contiguous (>=0x10000): MM_DST_NAMES(76B) + mm_enc_turn + osc_semi + s7_filt_notch
 STAGE7C_SEMI_POT_HOOK = 0x08AB8   # Stock: 78 60 6A 21 00 00 00 12 (mov.b @(0x12,er6),r1h) -> jsr @osc_semi_pot
 STAGE7C_SEMI_ENC_HOOK = 0x07F38   # Stock: 78 60 6A 2D 00 00 00 11 (mov.b @(0x11,er6),r5l) -> jsr @osc_semi_enc
+# v1.7.1 LFO 3 Delay (MenuBtn 3 Page 16, patch[0x59] @ 0x185CF -> X_LFO3_DELAY X:$0505):
+STAGE7D_LFO3DLY_CALC  = 0x09BA6   # 36 B (<0x10000, Dead09BA6): lfo_calc_delay (exact stock 0x130F0 exp delay curve!)
+STAGE7D_LFO3DLY_DRAW  = 0x09EC2   # 54 B (<0x10000, Dead09EC2): s7d_dr_p1516 (shared P15 Init Phase & P16 Delay LCD draw!)
 
 STAGE6_ENV3_SKIP_ADDR = 0x12D6A   # 16 B skip (mov.w #0x71,r4; bsr 0x11C4A; bsr 0x12E00; bra 0x12EC2)
 STAGE6_ENV3_CAVE_ADDR = 0x12D7A   # 134 B contiguous (0x12D7A..0x12DFF)
@@ -2878,7 +2881,11 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_send.emit(0x7A, 0x01, 0x40, 0x00, 0x00, 0x00)     # er1 = 0x40000000 ($400000 Unipolar)
     s6b_send.mark("l3m_bip")
     s6b_send.emit(0x79, 0x04, 0x05, 0x04)                 # r4 = 0x0504
-    s6b_send.bsr16("HI08_WR_X")
+    s6b_send.bsr16("HI08_WR_X")                           # r4 auto-inc -> 0x0505!
+    # v1.7.1 LFO 3 Delay -> X:$0505 (patch[0x59] @ 0x185CF, 0..127; r4 already == 0x0505!)
+    s6b_send.emit(0x6A, 0x28, 0x00, 0x01, 0x85, 0xCF, 0xE8, 0x7F)  # r0l = patch[0x59] & 0x7F
+    s6b_send.jsr24("lfo_calc_delay")                      # er1 = stock exp delay curve (@0x17A90; Delay=0 -> $10C800/$12C000!)
+    s6b_send.bsr16("HI08_WR_X")                           # write X_LFO3_DELAY (X:$0505)!
     # Depth -> X:$0507 (patch[0xAF] @ 0x18625; r4 auto-inc -> 0x0508!)
     s6b_send.emit(0x6A, 0x21, 0x00, 0x01, 0x86, 0x25, 0xE1, 0x7F)  # r1h = patch[0xAF] & 0x7F
     s6b_send.emit(0x0C, 0x19, 0x10, 0x09, 0x0D, 0x19, 0x18, 0x11)  # r1l=v<<1; e1=r1; r1h=0 -> $000000..$7FFE00
@@ -3467,12 +3474,7 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.movl_imm(6, "STR_STOCK_ON")                             # "ON \0" @ 0x00009922
     s6b_ui.bcc8(0x40, "dr_l2")
     s6b_ui.mark("dr_p15")
-    s6b_ui.movl_imm(6, "STR_L3_PHASE")
-    s6b_ui.jsr24("LCD_PRINT_L1")
-    s6b_ui.jsr24("LCD_CLR_L2")                                     # clear all 16 cols of Line 2
-    s6b_ui.jsr24("LCD_LINE2_POS")                                  # cursor Line 2 Col 0
-    s6b_ui.emit(0x6A, 0x2E, 0x00, 0x01, 0x86, 0x32, 0xEE, 0x7F)    # r6l = patch[0xBC] & 0x7F (0..127)
-    s6b_ui.jmp24("LCD_PRINT_U8")                                   # tail-call!
+    s6b_ui.jmp24("s7d_dr_p1516")                                   # P15 (Init Phase) & P16 (Delay) shared draw in Dead09EC2!
 
     # Expanded MenuBtn 2 + 3 + 4 Encoder Edit Hook (0x0DA1A)
     s6b_ui.mark("s6b_enc")
@@ -3510,7 +3512,7 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.mark("enc_odpk")
     s6b_ui.emit(0x10, 0x09, 0xE1, 0xF9, 0x14, 0x91)                # r1l<<=1; r1h&=0xF9; r1h|=r1l
     s6b_ui.emit(0x6A, 0xA1, 0x00, 0x01, 0x86, 0x28)                # store patch[0xB2]
-    s6b_ui.bcc8(0x40, "enc_tx")
+    s6b_ui.bcc16(0x00, "enc_tx")
     s6b_ui.mark("enc_chk7")
     s6b_ui.emit(0xA8, 0x07)                                        # Arp Page 7 (Arp Time Div)?
     s6b_ui.bcc8(0x46, "enc_chk14")
@@ -3542,8 +3544,15 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.mark("enc_sb5")
     s6b_ui.emit(0x6A, 0xA9, 0x00, 0x01, 0x86, 0x2B)                # store patch[0xB5]
     s6b_ui.bcc8(0x40, "enc_tx")
-    s6b_ui.mark("enc_p15")
-    s6b_ui.emit(0x6A, 0x29, 0x00, 0x01, 0x86, 0x32, 0xE9, 0x7F)    # r1l = patch[0xBC] & 0x7F
+    s6b_ui.mark("enc_p15")                                         # Shared 0..127 clamp: P15=patch[0xBC] (0x18632), P16=patch[0x59] (0x185CF)
+    s6b_ui.emit(0xA8, 0x0F)                                        # cmp.b #15, r0l
+    s6b_ui.bcc8(0x46, "enc_p16")
+    s6b_ui.emit(0x7A, 0x00, 0x00, 0x01, 0x86, 0x32)                # er0 = 0x18632 (patch[0xBC] LFO 3 Init Phase)
+    s6b_ui.bcc8(0x40, "enc_u7")
+    s6b_ui.mark("enc_p16")
+    s6b_ui.emit(0x7A, 0x00, 0x00, 0x01, 0x85, 0xCF)                # er0 = 0x185CF (patch[0x59] LFO 3 Delay)
+    s6b_ui.mark("enc_u7")
+    s6b_ui.emit(0x68, 0x09, 0xE9, 0x7F)                            # r1l = @er0 & 0x7F
     s6b_ui.emit(0x08, 0xE9)                                        # add.b r6l, r1l
     s6b_ui.bcc8(0x4A, "enc_sbc")
     s6b_ui.emit(0x0C, 0xEE)
@@ -3553,13 +3562,13 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.mark("enc_c7f")
     s6b_ui.emit(0xF9, 0x7F)
     s6b_ui.mark("enc_sbc")
-    s6b_ui.emit(0x6A, 0xA9, 0x00, 0x01, 0x86, 0x32)                # store patch[0xBC]
+    s6b_ui.emit(0x68, 0x89)                                        # store @er0 (patch[0xBC] or patch[0x59])
     s6b_ui.mark("enc_tx")
     s6b_ui.bsr16("s6_lfo3_send")                                   # stream X:$0500..$0509 (LFO 3 + Filter Char!)
     s6b_ui.mark("enc_dn")
     s6b_ui.bcc16(0x00, "s6b_disp")                                 # redraw virtual page cleanly!
 
-    # Filter Menu Page 2 & 3 strings (53 B; "Digital\0" shared between Model & Overdrive Type!)
+    # Filter Menu Page 2 & 3 strings + LFO 3 Delay string (65 B; "Digital\0" shared!)
     s6b_ui.mark("STR_FILT_MOD")
     s6b_ui.emit(*b"Filter Model\x00")                              # 13 B
     s6b_ui.mark("STR_OD_TYPE")
@@ -3570,6 +3579,38 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.emit(*b"Tube\x00Hard\x00")                              # 10 B
     s6b_ui.mark("STR_DIGITAL")
     s6b_ui.emit(*b"Digital\x00")                                   # 8 B (shared!)
+    s6b_ui.mark("STR_L3_DELAY")
+    s6b_ui.emit(*b"LFO 3 Delay\x00")                               # 12 B
+
+    # 0d. v1.7.1 LFO 3 Delay caves in vacated <0x10000 dead fns (Dead09BA6 36/36 B, Dead09EC2 52/54 B):
+    s7d_dly_calc = H8Asm(STAGE7D_LFO3DLY_CALC, 36, "S7d_09BA6_LfoDlyCalc")
+    s7d_dly_calc.mark("lfo_calc_delay")                            # Exact stock 0x130F0..0x13111 exp delay curve (@0x17A90)!
+    s7d_dly_calc.emit(0xD8, 0x7F, 0x0C, 0x82, 0xF0, 0x50, 0x50, 0x00)
+    s7d_dly_calc.emit(0xFA, 0x73, 0x18, 0xA2)
+    s7d_dly_calc.bcc8(0x43, "lcd_sr")
+    s7d_dly_calc.emit(0x18, 0xAA, 0x09, 0x20)
+    s7d_dly_calc.mark("lcd_sr")
+    s7d_dly_calc.emit(0x6B, 0x28, 0x00, 0x01, 0x7A, 0x90, 0x09, 0x80)
+    s7d_dly_calc.jsr24("EXP_LUT_FN")
+    s7d_dly_calc.emit(0x11, 0x30, 0x0F, 0x81, 0x54, 0x70)
+
+    s7d_dly_draw = H8Asm(STAGE7D_LFO3DLY_DRAW, 54, "S7d_09EC2_Lfo3P1516")
+    s7d_dly_draw.mark("s7d_dr_p1516")                              # Shared MenuBtn 3 P15 (Init Phase) & P16 (Delay) LCD draw!
+    s7d_dly_draw.emit(0xA8, 0x0F)                                  # cmp.b #15, r0l
+    s7d_dly_draw.bcc8(0x46, "dr_p16")
+    s7d_dly_draw.movl_imm(6, "STR_L3_PHASE")
+    s7d_dly_draw.emit(0x6A, 0x28, 0x00, 0x01, 0x86, 0x32)          # r0l = patch[0xBC]
+    s7d_dly_draw.bcc8(0x40, "dr_u7_go")
+    s7d_dly_draw.mark("dr_p16")
+    s7d_dly_draw.movl_imm(6, "STR_L3_DELAY")
+    s7d_dly_draw.emit(0x6A, 0x28, 0x00, 0x01, 0x85, 0xCF)          # r0l = patch[0x59]
+    s7d_dly_draw.mark("dr_u7_go")
+    s7d_dly_draw.emit(0x6D, 0xF0)                                  # push.w r0 (preserve patch val across LCD calls)
+    s7d_dly_draw.jsr24("LCD_PRINT_L1")
+    s7d_dly_draw.jsr24("LCD_CLR_L2")
+    s7d_dly_draw.jsr24("LCD_LINE2_POS")
+    s7d_dly_draw.emit(0x6D, 0x76, 0xEE, 0x7F)                      # pop.w r6; r6l &= 0x7F (0..127)
+    s7d_dly_draw.jmp24("LCD_PRINT_U8")
 
     # 1. Env3 skip + Env 1 PADR caller @ 0x12D6A (16 / 16 B)
     env3_skip = H8Asm(STAGE6_ENV3_SKIP_ADDR, 16, "S6_Env3Skip")
@@ -3826,6 +3867,8 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
         mm_pret,
         mm_vel_pg,
         s6b_ui,
+        s7d_dly_calc,
+        s7d_dly_draw,
         env3_skip,
         s6_env3,
         env1_dr,
@@ -3916,6 +3959,12 @@ def apply_stage6_lfo3(rom: bytearray, stage2_syms: dict[str, int]) -> dict[str, 
     )
     assert bytes(rom[STAGE7C_SEMI_ENC_HOOK : STAGE7C_SEMI_ENC_HOOK + 8]) == bytes.fromhex("7860 6A2D 0000 0011"), (
         "Unexpected stock bytes at Encoder min load 0x07F38"
+    )
+    assert bytes(rom[STAGE7D_LFO3DLY_CALC : STAGE7D_LFO3DLY_CALC + 8]) == bytes.fromhex("6DF6 0C0E 5C00 FEB0"), (
+        "Unexpected stock bytes in dead 0x09BA6 cave"
+    )
+    assert bytes(rom[STAGE7D_LFO3DLY_DRAW : STAGE7D_LFO3DLY_DRAW + 8]) == bytes.fromhex("0100 6DF0 0100 6DF6"), (
+        "Unexpected stock bytes in dead 0x09EC2 cave"
     )
     assert rom[STAGE6B_MB2_CNT_ADDR] == 0x02, "Unexpected stock MenuBtn 2 (Filter) page count at 0x0D85E"
     assert rom[STAGE6B_MB3_CNT_ADDR] == 0x0E, "Unexpected stock MenuBtn 3 page count at 0x0D85F"
@@ -4015,9 +4064,9 @@ def apply_stage6_lfo3(rom: bytearray, stage2_syms: dict[str, int]) -> dict[str, 
     rom[STAGE6_SPEED_KNOB_PTR : STAGE6_SPEED_KNOB_PTR + 4] = s6_syms["s6_lfo_knob"].to_bytes(4, "big")
     rom[STAGE6_DELAY_KNOB_PTR : STAGE6_DELAY_KNOB_PTR + 4] = s6_syms["s6_lfo_knob"].to_bytes(4, "big")
 
-    # 7. Stage 6b + v1.6.0a + v1.7.0 MenuBtn 2 (Filter P2/P3), MenuBtn 3 (LFO 3 P14/P15), MenuBtn 4 (Arp P7) + Notch/Phaser hooks
+    # 7. Stage 6b + v1.6.0a + v1.7.0 + v1.7.1 MenuBtn 2 (Filter P2/P3), MenuBtn 3 (LFO 3 P14/P15/P16), MenuBtn 4 (Arp P7) + Notch/Phaser hooks
     rom[STAGE6B_MB2_CNT_ADDR] = 0x04
-    rom[STAGE6B_MB3_CNT_ADDR] = 0x10
+    rom[STAGE6B_MB3_CNT_ADDR] = 0x11
     rom[STAGE7C_MB4_CNT_ADDR] = 0x08
     rom[STAGE6B_MB3_ENT_HOOK : STAGE6B_MB3_ENT_HOOK + 4] = bytes([0x5A]) + s6_syms["s6b_enter_disp"].to_bytes(3, "big")
     rom[STAGE6B_MB3_ENC_HOOK : STAGE6B_MB3_ENC_HOOK + 8] = (

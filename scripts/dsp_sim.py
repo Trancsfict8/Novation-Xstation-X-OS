@@ -1502,6 +1502,147 @@ def run_checks(wav_dir: Path | None = None) -> None:
             f"(Analog c=0.50 DC={g_ana:.3f} vs Digital={g_dig:.3f}, "
             f"Cross-Mod FLTS={flts_mod:.3f}, Phaser 880Hz={ph_n1:.1f}dB / 2.1kHz={ph_ctr:+.2f}dB)"
         )
+
+        # v1.7.1 Live DSP56300Emu Gates:
+        #   1) Common=ON true free-run across idle gaps (immune to H8S 0x14512 Y:$007F/$0082 reset) vs Common=OFF KeySync
+        #   2) LFO Delay=0 ($10C800@48k / $12C000@44.1k) instant 100% Block-0 (Fade & OneShot) vs Delay=1 ($0DC400) fade
+        #   3) Wide-Open LP Bypass VS_FILT_CUR tracking (zero stale-cutoff exit glitch)
+        #   4) LFO 3 Delay: Delay=0 instant 100% on Block 0 (panel + Mod Matrix) vs Delay>0 Note-On reset & zero Block-0 spike
+        e_com = _Emu(p_words)
+        _init_emu_luts(e_com)
+        xb0 = S["X_VOICE_BASE"]
+        xb1 = xb0 + S["X_VOICE_STRIDE"]
+        xb2 = xb0 + 2 * S["X_VOICE_STRIDE"]
+        yb0 = S["Y_VOICE_BASE"]
+        yb1 = yb0 + S["Y_VOICE_STRIDE"]
+        yb2 = yb0 + 2 * S["Y_VOICE_STRIDE"]
+        vs0 = S["X_VSTATE_BASE"]
+        for xb in (xb0, xb1, xb2):
+            e_com.X[xb + S["VX_LFO2_WAVE"]] = 0x000499
+            e_com.X[xb + S["VX_LFO2_RATE"]] = 0x040000
+            e_com.X[xb + S["VX_LFO2_DELAY"]] = 0x10C800
+            e_com.X[xb + S["VX_LFO2_SCALE"]] = Q23_MAX
+            e_com.X[xb + S["VX_ENV1_PEAK"]] = Q23_MAX
+            e_com.X[xb + S["VX_ENV1_ATK"]] = Q23_MAX
+            e_com.X[xb + S["VX_VOICE_LVL"]] = Q23_MAX
+        e_com.X[xb0 + S["VX_FLAGS"]] = 0xE40099  # Common=ON (b21+b18), DlyRst, TRIG
+        e_com.run_until(S["CTRL_UPDATE_BLOCK"], set(), max_steps=60000)
+        ph_after_v0 = e_com.Y[S["Y_GLFO2_PH"]]
+        assert ph_after_v0 == 0x080000, f"Global LFO2 phase after blk 0 expected 0x080000, got 0x{ph_after_v0:06X}"
+        # Silence Voice 0 completely (idle skip) + simulate H8S 0x14512 slamming Y:$0082 = $400000
+        e_com.Y[yb0 + S["VY_GATE_FLAGS"]] = 0
+        e_com.Y[yb0 + S["VY_ENV1_LVL"]] = 0
+        e_com.X[vs0 + S["VS_AMP_CUR"]] = 0
+        e_com.X[vs0 + S["VS_AMP_R_CUR"]] = 0
+        e_com.X[vs0 + S["VS_AMP_TGT"]] = 0
+        e_com.Y[yb0 + S["VY_LFO2_PH"]] = 0x400000
+        for _ in range(8):
+            e_com.run_until(S["CTRL_UPDATE_BLOCK"], set(), max_steps=60000)
+        assert e_com.Y[S["Y_GLFO2_PH"]] == 0x480000, f"Idle global LFO2 froze: 0x{e_com.Y[S['Y_GLFO2_PH']]:06X}"
+        assert e_com.Y[yb0 + S["VY_LFO2_PH"]] == 0x400000, "Idle voice 0 should have been skipped"
+        # Trigger Voice 1 (Common=ON -> wakes at global 0x480000+0x080000=0x500000) & Voice 2 (Common=OFF+KeySync -> 0x080000)
+        e_com.X[xb1 + S["VX_FLAGS"]] = 0xE40099
+        e_com.X[xb2 + S["VX_FLAGS"]] = 0xD20099  # Common=OFF, KeySync=ON (b20+b17)
+        e_com.Y[yb2 + S["VY_LFO2_PH"]] = 0x777777  # Stale phase must reset to 0 on KeySync!
+        e_com.run_until(S["CTRL_UPDATE_BLOCK"], set(), max_steps=60000)
+        assert e_com.Y[yb1 + S["VY_LFO2_PH"]] == 0x500000, f"Common=ON v1 phase mismatch: 0x{e_com.Y[yb1 + S['VY_LFO2_PH']]:06X}"
+        assert e_com.Y[yb2 + S["VY_LFO2_PH"]] == 0x080000, f"Common=OFF KeySync v2 failed: 0x{e_com.Y[yb2 + S['VY_LFO2_PH']]:06X}"
+
+        # Gate 2: LFO 2 Delay=0 ($10C800@48k & $12C000@44.1k, Fade & OneShot) instant Block-0 vs Delay=1 ($0DC400) fade
+        def _run_lfo2_dly(dly_q23: int, vx_flags: int) -> tuple[float, float, int, int]:
+            el = _Emu(p_words)
+            _init_emu_luts(el)
+            el.X[xb0 + S["VX_FLAGS"]] = vx_flags
+            el.X[xb0 + S["VX_LFO2_WAVE"]] = 0x000499
+            el.X[xb0 + S["VX_LFO2_PHOFF"]] = 0x400000  # 90 deg -> Sine = +0.5
+            el.X[xb0 + S["VX_LFO2_RATE"]] = 0x000200
+            el.X[xb0 + S["VX_LFO2_DELAY"]] = dly_q23
+            el.X[xb0 + S["VX_LFO2_SCALE"]] = Q23_MAX
+            el.X[xb0 + S["VX_FILT_CUTOFF"]] = 0x400000
+            el.X[xb0 + S["VX_FILT_LFO2"]] = 0x200000
+            el.X[xb0 + S["VX_FILT_RES"]] = 0x59CB00
+            el.X[xb0 + S["VX_ENV1_PEAK"]] = Q23_MAX
+            el.X[xb0 + S["VX_ENV1_ATK"]] = Q23_MAX
+            el.X[xb0 + S["VX_VOICE_LVL"]] = Q23_MAX
+            el.run_until(S["CTRL_UPDATE_BLOCK"], set(), max_steps=60000)
+            o0 = s24(el.Y[yb0 + S["VY_LFO2_OUT"]]) / Q23_ONE
+            g0 = el.X[vs0 + S["VS_FILT_CUR"]]
+            st0 = el.X[vs0 + S["VS_FILT_STEP"]]
+            for _ in range(5):
+                el.run_until(S["CTRL_UPDATE_BLOCK"], set(), max_steps=60000)
+            o5 = s24(el.Y[yb0 + S["VY_LFO2_OUT"]]) / Q23_ONE
+            return o0, o5, g0, st0
+
+        o0_48, o5_48, g0_48, st0_48 = _run_lfo2_dly(0x10C800, 0xC00099)
+        o0_44, o5_44, _, _ = _run_lfo2_dly(0x12C000, 0xC00099)
+        o0_os, _, _, _ = _run_lfo2_dly(0x10C800, 0xC80099)  # One-Shot / Gate Delay bit 19
+        o0_d1, o5_d1, _, _ = _run_lfo2_dly(0x0DC400, 0xC00099)
+        assert o0_48 > 0.49 and abs(o0_48 - o5_48) < 0.01 and st0_48 == 0, f"Delay=0@48k catch-up: o0={o0_48:.4f}, o5={o5_48:.4f}"
+        assert o0_44 > 0.49 and abs(o0_44 - o5_44) < 0.01, f"Delay=0@44.1k catch-up: o0={o0_44:.4f}"
+        assert o0_os > 0.49, f"OneShot Delay=0 muted on blk0: o0={o0_os:.4f}"
+        assert abs(o0_d1) < 1e-5 and o5_d1 > 0.49, f"Delay=1 fade broken: o0={o0_d1:.4f}, o5={o5_d1:.4f}"
+
+        # Gate 3: Wide-Open LP Bypass VS_FILT_CUR tracking (no stale low cutoff on Bypass 1->0 exit)
+        eb = _Emu(p_words)
+        _init_emu_luts(eb)
+        eb.X[xb0 + S["VX_FLAGS"]] = 0x000099
+        eb.X[xb0 + S["VX_FILT_TYPE"]] = 0
+        eb.X[xb0 + S["VX_FILT_RES"]] = 0x59CB00
+        eb.X[xb0 + S["VX_FILT_CUTOFF"]] = 0x380000  # Low cutoff first
+        eb.X[xb0 + S["VX_ENV1_PEAK"]] = Q23_MAX
+        eb.X[xb0 + S["VX_ENV1_ATK"]] = Q23_MAX
+        eb.X[xb0 + S["VX_VOICE_LVL"]] = Q23_MAX
+        eb.run_until(S["CTRL_UPDATE_BLOCK"], set(), max_steps=60000)
+        g_low = eb.X[vs0 + S["VS_FILT_CUR"]] / Q23_ONE
+        eb.X[xb0 + S["VX_FILT_CUTOFF"]] = 0x660000  # Jump to Wide-Open LP Bypass!
+        eb.Y[S["Y_FILT_BASE_SM"]] = 0x660000
+        eb.run_until(S["CTRL_UPDATE_BLOCK"], set(), max_steps=60000)
+        assert eb.X[vs0 + S["VS_FILT_MODE"]] & 0x10, "Expected Wide-Open LP Bypass bit 4 set"
+        eb.R[5] = vs0
+        eb.run_until(S["FILTER_ZDF_BLOCK"], set(), max_steps=60000)
+        g_byp = eb.X[vs0 + S["VS_FILT_CUR"]] / Q23_ONE
+        assert g_low < 0.15 and g_byp > 0.75, f"Bypass VS_FILT_CUR froze stale: low={g_low:.4f}, byp={g_byp:.4f}"
+
+        # Gate 4: LFO 3 Delay (Delay=0 instant 100% panel + Mod Matrix; Delay>0 resets to 0 on Note-On with zero Block-0 spike)
+        e3 = _Emu(p_words)
+        _init_emu_luts(e3)
+        e3.X[S["X_LFO3_WAVE"]] = 0x000499
+        e3.X[S["X_LFO3_PHOFF"]] = 0x400000  # 90 deg Sine = +0.5
+        e3.X[S["X_LFO3_RATE"]] = 0x000100
+        e3.X[S["X_LFO3_DEPTH"]] = 0x7FFE00
+        e3.X[S["X_LFO3_DEST"]] = 0          # Flt Cut
+        e3.X[S["X_LFO3_DELAY"]] = 0x10C800  # Delay = 0
+        e3.X[xb0 + S["VX_FLAGS"]] = 0x000099
+        e3.X[xb0 + S["VX_ENV1_PEAK"]] = Q23_MAX
+        e3.X[xb0 + S["VX_ENV1_ATK"]] = Q23_MAX
+        e3.X[xb0 + S["VX_VOICE_LVL"]] = Q23_MAX
+        e3.run_until(S["CTRL_UPDATE_BLOCK"], set(), max_steps=60000)
+        l3_cut0 = s24(e3.Y[S["Y_L3_CUT"]]) / Q23_ONE
+        l3_mm0 = s24(e3.Y[S["Y_MM_LFO3"]]) / Q23_ONE
+        assert l3_cut0 > 0.49 and l3_mm0 > 0.49, f"LFO 3 Delay=0 not instant 100%: cut={l3_cut0:.4f}, mm={l3_mm0:.4f}"
+        # Now set LFO 3 Delay > 0 ($040000 -> ~16 blocks fade-in), trigger new Note-On while Y_LFO3_DLY == $7FFFFF
+        e3.X[S["X_LFO3_DELAY"]] = 0x040000
+        e3.X[xb1 + S["VX_FLAGS"]] = 0x000099
+        e3.run_until(S["CTRL_UPDATE_BLOCK"], set(), max_steps=60000)
+        l3_b0_cut = s24(e3.Y[S["Y_L3_CUT"]]) / Q23_ONE
+        l3_b0_mm = s24(e3.Y[S["Y_MM_LFO3"]]) / Q23_ONE
+        assert abs(l3_b0_cut) < 1e-5 and abs(l3_b0_mm) < 1e-5, f"LFO 3 Delay>0 Block-0 spike! cut={l3_b0_cut:.4f}, mm={l3_b0_mm:.4f}"
+        for _ in range(8):
+            e3.run_until(S["CTRL_UPDATE_BLOCK"], set(), max_steps=60000)
+        l3_mid = s24(e3.Y[S["Y_L3_CUT"]]) / Q23_ONE
+        for _ in range(16):
+            e3.run_until(S["CTRL_UPDATE_BLOCK"], set(), max_steps=60000)
+        l3_full = s24(e3.Y[S["Y_L3_CUT"]]) / Q23_ONE
+        assert 0.18 < l3_mid < 0.35 and l3_full > 0.48, f"LFO 3 Delay fade curve broken: mid={l3_mid:.4f}, full={l3_full:.4f}"
+        # Re-trigger Note-On -> must reset immediately back to 0 on Block 0!
+        e3.X[xb2 + S["VX_FLAGS"]] = 0x000099
+        e3.run_until(S["CTRL_UPDATE_BLOCK"], set(), max_steps=60000)
+        assert abs(s24(e3.Y[S["Y_L3_CUT"]])) == 0, "LFO 3 Delay did not reset on subsequent Note-On!"
+        print(
+            f"PASS: v1.7.1 Live DSP56300Emu Gates verified "
+            f"(Common=ON free-run=0x500000 vs KS=0x080000, Delay=0 blk0={o0_48:.3f}/44k={o0_44:.3f}/OS={o0_os:.3f} vs D1={o0_d1:.3f}->{o5_d1:.3f}, "
+            f"Bypass G={g_low:.3f}->{g_byp:.3f}, LFO3 Dly0={l3_cut0:.3f} / Dly>0={l3_b0_cut:.3f}->{l3_mid:.3f}->{l3_full:.3f})"
+        )
     else:
         print("PASS: 8-Voice Stereo Pan Regression Gate verified across v=0..7 (Q23 model)")
 
