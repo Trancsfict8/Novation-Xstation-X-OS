@@ -5,6 +5,45 @@ Per [`docs/RULES.md`](docs/RULES.md), `CHANGELOG.md` is updated **only on hardwa
 
 ---
 
+## [1.7.1] — 2026-12-29 (Hardware-Verified)
+
+Major engine architecture, filter, modulation, and workflow milestone consolidating all hardware-verified upgrades since `v1.6.3` (internal `dev` stages `v1.7.0`–`v1.7.1`): **32-Sample DMA Block Lift & Zero-Feature-Cut DSP Compaction**, **Analog 24 dB Resonance Bass Compensation (`c = 0.50`)**, **Per-Voice 4-Stage Phaser (`Type 4`)**, **Mod Matrix Destinations `11..14` + Cross-Mod + `>` 5-Char Layout**, **Arp Time Division (`MenuBtn 4` P7)**, **Osc 1/2/3 Semitone `-24..+24`**, **True Free-Running `Common = ON` LFO 1/2**, **Instant Block-0 `Delay = 0` LFO Output**, **Wide-Open LP Bypass Cutoff Tracking**, and **LFO 3 Delay (`MenuBtn 3` P16)**.  
+**Build footprint:** `3,659 / 3,660` P-words (`100.0%`, `1`w Main Tail free, `0` undecoded Ghidra DSP words, `0` `lra` instructions), **26** safe in-place LCD overrides, **`377 B`** remaining H8S cave reserve (**`+235 B`** net gained vs `v1.6.3`: `179 B < 0x10000` + `198 B >= 0x10000`, `0` undecoded Ghidra H8S instructions, [`docs/CAVES.md`](docs/CAVES.md)), `CGRAM 0x07` free, permanent Bootloader Guardrail (`0x00000..0x03FFF`) **PASS**, SysEx flash tag `RCVE 1.7.01` (`00 0f 01 00 00`), Global screen `XStation XOS` / `1.7.1`, Grand Checksum `0x039A7E5AE`.
+
+### Added
+- **Per-Voice 4-Stage All-Pass Phaser (`Type 4`, `"PHASER   "`, `filter_zdf.inc`, `voice_ctrl.inc`, `build_and_pack.py`):**
+  - Extended the Synth-Mode Filter Type button (`0x073B2`) to `0..4` (`LP → BP → HP → NOTCH → PHASER → LP`), adding a per-voice 4-stage all-pass phaser reusing `VS_FILT_S1..S4` and `VS_FILT_DEN` (`ap4_prev`).
+  - Delivers two deep phase-cancellation notches (`-43 dB` at `Res = 0`) with `0..0.85` resonant feedback controlled by the Resonance knob (`63.3%` 8-voice CPU @ 48 kHz), tracked by Cutoff, Env 2, LFO 2, Keytrack, LFO 3, and the Mod Matrix, paired with a live procedural **2-notch 10×8 LCD glyph**.
+- **Mod Matrix Destinations `11..14` (Filter Env + Sequential Cross-Mod) & `>` 5-Char Layout (`voice_ctrl.inc`, `defs.inc`, `build_and_pack.py`):**
+  - Expanded the 3-Slot Modulation Matrix from 11 → **15 Destinations** (`0..14`) by adding `11:FLTDC` (Filter Env 2 Decay, full-range exponential), `12:FLTSU` (Filter Env 2 Sustain), and sequential Cross-Mod destinations `13:M2AMT` (Slot 2 Depth) and `14:M3AMT` (Slot 3 Depth), enabling `M1 → M2AM → M2 → M3AM → M3` chained modulation.
+  - Replaced `->` with `>` on Line 1 (`M1:*ENV2 > CUTOF`) for clean, unambiguous 5-character destination labels across all 15 destinations (`OFF  `, `CUTOF`, `RESON`, `DRIVE`, `CHAR `, `PITCH`, `AMPRL`, `LFO1R`, `LFO2R`, `LFAMT`, `AMPDC`, `FLTDC`, `FLTSU`, `M2AMT`, `M3AMT`).
+- **Arp Time Division (`MenuBtn 4` Page 7, `build_and_pack.py`):**
+  - Extended `MenuBtn 4` (`0x0D860`: `7 → 8` pages with `0 ↔ 7` wrap-around) to expose all **16 stock Arp Clock Divisions** (`32nd T` .. `1 bar`) in native `patch[0x55]` (`0..15`), with live `0x15F1A` clock-divider sync (`@0x1EF37` mirror) and full native Flash save/recall.
+- **Oscillator 1/2/3 Semitone `-24..+24` Range (`build_and_pack.py`):**
+  - Widened Synth-Mode Osc 1/2/3 Semitone (`CC 40/48/56`) from `-12..+12` (`[52, 76]`) to **`-24..+24`** (`[40, 88]`) on both front-panel Pot (`0x08AB8`) and Encoder (`0x07F38`) while keeping `64 = 0` legacy center compatibility (non-Synth templates stay 100% stock).
+- **LFO 3 Delay (`MenuBtn 3` Page 16, `0..127`, Every Note-On Reset, `voice_ctrl.inc`, `defs.inc`, `build_and_pack.py`):**
+  - Appended Virtual Page 16 (**`"LFO 3 Delay"`**, `0..127`) to `MenuBtn 3` (`0x0D85F`: `0x10 → 0x11` with 1-click `0 ↔ 16` wrap-back), stored in verified-clean `0x00`-default `patch[0x59]` (`0x185CF`, zero collisions on ROM Init and 100/100 factory presets) and streamed to `X_LFO3_DELAY` (`X:$0505`) using the exact stock exponential delay curve (`@0x17A90`).
+  - Scans 8-voice `VX_FLAGS` bit 7 fresh Note-On triggers ahead of LFO 3 in `ctrl_update_block` to reset `Y_LFO3_DLY = 0` on every Note-On for zero Block-0 spikes and smooth fade-in (driving both panel destinations and Mod Matrix `LFO3`), while `Delay = 0` stays at instant 100% for 100% legacy patch compatibility.
+
+### Changed
+- **Zero-Feature-Cut DSP56367 Compaction & 32-Sample Block Lift (`main.asm`, `hw_init.inc`, `audio_io.inc`, `voice_ctrl.inc`, `voice_audio.inc`, `osc_engine.inc`, `fx_dist.inc`, `fx_eq.inc`, `defs.inc`):**
+  - Reclaimed P-RAM via a 25-word zero-page `X:$08..$20` constant/pointer pool + promoted audio scalars, `DO → REP`, `hw_init` cleanup, cold-path factoring, and Path A Dist/EQ cleanup—keeping PolyBLEP/PolyBLAMP, 7-saw `SSAW7`, and 96 kHz 2× OS Distortion 100% intact.
+  - Lifted audio block size from **16 → 32 samples** (`0.67 ms` latency @ 48 kHz), cutting worst-case 8-voice 3-MM + 24 dB Ladder CPU from **`86.9%` → `73.7%`** (`53,438 / 72,534` cyc), while keeping `Y_CPU_LOAD_LAST` normalized (`lsr a`) to the exact 48 kHz telemetry scale and preserving a `>= 24 kHz` `hi08_poll()` drain floor (entry + mid-voice + pre-FX).
+  - Raised Two-Tier CPU Guard thresholds (`BLK_GUARD_T1` `$5C00` ~81% / `BLK_GUARD_T2` `$6500` ~89%) with synced H8S Lightning Bolt HUD threshold.
+  - Expanded H8S ROM cave reserve (`142 B → 377 B` free after all `v1.7.1` features) via `Osc 1/2/3 Pitch` & `PitchMod` deduplication and `< 0x10000` helper relocation.
+- **Analog 24 dB Resonance Bass Compensation (`c = 0.50`, `filter_zdf.inc`):**
+  - Replaced the old `0.35*k` pre-gain hack with exact ZDF feedback compensation (`u = x_in - k*(y4 - 0.5*x_in)`), retaining **`+8.56 dB`** of passband low-end at high resonance in Analog 24 dB mode.
+
+### Fixed
+- **True Free-Running Global LFO 1 & 2 (`Common = ON`, `voice_ctrl.inc`, `defs.inc`):**
+  - Added DSP-private `Y_GLFO1_PH`/`Y_GLFO2_PH` (`Y:$0538..$0539`) and `Y_GLFO_VBASE` (`Y:$000F`) advancing once per 32-sample block at `cub_done`, eliminating idle-voice phase freeze on round-robin staccato notes and bypassing stock H8S `0x14512` `FIRST NOTE` phase overwrites when `Common = ON` (while keeping `Common = OFF` 100% per-voice polyphonic KeySync).
+- **Instant 100% Block-0 LFO Output at `Delay = 0` (`voice_ctrl.inc`):**
+  - Forced `VY_LFOx_DLY = $7FFFFF` whenever `VX_LFOx_DELAY >= $100000` (and uninitialized LFO 3 `DELAY|DSYNC == 0`) before Gate-Delay hold, eliminating the `3.33–4.00 ms` Note-On cutoff catch-up slew and `2.67 ms` One-Shot/Gate-Delay mute at `Delay = 0` while keeping `Delay >= 1` fade-in intact at both 44.1 kHz and 48 kHz.
+- **Wide-Open LP Bypass Cutoff Tracking (`voice_ctrl.inc`):**
+  - Added `jset #$04,y:<Y_TMP3,vcf_sm_snap` at `vcf_sm_go` so `VS_FILT_CUR` continuously tracks the modulated target during Wide-Open LP Bypass, preventing stale-cutoff glitches when exiting bypass (`OPEN → active`).
+
+---
+
 ## [1.6.3] — 2026-12-27 (Hardware-Verified)
 
 Major synthesis, modulation, and front-panel workflow milestone consolidating all hardware-verified upgrades since `v1.5.2` (internal `dev` stages `v1.6.0a`–`v1.6.3`): **3-Slot Modulation Matrix**, **Filter Model / Overdrive / 12 dB Notch**, **Noise LFO & Noise Env 2**, **redesigned intense Wavetables**, **LFO 3 `OFF` panel override**, and **Amp Env Velocity fix**.  

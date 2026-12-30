@@ -90,7 +90,7 @@ Audio is processed in **32-sample ping-pong blocks (`0.67 ms` latency @ 48 kHz)*
 
 ## 4. Oscillator Engine & Osc Character Morphs (`src/inc/osc_engine.inc`)
 
-All 17 waveforms (`0..16`) execute as branchless `DO #$10` block kernels via an O(1) jump table, scaled to nominal `±0.5` Q23:
+All 17 waveforms (`0..16`) execute as branchless `DO #$20` block kernels via an O(1) jump table, scaled to nominal `±0.5` Q23:
 
 - **VA Core + Osc Character (`0..3`):**
   - `0` **Sine:** Linear-interpolated `X_SINE_LUT` with live **Wavefold** morph via `PW`/Character (`PW=0` bit-exact; `PW=63` `H3-H1 = +7.0 dB`).
@@ -98,7 +98,7 @@ All 17 waveforms (`0..16`) execute as branchless `DO #$10` block kernels via an 
   - `2` **Saw:** PolyBLEP Clean Digisaw (5-cycle `1/inc` via `Y:$0800`) with **Parabolic Bend** morph (`H1` boost `+1.19 dB`, zero clipping).
   - `3` **PWM:** Dual-edge PolyBLEP Variable Pulse Width (`5%..95%`).
 - **Colored Noise (`4..7`):** 24-bit Galois LFSR (`$E10000`) with White / HP / BP / HBP modes, expanded ~5.5-octave cutoff sweep, and front-panel Osc Mod Env Depth (`VX_Ox_P_ENV2`) cutoff modulation (`Waves 5..7`).
-- **JP-8000 7-Saw Supersaw (`8`, `SSAW7`, Osc 1 & 2):** Loop-inverted nested `DO #$07` over pipelined 6-cycle `DO #$0F` mipmap inner loop and 4-cycle `DO #$10` `< 187.5 Hz` naive-saw bypass (`X_SS_PH_BASE = $2210..$228F`), restoring all 7 asymmetric JP-8000 detune ratios, concave detune curve (`0.20*u + 0.80*u^8`), fixed equal high-mix law, non-uniform quadratic phase stagger (`+1.34 dB` stacked unison), and in-place fundamental HPF.
+- **JP-8000 7-Saw Supersaw (`8`, `SSAW7`, Osc 1 & 2):** Loop-inverted nested `DO #$07` over pipelined 6-cycle `DO #$1F` mipmap inner loop and 4-cycle `DO #$20` `< 187.5 Hz` naive-saw bypass (`X_SS_PH_BASE = $2210..$228F`), restoring all 7 asymmetric JP-8000 detune ratios, concave detune curve (`0.20*u + 0.80*u^8`), fixed equal high-mix law, non-uniform quadratic phase stagger (`+1.34 dB` stacked unison), and in-place fundamental HPF.
 - **Virus TI-Style Fat Saw (`9`), West-Coast Wavefolder (`10`), Thru-Zero Linear FM (`11`), & 5 Intense Morphing Spectral Wavetables (`12..16`: `WT:SYNC`, `WT:GROWL`, `WT:METAL`, `WT:MONST`, `WT:ACID`):** Flat-Top (Top-20%) 8-band mipmaps with `< 187.5 Hz` naive bypass (`< 0.18 dB` crossover seam) + harmonic post-pass, sub-sample Hard Sync (`Osc 2 → Osc 1`), Ring Mod (`Osc 1 × Osc 2`), `Osc 2 → Osc 3` TZFM, and stock-matched Start Phase reset.
 
 ---
@@ -129,4 +129,4 @@ Runs in-place on `Y_MIX_BUF_L/R[32]` in **`+12 dB Boost → 4-Mode Distortion �
    - **True Bypass:** `4.4 cyc/s` bit-exact dry when `(Dist Level == 0 || Dist Mix == 0)` & `Output Level == 0 dB` (shows **`BYP`** on LCD).
 3. **Stock-Layout 3-Band Stereo TPT EQ (`fx_eq.inc`, `P:$0040..$00FF`):**
    - **2-Page EQ Menu:** Page 1 controls Bass (`X:$04F2`, 200 Hz Low Shelf), Treble (`X:$04F3`, 5.6 kHz High Shelf), and signed Mid (`X:$04F4`, 2.0 kHz `Q=1.0` Bell, `-64..+63`) with live 15×8 EQ curve and True Bypass at `0 dB`; Page 2 controls **`Pan Spread  :`** (`X:$0519`) and **`Output Level:`** mirror.
-4. **Stereo-Linked `-3 dBFS` Brickwall Safety Limiter (`awb_master_limiter`, `P:$0004..$0033`):** Instant-attack / smooth-release peak limiter (`Y_LIM_GAIN` at `Y:$11B0`, ceiling `$5A8279`) ahead of ESAI TX0/1/2 + DAX.
+4. **Stereo-Linked `-3 dBFS` Brickwall Safety Limiter (`awb_master_limiter`, `P:$0002..$003D`):** Instant-attack / smooth-release peak limiter (`X_LIM_GAIN` at `X:$001D`, ceiling `$5A8279`) ahead of ESAI TX0/1/2 + DAX.
