@@ -541,5 +541,5 @@ Y_CPU_LOAD_LAST equ     $053c       ; Last measured block TCR1 ticks (16-smp nor
 SR_THRESHOLD    equ     $000763     ; Timer 1 midpoint between 48k ($0714) and 44.1k ($07B4)
 BLK_CPU80_THR   equ     $005a00     ; ~80% of 16-sample 48kHz budget (16 * $0714 = $7140)
 BLK_CPU95_THR   equ     $006c00     ; ~95% of 16-sample 48kHz budget (overrun threshold)
-BLK_GUARD_T1    equ     $005200     ; ~72% Tier 1 CPU guard: fast-fade quietest releasing voice
-BLK_GUARD_T2    equ     $005b00     ; ~80% Tier 2 emergency guard: fast-fade quietest held voice
+BLK_GUARD_T1    equ     $005c00     ; ~81% Tier 1 CPU guard: fast-fade quietest releasing voice
+BLK_GUARD_T2    equ     $006500     ; ~89% Tier 2 emergency guard: fast-fade quietest held voice

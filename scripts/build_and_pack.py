@@ -2235,7 +2235,7 @@ def build_stage4_and_stage5_caves(stage2_syms: dict[str, int]) -> tuple[dict[str
     c8.mark("c8_not_idle")
     c8.jmp24("telem_not_idle")
 
-    # 5. Delay_P2 (0x0A61C..0x0A679, 94 / 94 B): HI08 Y:$053C Poll + Guard >$5200 + CPU Level (0..8) + Cache Check
+    # 5. Delay_P2 (0x0A61C..0x0A679, 94 / 94 B): HI08 Y:$053C Poll + Guard >$5C00 + CPU Level (0..8) + Cache Check
     dp2 = H8Asm(STAGE4_DELAY_P2_ADDR, 94, "S4_DelayP2_Poll")
     dp2.mark("poll_draw")
     dp2.emit(0x01, 0x00, 0x6D, 0xF1, 0x6D, 0xF2)
@@ -2246,7 +2246,7 @@ def build_stage4_and_stage5_caves(stage2_syms: dict[str, int]) -> tuple[dict[str
     dp2.bcc8(0x47, "no_hi24")
     dp2.emit(0x79, 0x00, 0xFF, 0xFF)
     dp2.mark("no_hi24")
-    dp2.emit(0x79, 0x20, 0x52, 0x00)                      # Sync with v1.5.1 BLK_GUARD_T1 ($5200 ~72%)
+    dp2.emit(0x79, 0x20, 0x5C, 0x00)                      # Sync with v1.7.0 BLK_GUARD_T1 ($5C00 ~81%)
     dp2.bcc8(0x43, "no_guard")
     dp2.emit(0xF9, 0x05, 0x6A, 0x89, 0xF4, 0x09)
     dp2.mark("no_guard")
@@ -2686,7 +2686,7 @@ STAGE6B_OSC3_CAVE     = 0x12748   # 622 B contiguous (0x12748..0x129B5) -> S6b_O
 STAGE6_VEL_HOOK       = 0x13478   # 60 B (0x13478..0x134B3, stock bypassed VX_ENV3_PEAK; 0x134B4..0x134EF VX_ENV1_PEAK restored!)
 STAGE6B_MB2_CNT_ADDR  = 0x0D85E   # Stock: 0x02 (2 pages) -> 0x04 (4 pages: +Filter Model, +Overdrive Type)
 STAGE6B_MB3_CNT_ADDR  = 0x0D85F   # Stock: 0x0E (14 pages) -> 0x10 (16 pages: 0..15)
-STAGE7C_MB8_CNT_ADDR  = 0x0D864   # v1.7.0 Stock: 0x04 (4 pages) -> 0x05 (5 pages: +Page 4 Arp Time Div)
+STAGE7C_MB4_CNT_ADDR  = 0x0D860   # v1.7.0 Stock: 0x07 (7 pages, Arp Menu) -> 0x08 (8 pages: +Page 7 Arp Time Div)
 STAGE6B_MB3_ENT_HOOK  = 0x0D954   # Stock: 5E 00 49 64 (jsr @0x04964) -> jmp @s6b_enter_disp
 STAGE6B_MB3_ENC_HOOK  = 0x0DA1A   # Stock: F8 01 6A A8 00 01 D3 03 -> jmp @s6b_enc + nop + nop
 STAGE6B_MB3_WRAP_HOOK = 0x0DA60   # Stock: 4B 14 0C 6E 1A 0E -> jmp @s6b_page_wrap + nop
@@ -3196,13 +3196,14 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s7c_pit_cave.mark("osc_no")
     s7c_pit_cave.emit(0x54, 0x70)                                      # rts
     s7c_pit_cave.mark("osc_semi_pot")                                  # Hook @ 0x08AB8 (pot scaler): widen [52,76] -> [40,88]
+    s7c_pit_cave.emit(0x6D, 0xF0)                                      # push.w r0 (CRITICAL: preserve r0=0x007F ADC span for 0x08AEA divxu.w r0,er1!)
     s7c_pit_cave.emit(0x6E, 0x61, 0x00, 0x12)                          # displaced 0x08AB8: mov.b @(0x12,er6), r1h
     s7c_pit_cave.bcc8(0x55, "osc_semi_chk")
     s7c_pit_cave.bcc8(0x46, "osp_rts")
     s7c_pit_cave.emit(0xF9, 0x28, 0x6A, 0xA9, 0x00, 0x01, 0xEB, 0x32)  # r1l = 40; @0x1EB32 = 40
     s7c_pit_cave.emit(0xF1, 0x58)                                      # r1h = 88 (caller 0x08AC0 stores @0x1EB33!)
     s7c_pit_cave.mark("osp_rts")
-    s7c_pit_cave.emit(0x54, 0x70)                                      # rts
+    s7c_pit_cave.emit(0x6D, 0x70, 0x54, 0x70)                          # pop.w r0; rts
     s7c_pit_cave.mark("osc_semi_enc")                                  # Hook @ 0x07F38 (encoder): widen [52,76] -> [40,88]
     s7c_pit_cave.emit(0x6E, 0x6D, 0x00, 0x11)                          # displaced 0x07F38: mov.b @(0x11,er6), r5l
     s7c_pit_cave.bcc8(0x55, "osc_semi_chk")
@@ -3355,15 +3356,15 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     mm_vel_pg.emit(0x6A, 0x88, 0xF4, 0x0D)                # @0xFFF40D = r0l
     mm_vel_pg.jmp24("mm_draw_menu")                       # redraw Matrix with updated '*' cursor!
 
-    # 0c. S6b_Osc3Cave @ 0x12748 (622 B cap): MenuBtn 2 (Filter P2/P3) + MenuBtn 3 (LFO 3 P14/P15) + MenuBtn 8 (Arp P4)!
+    # 0c. S6b_Osc3Cave @ 0x12748 (622 B cap): MenuBtn 2 (Filter P2/P3) + MenuBtn 3 (LFO 3 P14/P15) + MenuBtn 4 (Arp P7)!
     s6b_ui = H8Asm(STAGE6B_OSC3_CAVE, 622, "S6b_Osc3Cave_Menu3")
-    # MenuBtn 2 (Filter), MenuBtn 3 (LFO) & MenuBtn 8 (Arp) wrap-around (0x0DA60 hook; preserves er0 using r1l!)
+    # MenuBtn 2 (Filter), MenuBtn 3 (LFO) & MenuBtn 4 (Arp) wrap-around (0x0DA60 hook; preserves er0 using r1l!)
     s6b_ui.mark("s6b_page_wrap")
     s6b_ui.emit(0x6A, 0x29, 0x00, 0x01, 0xF2, 0x94, 0xA9, 0x03)    # @0x1F294 == 3 (LFO)?
     s6b_ui.bcc8(0x47, "pw_wrap")
     s6b_ui.emit(0xA9, 0x02)                                        # @0x1F294 == 2 (Filter)?
     s6b_ui.bcc8(0x47, "pw_wrap")
-    s6b_ui.emit(0xA9, 0x08)                                        # @0x1F294 == 8 (Arp)?
+    s6b_ui.emit(0xA9, 0x04)                                        # @0x1F294 == 4 (Arp)?
     s6b_ui.bcc8(0x46, "pw_stock")                                  # all other menus -> 100% stock clamp!
     s6b_ui.mark("pw_wrap")
     s6b_ui.emit(0x0C, 0xEE)                                        # test sign of r6l (0xFF underflow vs overflow)
@@ -3378,7 +3379,7 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.emit(0x0C, 0x6E, 0x1A, 0x0E)                            # mov.b r6h, r6l; dec.b r6l
     s6b_ui.jmp24("MENUBTN_STORE")
 
-    # Shared virtual page check: returns r0l = 2/3 (Filter), 4 (Arp Time Div), or 14/15 (LFO 3), else 0 (Z=1)
+    # Shared virtual page check: returns r0l = 2/3 (Filter), 7 (Arp Time Div), or 14/15 (LFO 3), else 0 (Z=1)
     # Preserves r6l (encoder delta)!
     s6b_ui.mark("s6b_chk_l3")
     s6b_ui.emit(0x6A, 0x28, 0x00, 0x01, 0xF2, 0x94, 0xA8, 0x03)    # @0x1F294 == 3?
@@ -3393,16 +3394,16 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.bcc8(0x44, "chk_yes")
     s6b_ui.bcc8(0x40, "chk_no")
     s6b_ui.mark("chk_a")
-    s6b_ui.emit(0xA8, 0x08)                                        # @0x1F294 == 8 (Arp Menu)?
+    s6b_ui.emit(0xA8, 0x04)                                        # @0x1F294 == 4 (Arp Menu)?
     s6b_ui.bcc8(0x46, "chk_no")
-    s6b_ui.emit(0x6A, 0x28, 0x00, 0x01, 0xB1, 0x9B, 0xA8, 0x04)    # @0x1B19B >= 4?
+    s6b_ui.emit(0x6A, 0x28, 0x00, 0x01, 0xB1, 0x97, 0xA8, 0x07)    # @0x1B197 >= 7?
     s6b_ui.bcc8(0x44, "chk_yes")
     s6b_ui.mark("chk_no")
     s6b_ui.emit(0x18, 0x88)                                        # sub.b r0l, r0l (0)
     s6b_ui.mark("chk_yes")
     s6b_ui.emit(0x0C, 0x88, 0x54, 0x70)                            # mov.b r0l, r0l (sets Z); rts
 
-    # MenuBtn on_enter hook (0x0D954): stock jsr 0x4964 + jmp 0x49B2 unless virtual page (2/3/4/14/15)
+    # MenuBtn on_enter hook (0x0D954): stock jsr 0x4964 + jmp 0x49B2 unless virtual page (2/3/7/14/15)
     s6b_ui.mark("s6b_enter_disp")
     s6b_ui.bcc8(0x55, "s6b_chk_l3")
     s6b_ui.bcc8(0x46, "ent_l3")
@@ -3421,7 +3422,7 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.bcc8(0x46, "s6b_draw_page")
     s6b_ui.jmp24("ORIG_49B2")
 
-    # Render virtual page r0l in {2=Filter Model, 3=Overdrive Type, 4=Arp Time Div, 14=LFO 3 Unipolar, 15=LFO 3 Init Phase}
+    # Render virtual page r0l in {2=Filter Model, 3=Overdrive Type, 7=Arp Time Div, 14=LFO 3 Unipolar, 15=LFO 3 Init Phase}
     s6b_ui.mark("s6b_draw_page")
     s6b_ui.emit(0xA8, 0x02)                                        # Filter Page 2 (Filter Model)?
     s6b_ui.bcc8(0x46, "dr_chk3")
@@ -3435,7 +3436,7 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.jmp24("LCD_PRINT_L2")
     s6b_ui.mark("dr_chk3")
     s6b_ui.emit(0xA8, 0x03)                                        # Filter Page 3 (Overdrive Type)?
-    s6b_ui.bcc8(0x46, "dr_chk4")
+    s6b_ui.bcc8(0x46, "dr_chk7")
     s6b_ui.movl_imm(6, "STR_OD_TYPE")
     s6b_ui.jsr24("LCD_PRINT_L1")
     s6b_ui.emit(0x6D, 0xF5)                                        # push.w r5
@@ -3447,8 +3448,8 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.jsr24("NTH_STR")
     s6b_ui.emit(0x6D, 0x75)                                        # pop.w r5
     s6b_ui.bcc8(0x40, "dr_l2")
-    s6b_ui.mark("dr_chk4")
-    s6b_ui.emit(0xA8, 0x04)                                        # Arp Page 4 (Arp Time Div)?
+    s6b_ui.mark("dr_chk7")
+    s6b_ui.emit(0xA8, 0x07)                                        # Arp Page 7 (Arp Time Div)?
     s6b_ui.bcc8(0x46, "dr_chk14")
     s6b_ui.movl_imm(6, "STR_ARP_TDIV")
     s6b_ui.jsr24("LCD_PRINT_L1")
@@ -3473,7 +3474,7 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.emit(0x6A, 0x2E, 0x00, 0x01, 0x86, 0x32, 0xEE, 0x7F)    # r6l = patch[0xBC] & 0x7F (0..127)
     s6b_ui.jmp24("LCD_PRINT_U8")                                   # tail-call!
 
-    # Expanded MenuBtn 2 + 3 + 8 Encoder Edit Hook (0x0DA1A)
+    # Expanded MenuBtn 2 + 3 + 4 Encoder Edit Hook (0x0DA1A)
     s6b_ui.mark("s6b_enc")
     s6b_ui.bsr16("s6b_chk_l3")
     s6b_ui.bcc8(0x46, "enc_virt")
@@ -3496,7 +3497,7 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.bcc16(0x00, "enc_tx")
     s6b_ui.mark("enc_chk3")
     s6b_ui.emit(0xA8, 0x03)                                        # Filter Page 3 (Overdrive Type)?
-    s6b_ui.bcc8(0x46, "enc_chk4")
+    s6b_ui.bcc8(0x46, "enc_chk7")
     s6b_ui.emit(0x6A, 0x21, 0x00, 0x01, 0x86, 0x28, 0x0C, 0x19)    # r1h = patch[0xB2]; r1l = r1h
     s6b_ui.emit(0x11, 0x09, 0xE9, 0x03, 0x08, 0xE9)                # r1l = ((r1l>>1)&3) + delta
     s6b_ui.bcc8(0x4A, "enc_odpos")
@@ -3510,8 +3511,8 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.emit(0x10, 0x09, 0xE1, 0xF9, 0x14, 0x91)                # r1l<<=1; r1h&=0xF9; r1h|=r1l
     s6b_ui.emit(0x6A, 0xA1, 0x00, 0x01, 0x86, 0x28)                # store patch[0xB2]
     s6b_ui.bcc8(0x40, "enc_tx")
-    s6b_ui.mark("enc_chk4")
-    s6b_ui.emit(0xA8, 0x04)                                        # Arp Page 4 (Arp Time Div)?
+    s6b_ui.mark("enc_chk7")
+    s6b_ui.emit(0xA8, 0x07)                                        # Arp Page 7 (Arp Time Div)?
     s6b_ui.bcc8(0x46, "enc_chk14")
     s6b_ui.emit(0x6A, 0x29, 0x00, 0x01, 0x85, 0xCB, 0xE9, 0x0F, 0x08, 0xE9)  # r1l = (patch[0x55]&0xF) + delta
     s6b_ui.bcc8(0x4A, "enc_apos")
@@ -3523,6 +3524,7 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_ui.emit(0xF9, 0x0F)                                        # clamp 15 (1 bar)
     s6b_ui.mark("enc_ast")
     s6b_ui.emit(0x6A, 0xA9, 0x00, 0x01, 0x85, 0xCB)                # store patch[0x55] (@0x185CB)
+    s6b_ui.emit(0x6A, 0xA9, 0x00, 0x01, 0xEF, 0x37)                # mirror into MenuBtn 5 P0 (@0x1EB42+38*0x1A+0x19)
     s6b_ui.emit(0x6D, 0xF2, 0x6A, 0x22, 0x00, 0x01, 0x7A, 0xB4)    # push.w r2; r2h = @0x17AB4 (save part_idx)
     s6b_ui.emit(0x18, 0x88, 0x6A, 0xA8, 0x00, 0x01, 0x7A, 0xB4)    # @0x17AB4 = 0 (Synth Part 0)
     s6b_ui.jsr24("ARP_SET_SYNC")                                   # live Arp engine divider update!
@@ -3917,7 +3919,7 @@ def apply_stage6_lfo3(rom: bytearray, stage2_syms: dict[str, int]) -> dict[str, 
     )
     assert rom[STAGE6B_MB2_CNT_ADDR] == 0x02, "Unexpected stock MenuBtn 2 (Filter) page count at 0x0D85E"
     assert rom[STAGE6B_MB3_CNT_ADDR] == 0x0E, "Unexpected stock MenuBtn 3 page count at 0x0D85F"
-    assert rom[STAGE7C_MB8_CNT_ADDR] == 0x04, "Unexpected stock MenuBtn 8 (Arp) page count at 0x0D864"
+    assert rom[STAGE7C_MB4_CNT_ADDR] == 0x07, "Unexpected stock MenuBtn 4 (Arp) page count at 0x0D860"
     assert bytes(rom[STAGE7_FT_MAX_HOOK : STAGE7_FT_MAX_HOOK + 8]) == bytes.fromhex("7860 6A21 0000 0012"), (
         "Unexpected stock opcode at Filter Type step-max site 0x073B2"
     )
@@ -4013,10 +4015,10 @@ def apply_stage6_lfo3(rom: bytearray, stage2_syms: dict[str, int]) -> dict[str, 
     rom[STAGE6_SPEED_KNOB_PTR : STAGE6_SPEED_KNOB_PTR + 4] = s6_syms["s6_lfo_knob"].to_bytes(4, "big")
     rom[STAGE6_DELAY_KNOB_PTR : STAGE6_DELAY_KNOB_PTR + 4] = s6_syms["s6_lfo_knob"].to_bytes(4, "big")
 
-    # 7. Stage 6b + v1.6.0a + v1.7.0 MenuBtn 2 (Filter P2/P3), MenuBtn 3 (LFO 3 P14/P15), MenuBtn 8 (Arp P4) + Notch/Phaser hooks
+    # 7. Stage 6b + v1.6.0a + v1.7.0 MenuBtn 2 (Filter P2/P3), MenuBtn 3 (LFO 3 P14/P15), MenuBtn 4 (Arp P7) + Notch/Phaser hooks
     rom[STAGE6B_MB2_CNT_ADDR] = 0x04
     rom[STAGE6B_MB3_CNT_ADDR] = 0x10
-    rom[STAGE7C_MB8_CNT_ADDR] = 0x05
+    rom[STAGE7C_MB4_CNT_ADDR] = 0x08
     rom[STAGE6B_MB3_ENT_HOOK : STAGE6B_MB3_ENT_HOOK + 4] = bytes([0x5A]) + s6_syms["s6b_enter_disp"].to_bytes(3, "big")
     rom[STAGE6B_MB3_ENC_HOOK : STAGE6B_MB3_ENC_HOOK + 8] = (
         bytes([0x5A]) + s6_syms["s6b_enc"].to_bytes(3, "big") + bytes([0x00, 0x00, 0x00, 0x00])
