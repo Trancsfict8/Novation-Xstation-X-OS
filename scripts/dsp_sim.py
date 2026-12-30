@@ -132,11 +132,12 @@ def generate_saw_mipmaps(
 ) -> list[list[int]]:
     """
     Generate 8 octave-spaced band-limited sawtooth mipmaps (rising polarity,
-    H1 = 1/pi = 0.3183 matching +/-0.5 naive/PolyBLEP saws) using a Flat-Top
-    (Top-20%) taper:
+    H1 = 1/pi = 0.3183, 180-deg phase-aligned with reset @ idx=128 to match
+    raw signed phase b1 in `ow9_naive_loop` across the $010000 crossover)
+    using a Flat-Top (Top-20%) taper:
       - w = 1.0 (completely flat) for u = (k-1)/nh <= 0.80
       - w = 1 - (5*(u - 0.80))^2 smooth C1 roll-off on top 20% down to 0 at nh.
-    Matches hardware `boot_gen_saw_8bands` (`X_MIP_CLEAN`).
+    Matches hardware `boot_gen_saw_8bands` (`X_MIP_CLEAN`, v1.7.2).
     """
     max_harms = [min(table_size // 2 - 1, 128 >> b) or 1 for b in range(num_bands)]
     nh_nom = [128 >> b for b in range(num_bands)]
@@ -150,8 +151,9 @@ def generate_saw_mipmaps(
             else:
                 t = min(1.0, 5.0 * (u - 0.80))
                 w = 1.0 - t * t
-            # Rising sawtooth Fourier series: -(1/pi) * sum sin(k*theta)/k (peak ~ +/-0.5)
-            amp = -(1.0 / math.pi) * (1.0 / k) * w
+            # 180-deg shifted rising sawtooth (reset @ i=128): -(-1)^k / (pi*k) * sin(k*theta)
+            sign = 1.0 if (k & 1) else -1.0
+            amp = sign * (1.0 / math.pi) * (1.0 / k) * w
             phase_off = 0.0
             for i in range(table_size):
                 theta = (2.0 * math.pi * k * i) / table_size + phase_off
@@ -186,13 +188,12 @@ JP8000_DETUNE = [
 
 
 class SupersawOsc:
-    """7-Saw JP-8000 Supersaw matching hardware `osc_w8_supersaw` (v1.3.1 SSAW7):
-      - Low-register naive-saw bypass for inc < $010000 (< 187.5 Hz @ 48 kHz)
-      - Flat-top (top-20%) tapered mipmap tables for inc >= $010000
-      - Fixed Equal JP-8000 High-Mix Law: all 7 saws @ 0.28 (0.14 naive), 0-clip peak <= 0.980
+    """7-Saw All-Naive JP-8000 Supersaw matching hardware `osc_w8_supersaw` (v1.7.2 SSAW7):
+      - All-naive 7-saw architecture across the full keyboard (zero crossover seam)
+      - Fixed Equal JP-8000 High-Mix Law: all 7 saws @ 0.14 on +/-1.0 naive, 0-clip peak <= 0.980
       - JP-8000 concave detune curve det(u) = 0.20*u + 0.80*u^8 over true u in [0.00..1.00]
       - Non-uniform quadratic phase stagger [0.00, 0.07, 0.46, 0.17, 0.20, 0.55, 0.22] cyc
-      - Gentle 1-pole fundamental HPF (alpha = 1 - base_inc/4).
+      - Gentle f0-tracking 1-pole fundamental HPF (alpha = 1 - base_inc/4).
     """
 
     def __init__(self, mipmaps: list[list[int]]):
@@ -213,22 +214,15 @@ class SupersawOsc:
         # True u in [0.00..1.00] -> JP-8000 concave detune curve: 0.20*u + 0.80*u^8
         u = max(0.0, min(1.0, q2f(detune_q23)))
         det_f = 0.20 * u + 0.80 * (u ** 8)
-        saw_g = f2q(0.28)
         naive_g = f2q(0.14)
-        use_naive = base_inc < 0x010000
-        tbl = self.mipmaps[select_mipmap_band(base_inc, len(self.mipmaps))]
         acc = 0
         for i in range(7):
             d_inc = int(round(base_inc * (1.0 + JP8000_DETUNE[i] * det_f)))
             ph = (self.phases[i] + d_inc) & 0xFFFFFF
             self.phases[i] = ph
-            if use_naive:
-                # Raw signed 24-bit phase in [-1, +1) with 0.14 gain -> matches +/-0.5 mipmap @ 0.28
-                raw_s = ph - 0x1000000 if ph >= 0x800000 else ph
-                acc += qmul(raw_s, naive_g)
-            else:
-                idx = ph >> self.shift
-                acc += qmul(tbl[idx], saw_g)
+            # Raw signed 24-bit phase in [-1, +1) with 0.14 gain (0-clip peak <= 0.980)
+            raw_s = ph - 0x1000000 if ph >= 0x800000 else ph
+            acc += qmul(raw_s, naive_g)
         raw = sat24(acc)
         # Gentle 1-pole fundamental HPF (matches hardware `osc_w8_supersaw` oss_hpf)
         alpha = max(f2q(0.85), min(f2q(0.9999), Q23_ONE - (base_inc >> 2)))
@@ -1642,6 +1636,89 @@ def run_checks(wav_dir: Path | None = None) -> None:
             f"PASS: v1.7.1 Live DSP56300Emu Gates verified "
             f"(Common=ON free-run=0x500000 vs KS=0x080000, Delay=0 blk0={o0_48:.3f}/44k={o0_44:.3f}/OS={o0_os:.3f} vs D1={o0_d1:.3f}->{o5_d1:.3f}, "
             f"Bypass G={g_low:.3f}->{g_byp:.3f}, LFO3 Dly0={l3_cut0:.3f} / Dly>0={l3_b0_cut:.3f}->{l3_mid:.3f}->{l3_full:.3f})"
+        )
+
+        # v1.7.2 Live DSP56300Emu Gates:
+        #   1) Boot-generated X_MIP_CLEAN 180-deg alignment (reset @ idx=128 matching ow9_naive_loop)
+        #   2) SSAW7 (all-naive) & Fat Saw (boot-aligned mipmap) F#3/G3 41.5 Hz +-80c pitch-mod continuity
+        e_boot = _Emu(p_words)
+        _init_emu_luts(e_boot)
+        e_boot.run_until(S["BOOT_INIT_OSC_TABLES"], set(), max_steps=1500000)
+        for band_i in range(8):
+            b_base = S["X_MIP_CLEAN"] + band_i * 256
+            max_err = max(
+                abs(s24(e_boot.X[b_base + j]) - clean_mips[band_i][j]) / Q23_ONE
+                for j in range(256)
+            )
+            assert max_err < 0.001, f"X_MIP_CLEAN band {band_i} mismatch vs 180-deg ref: {max_err:.5f}"
+        qtr_val = s24(e_boot.X[S["X_MIP_CLEAN"] + 64]) / Q23_ONE
+        assert abs(qtr_val - 0.25) < 0.005, f"X_MIP_CLEAN[64] not +0.25 (180-deg phase aligned): {qtr_val:+.4f}"
+
+        def _fft_r2(buf: list[complex]) -> list[complex]:
+            m = len(buf)
+            if m <= 1:
+                return buf
+            ev, od = _fft_r2(buf[0::2]), _fft_r2(buf[1::2])
+            out_f = [0j] * m
+            for kk in range(m // 2):
+                tw = complex(math.cos(-2.0 * math.pi * kk / m), math.sin(-2.0 * math.pi * kk / m)) * od[kk]
+                out_f[kk] = ev[kk] + tw
+                out_f[kk + m // 2] = ev[kk] - tw
+            return out_f
+
+        lfo_rate_41p5 = int(round((41.5 / 3000.0) * (1 << 24)))
+        p_lfo_80c = int(round(2.0 * (80.0 / 1200.0) * 0x080000))
+        v172_summary = []
+        for w_idx, w_lbl in ((8, "SSAW7"), (9, "FatSaw")):
+            for n_lbl, midi_n in (("F#3", 54), ("G3", 55)):
+                em_c = _Emu(p_words)
+                em_c.X[:] = e_boot.X[:]
+                em_c.Y[:] = e_boot.Y[:]
+                if w_idx == 9:
+                    em_c.X[vs0 + S["VS_FS1_PH1"]] = 0  # In-phase so H1 is full strength
+                freq_n = 440.0 * (2.0 ** ((midi_n - 69) / 12.0))
+                pitch_n = int(round((8.0 + math.log2(freq_n / 93.75)) * 0x080000))
+                em_c.X[xb0 + S["VX_FLAGS"]] = 0x000089
+                em_c.X[xb0 + S["VX_SYNC_MODE"]] = 0x000006
+                em_c.X[xb0 + S["VX_O1_WAVE"]] = 0x0400 + w_idx * 9
+                em_c.X[xb0 + S["VX_O1_PW"]] = 0x000000
+                em_c.X[xb0 + S["VX_O1_PITCH"]] = pitch_n
+                em_c.X[xb0 + S["VX_O1_P_LFO1"]] = p_lfo_80c
+                em_c.X[xb0 + S["VX_LFO1_WAVE"]] = 0x0499
+                em_c.X[xb0 + S["VX_LFO1_RATE"]] = lfo_rate_41p5
+                em_c.X[xb0 + S["VX_LFO1_DELAY"]] = 0x10C800
+                em_c.X[xb0 + S["VX_LFO1_SCALE"]] = Q23_MAX
+                em_c.X[xb0 + S["VX_MIX_O1"]] = 0x1FC000
+                em_c.X[xb0 + S["VX_VOICE_LVL"]] = Q23_MAX
+                em_c.X[xb0 + S["VX_ENV1_PEAK"]] = Q23_MAX
+                em_c.X[xb0 + S["VX_ENV1_ATK"]] = Q23_MAX
+                em_c.X[xb0 + S["VX_ENV1_SUS"]] = Q23_MAX
+                em_c.X[xb0 + S["VX_FILT_CUTOFF"]] = Q23_MAX
+                em_c.X[xb0 + S["VX_FILT_RES"]] = 0x59CB00
+                em_c.X[xb0 + S["VX_FILT_QNORM"]] = Q23_MAX
+                samps_c = []
+                for _ in range(128):
+                    em_c.run_until(S["CTRL_UPDATE_BLOCK"], set(), max_steps=60000)
+                    em_c.run_until(S["RENDER_BLOCK_8_VOICES"], set(), max_steps=120000)
+                    samps_c.extend(s24(em_c.X[S["X_OSC_BUF"] + i]) / Q23_ONE for i in range(32))
+                n_fft = 4096
+                win_c = [samps_c[i] * 0.5 * (1.0 - math.cos(2.0 * math.pi * i / n_fft)) for i in range(n_fft)]
+                sp_c = _fft_r2([complex(v, 0.0) for v in win_c])
+                def _pk_db(hz: float) -> float:
+                    k0 = max(1, int((hz - 12.0) * n_fft / FS_DEFAULT))
+                    k1 = min(n_fft // 2 - 1, int((hz + 12.0) * n_fft / FS_DEFAULT))
+                    return 20.0 * math.log10(max(abs(sp_c[k]) / (n_fft * 0.25) for k in range(k0, k1 + 1)) + 1e-12)
+                h1_db = _pk_db(freq_n)
+                sb_m2 = _pk_db(max(20.0, freq_n - 83.0))
+                sb_p2 = _pk_db(freq_n + 83.0)
+                assert h1_db > -15.5, f"{w_lbl} {n_lbl} H1 crushed: {h1_db:.1f}dB"
+                assert sb_m2 < -45.0 and sb_p2 < -45.0, (
+                    f"{w_lbl} {n_lbl} BPSK crossover sidebands regressed: -2={sb_m2:.1f}dB, +2={sb_p2:.1f}dB"
+                )
+                v172_summary.append(f"{w_lbl}/{n_lbl}:H1={h1_db:.1f}/±2={max(sb_m2, sb_p2):.1f}dB")
+        print(
+            f"PASS: v1.7.2 Live DSP56300Emu Pitch-Mod Crossover Gates verified "
+            f"(X_MIP_CLEAN[64]={qtr_val:+.4f}; {', '.join(v172_summary)})"
         )
     else:
         print("PASS: 8-Voice Stereo Pan Regression Gate verified across v=0..7 (Q23 model)")

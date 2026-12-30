@@ -121,7 +121,6 @@ ow0_end:
 ; =============================================================================
 osc_w1_tri:
         move    x:<X_P_SINE,r2
-        nop
         do      #$20,ow1_end
         clr     a
         move    x:(r0)+,a1
@@ -396,20 +395,19 @@ ow7_end:
         jmp     <ow6_done
 
 ; =============================================================================
-; Wave 8: Loop-Inverted 7-Saw Supersaw (SSAW7: DO #$07 x Pipelined DO #$10)
+; Wave 8: All-Naive 7-Saw JP-8000 Supersaw (SSAW7: DO #$07 x 4-Cyc DO #$20)
 ;   - Outer hardware DO #$07 over 7 saws (1 center + 6 JP-8000 sidebands)
-;     accumulating directly into destination X:(r3)[16] (X_OSC_BUF / X_OSC2_BUF).
+;     accumulating directly into destination X:(r3)[32] (X_OSC_BUF / X_OSC2_BUF).
 ;   - Fixed Equal JP-8000 High-Mix Law (all 7 saws always full-strength across
 ;     the entire PW/Detune sweep -> lush subtle detune, zero mid-sweep dip, and
 ;     +1.3 dB stacked unison at 0% detune with non-uniform phases!):
-;       gain = 0.28 ($23D70A) on ±0.5 mipmap / 0.14 ($11EB85) on ±1.0 naive saw
-;       -> worst-case coherent peak 7 * 0.5 * 0.28 = 0.980 < 1.0 (0-clip!).
-;   - inc < $010000 (< 187.5 Hz @ 48k): 4-cyc/sample naive-saw bypass (full 24k bite).
-;   - inc >= $010000: 6-cyc/sample pipelined DO #$0F + epilogue reading X_MIP_CLEAN.
-;   - In-place 1-pole sub-fundamental HPF directly on X:(r3)[16].
+;       gain = 0.14 ($11EB85) on ±1.0 naive saw -> peak 7 * 0.14 = 0.980 < 1.0!
+;   - Authentic all-naive JP-8000 architecture across the entire keyboard (zero
+;     crossover seam, -32 P-words, -5.21% 8-voice CPU vs mipmap path) followed
+;     by in-place f0-tracking 1-pole sub-fundamental HPF on X:(r3)[32].
 ; =============================================================================
 osc_w8_supersaw:
-        ; Pointer setup (ONCE per 16-sample block!):
+        ; Pointer setup (ONCE per 32-sample block!):
         ;   offset = v*$10 + (r6 - r5)  [0 for Osc 1, 8 for Osc 2]
         ;   r4 = Y_SS_INC_BASE + offset [7 detuned increments]
         ;   r0 = X_SS_PH_BASE  + offset [7 phases, +7 = SS*_HPF]
@@ -431,42 +429,9 @@ osc_w8_supersaw:
         rep     #$20
         move    x0,x:(r1)+
 
-        ; Low-register (< 187.5 Hz @ 48k / < 172 Hz @ 44.1k) naive-saw bypass!
-        move    x:(r6+OSC_INC),a
-        cmp     #>$010000,a
-        jlt     <oss_naive_path
-
-        ; --- Mipmap Path (inc >= $010000): Loop-Inverted DO #$07 x 6-Cyc DO #$0F ---
-        move    x:(r6+OSC_MIP),r2
-        move    #>$23d70a,x1               ; Fixed equal JP-8000 mix gain = 0.28 (±0.5 mipmap)
-        do      #$07,oss_mip_end
-        move    r3,r1
-        move    x:(r0),b        y:(r4)+,y0 ; b = PH[s], y0 = INC[s]
-        add     y0,b                       ; b = ph[0]
-        tfr     b,a
-        lsr     #$10,a
-        move    a1,n2                      ; n2 = idx[0]
-        add     y0,b                       ; b = ph[1] (AGU slot 1!)
-        nop                                ; AGU slot 2!
-        do      #$1f,oss_s_end
-        tfr     b,a     x:(r2+n2),x0       ; 1c: a = ph[k+1], x0 = tbl[idx[k]]
-        lsr     #$10,a                     ; 1c: a1 = idx[k+1]
-        move    a1,n2                      ; 1c: n2 = idx[k+1]
-        move    x:(r1),a                   ; 1c: (AGU slot 1) acc[k]
-        mac     x0,x1,a                    ; 1c: (AGU slot 2) += gain * tbl[idx[k]]
-        add     y0,b    a,x:(r1)+          ; 1c: (AGU slot 3) b = ph[k+2], store acc[k]
-oss_s_end:
-        sub     y0,b    x:(r2+n2),x0       ; 1c: b1 = ph[15], x0 = tbl[idx[15]]
-        move    b1,x:(r0)+                 ; 1c: commit ph[15] (after saw 6: r0 -> HPF!)
-        move    x:(r1),a                   ; 1c: acc[15]
-        mac     x0,x1,a                    ; 1c: += gain * tbl[idx[15]]
-        move    a,x:(r1)+                  ; 1c: store acc[15]
-oss_mip_end:
-        jmp     <oss_hpf
-
-        ; --- Low-Register Naive-Saw Bypass (inc < $010000: DO #$07 x 4-Cyc DO #$10) ---
-        ; Raw 24-bit phase b1 is a [-1, +1) rising naive saw; halve fixed equal gain
-        ; (0.14 = 0.28/2) to match ±0.5 X_MIP_CLEAN amplitude identically!
+        ; --- All-Naive 7-Saw JP-8000 Kernel (DO #$07 x 4-Cyc DO #$20) ---
+        ; Raw 24-bit phase b1 is a [-1, +1) rising naive saw; fixed equal gain
+        ; 0.14 ($11EB85) matches ±0.5 oscillator headroom cleanly (0-clip!).
 oss_naive_path:
         move    x:<X_P_11EB85,x1           ; Fixed equal JP-8000 mix gain = 0.14 (±1.0 naive)
         do      #$07,oss_nv_end
@@ -478,11 +443,11 @@ oss_naive_path:
         mac     x0,x1,a                    ; 1c: += 0.14 * naive
         move    a,x:(r1)+                  ; 1c: store acc[k]
 oss_nvin_end:
-        move    b1,x:(r0)+                 ; commit ph[15] (after saw 6: r0 -> HPF!)
+        move    b1,x:(r0)+                 ; commit ph[31] (after saw 6: r0 -> HPF!)
         nop                                ; Keep inner DO end <= LA_outer - 2!
 oss_nv_end:
 
-        ; --- Gentle 1-Pole Sub-Fundamental HPF (in-place on X:(r3)[0..15]) ---
+        ; --- Gentle 1-Pole Sub-Fundamental HPF (in-place on X:(r3)[0..31]) ---
         ; r0 ALREADY points to X_SS_PH_BASE + v*$10 + 7 (Osc 1) or + 15 (Osc 2)!
 oss_hpf:
         move    x:(r6+OSC_INC),a
@@ -991,6 +956,10 @@ bgs_flat_top:
         move    r6,r0
         move    x:<X_P_SINE,r2
         move    y:<Y_TMP8,a
+        tfr     x0,b                       ; v1.7.2: 180-deg phase align (reset @ idx=128) to match
+        btst    #$00,a1                    ; raw signed b1 in ow9_naive_loop (negate x0 on odd k!)
+        neg     b       ifcs
+        move    b,x0
         lsl     #$02,a
         move    a1,n2
         do      #$100,bgs_inner_end

@@ -766,7 +766,6 @@ vc_lfo_step:
 vls_fm_add:
         move    y:<Y_L3_FM,b
         add     y0,b
-        tst     b
         jeq     <vls_no_fm              ; 0 mod -> fast skip (0 cycles, bit-exact unity!)
         move    a,y:<Y_TMP6             ; Save base_rate
         move    r2,y:<Y_TMP1            ; Save &VY_LFOx_PH (vc_exp_lut clobbers r2)
@@ -821,7 +820,7 @@ vls_dly_ok:
         move    y:(r3),b
         and     x1,b                    ; One-Shot bit?
         jeq     <vls_no_wrap
-        move    #>$ffffff,a1
+        move    x:<X_P_FFFFFF,a1
 vls_no_wrap:
         move    a1,y:(r2)
         move    y0,y:<Y_TMP1            ; Save wrap flag
@@ -1099,7 +1098,6 @@ vc_calc_filter:
         move    x:(r1)+,a               ; +$31: VX_FILT_DRIVE
         move    y:<Y_MM_DRV,x0          ; v1.6.0b Dest 3: Filter Overdrive
         add     x0,a
-        tst     a
         clr     a ifmi
         move    a,x:(r5+VS_FILT_DRIVE)
         move    a,y:<Y_TMP1             ; drive (0..1)

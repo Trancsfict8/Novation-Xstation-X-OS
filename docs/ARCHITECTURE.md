@@ -28,7 +28,7 @@ flowchart LR
 
 ## 2. Memory Map & Resource Budget
 
-### P-RAM Layout (`3,659 / 3,660` Words — `100.0%` Used, `1` Word Free — `v1.7.1`)
+### P-RAM Layout (`3,627 / 3,660` Words — `99.1%` Used, `33` Words Free — `v1.7.2`)
 The stock H8S bootloader loads up to `3,660` 24-bit words starting at `P:$0000`. Because `M_IPRP = $000001` and only the ESAI Transmit Last Slot interrupt (`P:$003E`, `TLIE`) is enabled, both unused flash-backed IVT pockets (`P:$0002..$003D` = 60 words and `P:$0040..$00FF` = 192 words) are 100% utilized with `0` undecoded Ghidra words and `0` `lra` instructions.
 
 | Region / Module | P-Words | Address Range / Role |
@@ -38,18 +38,18 @@ The stock H8S bootloader loads up to `3,660` 24-bit words starting at `P:$0000`.
 | `src/inc/hw_init.inc` | 195 | PLL, AAR0/1, ping-pong DMA0..4 (inline DE bit), ESAI, CODEC SPI, boot Sine LUT, EQ consts, & `boot_init_zp_pool` (`21w` zero-page constant/pointer pool) |
 | `src/inc/hi08.inc` | 46 | Boot handshake (`HF3`, `Y:$0FFF`, `Y:$002C`, `Y:$002B`), `hi08_poll` |
 | `src/inc/audio_io.inc` | 192 | Minimal `audio_isr` (32-sample half toggle, ~1.5% est. silicon), ESAI TX0/1/2 + DAX, LEDs (`bclr x:<<M_PRRC`) |
-| `src/inc/voice_ctrl.inc` | 1,319 | `fs/32` control, Analog RC ADSRs (exp `AMPD`/`AMPR`/`FLTD` + `FLTS`), 32 LFOs (**true free-running global `Common=ON`**, **instant Block-0 `Delay=0`**), **Global LFO 3 (7 Dests + `OFF` + Note-On Delay)**, **3-Slot Mod Matrix (8 Src → 15 Dst incl. Cross-Mod `M2AM`/`M3AM`)**, Noise Env 2, Pan Spread + Pan LFO, Mixer Mods, CPU Guard (`lsr a` normalized `Y_CPU_LOAD_LAST`), ZDF/Phaser ctrl (w/ Bypass `VS_FILT_CUR` tracking) |
-| `src/inc/osc_engine.inc` | 867 | 17 `DO #$20` oscillator kernels, **Osc Character morphs**, intense `Waves 12..16` post-pass, loop-inverted 7-saw `SSAW7`, `DO #$02` Fat Saw, Flat-Top mipmaps |
+| `src/inc/voice_ctrl.inc` | 1,316 | `fs/32` control, Analog RC ADSRs (exp `AMPD`/`AMPR`/`FLTD` + `FLTS`), 32 LFOs (**true free-running global `Common=ON`**, **instant Block-0 `Delay=0`**), **Global LFO 3 (7 Dests + `OFF` + Note-On Delay)**, **3-Slot Mod Matrix (8 Src → 15 Dst incl. Cross-Mod `M2AM`/`M3AM`)**, Noise Env 2, Pan Spread + Pan LFO, Mixer Mods, CPU Guard (`lsr a` normalized `Y_CPU_LOAD_LAST`), ZDF/Phaser ctrl (w/ Bypass `VS_FILT_CUR` tracking) |
+| `src/inc/osc_engine.inc` | 838 | 17 `DO #$20` oscillator kernels, **Osc Character morphs**, intense `Waves 12..16` post-pass, **All-Naive loop-inverted 7-saw `SSAW7` + $f_0$-tracking HPF**, `DO #$02` Fat Saw, 180°-boot-aligned Flat-Top mipmaps |
 | `src/inc/filter_zdf.inc` | 295 | 24 dB Roland/Prophet ZDF Ladder (**`c = 0.50` exact Analog resonance bass comp**) + 12 dB Cytomic TPT SVF (incl. **Notch**) + **Per-Voice 4-Stage Phaser (`Type 4`)**, **Analog/Digital Model**, **Tube/Hard/Wrap OD**, Wide-Open LP Bypass |
 | `src/inc/voice_audio.inc` | 213 | 8-voice `DO #$20` block render, mid-voice `hi08_poll`, MSB-aligned `VS_FLAGS`, fast `a2` Hard Sync, ZDF/Phaser hook, stereo L/R amp ramp |
 | `src/inc/fx_dist.inc` | 263 | 4-Mode 2× OS (96 kHz) Stereo Distortion (`Tube`/`H-Clip`/`Rectif`/`SRR`), 3.0-smp phase-aligned `Dist Mix`, LFO 3 `Dist Drv` mod (clamped), DC Blocker |
-| **Total Span (`P:$0000..$0E4A`)** | **3,659** | **`1`w free in Main Tail (`P:$0E4B`), `0` undecoded Ghidra words, `0` `lra`** |
+| **Total Span (`P:$0000..$0E2A`)** | **3,627** | **`33`w free in Main Tail (`P:$0E2B..$0E4B`), `0` undecoded Ghidra words, `0` `lra`** |
 
 ### Internal X-RAM (`X:$0000..$2BFF` — Silicon Ceiling `X:$2BFF`)
 - `X:$0008..$0020`: Zero-page constant/pointer pool (`X_P_ONE..X_P_MIPCLN`, 21 words initialized by `boot_init_zp_pool`) + 4 promoted single-word private audio scalars (`X_LIM_GAIN`, `X_FX_DIST_WAS`, `X_VOL_PH_STEP`, `X_PAN_LFO_PH`; 0 stock H8S hits).
 - `X:$0025..$051D`: Stock H8S parameter mirror (8 voices at `X:$002E + v*$64`, incl. `VX_VEL = +$40` raw Note-On velocity; Part 1 Synth FX `X:$04E2..$051D` incl. `X_DIST_MIX = $04FE`, Global LFO 3 `X:$0500..$0508`, `X_FILT_CHAR = $0509`, `X_DIST_TYPE = $050C`, **3-Slot Mod Matrix `X_MM_ANY = $050D` + `X_MM_SLOTS = $050E..$0516`**, `X_PAN_SPREAD = $0519`, and Pan Mod LFO `X:$051A..$051D`).
 - `X:$1000..$13FF`: Boot-generated 1,024-word Sine LUT (`±0.5` Q23).
-- `X:$1400..$1BFF`: Boot-generated 8-band × 256-sample Flat-Top Clean Saw mipmap (`X_MIP_CLEAN`), shared by Supersaw and Virus Fat Saw.
+- `X:$1400..$1BFF`: Boot-generated 8-band × 256-sample 180°-phase-aligned Flat-Top Clean Saw mipmap (`X_MIP_CLEAN`, reset @ `idx = 128` matching naive signed phase `b1`), used by Virus Fat Saw.
 - `X:$1C00..$1C7F`: 32-sample block scratch (`X_OSC_BUF`, `X_OSC2_BUF`, `X_SYNC_TM`, `X_PH_BUF`).
 - `X:$2000..$21FF`: Per-voice hot audio state (`8 voices × $40` words: 3 unified 8-word osc blocks, amp/pan ramps, Virus FatSaw phases `+$20..+$25`, Mod Matrix persistent slots `VS_MM_REL/LFO1R/LFO2R/LFOA/DEC/FLTD/FLTS` `+$26..+$2C`, `1w`/voice free `+$2D`, ZDF/Phaser states `VS_FILT_S1..S4` & `VS_FILT_DEN`, LFO S&H latches).
 - `X:$2200..$2207`: Boot-initialized 3-Band TPT EQ constants (`$2200..$2204`), `X_LFO3_SH` (`$2205`), and permanently-zero `X_MM_ZERO` anchor (`$2206..$2207`).
@@ -98,8 +98,8 @@ All 17 waveforms (`0..16`) execute as branchless `DO #$20` block kernels via an 
   - `2` **Saw:** PolyBLEP Clean Digisaw (5-cycle `1/inc` via `Y:$0800`) with **Parabolic Bend** morph (`H1` boost `+1.19 dB`, zero clipping).
   - `3` **PWM:** Dual-edge PolyBLEP Variable Pulse Width (`5%..95%`).
 - **Colored Noise (`4..7`):** 24-bit Galois LFSR (`$E10000`) with White / HP / BP / HBP modes, expanded ~5.5-octave cutoff sweep, and front-panel Osc Mod Env Depth (`VX_Ox_P_ENV2`) cutoff modulation (`Waves 5..7`).
-- **JP-8000 7-Saw Supersaw (`8`, `SSAW7`, Osc 1 & 2):** Loop-inverted nested `DO #$07` over pipelined 6-cycle `DO #$1F` mipmap inner loop and 4-cycle `DO #$20` `< 187.5 Hz` naive-saw bypass (`X_SS_PH_BASE = $2210..$228F`), restoring all 7 asymmetric JP-8000 detune ratios, concave detune curve (`0.20*u + 0.80*u^8`), fixed equal high-mix law, non-uniform quadratic phase stagger (`+1.34 dB` stacked unison), and in-place fundamental HPF.
-- **Virus TI-Style Fat Saw (`9`), West-Coast Wavefolder (`10`), Thru-Zero Linear FM (`11`), & 5 Intense Morphing Spectral Wavetables (`12..16`: `WT:SYNC`, `WT:GROWL`, `WT:METAL`, `WT:MONST`, `WT:ACID`):** Flat-Top (Top-20%) 8-band mipmaps with `< 187.5 Hz` naive bypass (`< 0.18 dB` crossover seam) + harmonic post-pass, sub-sample Hard Sync (`Osc 2 → Osc 1`), Ring Mod (`Osc 1 × Osc 2`), `Osc 2 → Osc 3` TZFM, and stock-matched Start Phase reset.
+- **JP-8000 7-Saw Supersaw (`8`, `SSAW7`, Osc 1 & 2):** All-naive loop-inverted nested `DO #$07` over 4-cycle `DO #$20` raw-phase saws (`X_SS_PH_BASE = $2210..$228F`) + in-place $f_0$-tracking fundamental HPF — authentic JP-8000 architecture with zero crossover seam across the entire keyboard, restoring all 7 asymmetric detune ratios, concave detune curve (`0.20*u + 0.80*u^8`), fixed equal high-mix law, and non-uniform quadratic phase stagger (`+1.34 dB` stacked unison).
+- **Virus TI-Style Fat Saw (`9`), West-Coast Wavefolder (`10`), Thru-Zero Linear FM (`11`), & 5 Intense Morphing Spectral Wavetables (`12..16`: `WT:SYNC`, `WT:GROWL`, `WT:METAL`, `WT:MONST`, `WT:ACID`):** 180°-boot-aligned Flat-Top (Top-20%) 8-band mipmaps (odd-`k` harmonic negation in `boot_gen_saw_8bands`, reset @ `idx = 128` matching raw signed `b1` across `$010000` with 0 runtime cycles and zero BPSK phase inversion under pitch modulation) + `< 187.5 Hz` naive bypass + harmonic post-pass, sub-sample Hard Sync (`Osc 2 → Osc 1`), Ring Mod (`Osc 1 × Osc 2`), `Osc 2 → Osc 3` TZFM, and stock-matched Start Phase reset.
 
 ---
 

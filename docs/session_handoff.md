@@ -1,30 +1,37 @@
-# Session Handoff — Novation X-Station X-OS `v1.7.1` (Hardware-Verified & Released)
+# Session Handoff — Novation X-Station X-OS `v1.7.2` (Pending Hardware Verification on `dev`)
 
-**Date:** 2026-12-29 | **Active Branch:** `dev` (in sync with `main` @ tag `v1.7.1` & `x-os` `main`)  
-**Latest Hardware-Verified Release:** **`v1.7.1`** (`dist/xstation_xos_v1.7.1.syx`, Grand Checksum **`0x039A7E5AE`**, SysEx Tag **`00 0f 01 00 00`** → flash screen **`RCVE 1.7.01`**, Global **`XStation XOS` / `1.7.1`**, Boot Logo **`X-OS 1.7.1`**, `.syx` SHA-256 `d697391592d84d7e4b2ca04923cacccbd8b3b679c23710f944980dee26da80c7`).
+**Date:** 2026-12-30 | **Active Branch:** `dev` (ahead of `main` @ `v1.7.1`)  
+**Candidate Build (`dev`, unverified on hardware):** **`v1.7.2`** (`dist/xstation_xos_v1.7.2.syx`, Grand Checksum **`0x0399B5319`**, SysEx Tag **`00 0f 02 00 00`** → flash screen **`RCVE 1.7.02`**, Global **`XStation XOS` / `1.7.2`**, Boot Logo **`X-OS 1.7.2`**, `.syx` SHA-256 `8e7c5df97325767e2b4f2af4046fc0c9ce6e9115d779bf735594bc258a90da57`).  
+**Last Hardware-Verified Release (`main` & `x-os`):** **`v1.7.1`** (`dist/xstation_xos_v1.7.1.syx`, Grand Checksum **`0x039A7E5AE`**, SHA-256 `d697391592d84d7e4b2ca04923cacccbd8b3b679c23710f944980dee26da80c7`).
 
 ---
 
-## 1. Resource & Performance Snapshot (`v1.7.1`)
-- **DSP56367 P-RAM:** **`3,659 / 3,660` P-words (`100.0%`, `1`w Main Tail free)** — `0` undecoded Ghidra DSP instructions, `0` `lra` instructions. IVT1 = `60/60`w, IVT2 = `192/192`w.
+## 1. Resource & Performance Snapshot (`v1.7.2`)
+- **DSP56367 P-RAM:** **`3,627 / 3,660` P-words (`99.1%`, `33`w Main Tail free)** — `-32`w reclaimed vs `v1.7.1`; `0` undecoded Ghidra DSP words, `0` `lra` instructions. IVT1 = `60/60`w, IVT2 = `192/192`w.
 - **DSP56300Emu 8-Voice Cycles (32-sample block, 48 kHz budget `72,534` cyc):**
-  - `0` active Mod Matrix + 24 dB Ladder: `9,580` ctrl + `43,434` render = `53,014` (**`73.1%`**)
-  - `3` active Mod Matrix + 24 dB Ladder: `10,004` ctrl + `43,434` render = `53,438` (**`73.7%`**)
-  - `3` active Mod Matrix + 4-Stage Phaser: `9,636` ctrl + `36,306` render = `45,942` (**`63.3%`**)
-- **H8S/2320 Caves & Custom SRAM:** **`377 B`** verified free cave reserve (**`179 B < 0x10000`** + **`198 B >= 0x10000`**), **`6 B`** internal RAM (`0xFFF408..0xFFF40D`), `CGRAM 0x07` free, `26` safe in-place LCD overrides, permanent Bootloader Guardrail (`0x00000..0x03FFF`) **PASS**. Full registry in [`docs/CAVES.md`](CAVES.md).
+  - `0-MM` + 24 dB Ladder (1× Saw): `9,237` ctrl + `43,450` render = `52,687` (**`72.64%`**)
+  - `3-MM` + 24 dB Ladder (1× Saw): `9,677` ctrl + `43,450` render = `53,127` (**`73.24%`**)
+  - `3-MM` + 4-Stage Phaser (1× Saw): `9,309` ctrl + `36,322` render = `45,631` (**`62.91%`**)
+  - `0-MM` + 24 dB Ladder (1× `SSAW7` `G4`): `9,853` ctrl + `42,250` render = `52,103` (**`71.83%`**, `-3,840` cyc / `-5.30%` vs `v1.7.1` `77.13%`)
+  - `3-MM` + 24 dB Ladder (1× `SSAW7` `G4`): `10,293` ctrl + `42,250` render = `52,543` (**`72.44%`**)
+  - `0-MM` + 24 dB Ladder (2× `SSAW7` `G4`): `11,749` ctrl + `52,802` render = `64,551` (**`88.99%`**)
+  - `3-MM` + 24 dB Ladder (2× `SSAW7` `G4`): `12,189` ctrl + `52,802` render = `64,991` (**`89.60%`**)
+  - `3-MM` + 4-Stage Phaser (1× `SSAW7` `G4`): `9,925` ctrl + `35,122` render = `45,047` (**`62.10%`**)
+- **H8S/2320 Caves & Custom SRAM:** 100% unchanged from hardware-verified `v1.7.1` (only 3 version bytes differ outside `0x0E00C..0x10AF6`: `0x001B9`, `0x03518`, `0x10C65`); **`377 B`** free cave reserve (`179 B < 0x10000` + `198 B >= 0x10000`), **`6 B`** internal RAM (`0xFFF408..0xFFF40D`), `CGRAM 0x07` free, `26` LCD overrides, Bootloader Guardrail (`0x00000..0x03FFF`) **PASS**.
 
 ---
 
-## 2. Shipped Highlights in `v1.7.1`
-- **32-Sample Block Engine & Zero-Feature-Cut Compaction:** 25-word zero-page `X:$08..$20` pool, 16 → 32 sample block lift (`0.67 ms` @ 48 kHz, cutting 8-voice 3-MM + 24 dB Ladder CPU `86.9% → 73.7%`), raised `vc_cpu_guard` (`$5C00` ~81% / `$6500` ~89%) + synced H8S Lightning Bolt, H8S `Osc 1/2/3 Pitch`/`PitchMod` dedup (`+235 B` net H8S reserve gain vs `v1.6.3`).
-- **Analog 24 dB Resonance Bass Comp (`c = 0.50`) & Bypass Cutoff Tracking:** Exact `u = x_in - k*(y4 - 0.5*x_in)` feedback comp (`+8.56 dB` low-end retained) + continuous `VS_FILT_CUR` tracking during Wide-Open LP Bypass (`OPEN`).
-- **Per-Voice 4-Stage Phaser (`Type 4`, `"PHASER   "`):** Dual-notch per-voice phaser (`-43 dB` notches, `0..0.85` feedback, `63.3%` 8-voice CPU) + procedural 2-notch 10×8 LCD glyph.
-- **Mod Matrix Destinations `11..14` + `>` 5-Char Layout:** `FLTDC`, `FLTSU`, and sequential Cross-Mod `M2AMT`/`M3AMT` (`M1 → M2AM → M2 → M3AM → M3`).
-- **Arp Time Division (`MenuBtn 4` P7) & Osc Semitone `-24..+24`:** All 16 stock Arp Clock Divisions (`patch[0x55]`) + widened Osc 1/2/3 Semitone (`CC 40/48/56`, `64 = 0` legacy center, Pot & Encoder).
-- **LFO Engine Upgrades & LFO 3 Delay (`MenuBtn 3` P16):** True free-running global `Common = ON` LFO 1/2 (`Y:$0538..$0539`), instant Block-0 output at `Delay = 0`, and **LFO 3 Delay** (`0..127`, every Note-On reset, `patch[0x59]`, stock exp curve).
+## 2. Changes in `v1.7.2` (on `dev`, Pending Hardware Verification)
+- **Root Cause Fixed:** `X_MIP_CLEAN` had its saw reset at `idx = 0` while raw signed naive phase `b1` wrapped at `idx = 128` — an exact **180° phase inversion** across the `$010000` (`187.5 Hz` @ 48 kHz / `172.3 Hz` @ 44.1 kHz, `F#3`/`G3`) crossover that caused chaotic BPSK odd-harmonic sideband explosion under pitch modulation (LFO / Entropy / Vibrato).
+- **All-Naive `SSAW7` (`Wave 8`, `-32w` DSP, `-5.30%` 8-voice CPU):** Removed `osc_w8_supersaw`'s `$010000` branch & mipmap loop in `src/inc/osc_engine.inc`; all pitches route through `oss_naive_path` + $f_0$-tracking `oss_hpf` (authentic JP-8000 architecture, zero crossover seam).
+- **Zero-Cycle Boot-Aligned `X_MIP_CLEAN` for `Fat Saw` (`Wave 9`, `+4w` DSP, `0` runtime cycles):** Negated odd-`k` harmonic weights in `boot_gen_saw_8bands` (`bgs_flat_top`), shifting `X_MIP_CLEAN` by 180° (reset @ `idx = 128`) to match `ow9_naive_loop` seamlessly.
+- **4 Bit-Exact Main Tail Compactions (`-4w` DSP):** `X_P_FFFFFF` zero-page load (`voice_ctrl.inc`), redundant `tst b` / `tst a` removals (`voice_ctrl.inc`), and redundant `nop` removal before `do #$20` (`osc_engine.inc`).
+- **Verification Gates (`ALL PASS`):** `test_asm56367.py`, `dsp_sim.py --check` (incl. live `DSP56300Emu` `F#3`/`G3` `41.5 Hz ±80c` pitch-mod crossover gates: `±2·f_mod` sidebands `-49.7` to `-54.3 dB`, `>35 dB` below fundamental), `build_and_pack.py --verify-ghidra` (`0` undecoded / `0` `lra` / bootloader PASS), `xos_patcher.py --self-test` (byte-identical `.syx`).
 
 ---
 
-## 3. Clean Baseline for Next Session
-- Working tree is clean on `dev`, aligned with `main` (`v1.7.1`) and public `x-os` (`main` + `v1.7.1` GitHub Release).
-- Headroom for future `v1.7.2+` / `v1.8.0` work: **`1`w DSP P-RAM** (requires DSP compaction before adding new DSP features), **`377 B` H8S ROM caves** (`179 B < 0x10000` + `198 B >= 0x10000`), **`CGRAM 0x07`**, and **2,416w X-RAM / 2,268w Y-RAM**.
+## 3. Pending Hardware Verification Checklist (`v1.7.2`)
+1. Flash `dist/xstation_xos_v1.7.2.syx` (verify `RCVE 1.7.02`, boot `X-OS 1.7.2`, Global `1.7.2`).
+2. Test **`SSAW7` (Wave 8)** and **`Fat Saw` (Wave 9)** across **`F#3` / `G3` / `G#3`** with heavy pitch LFO, Entropy, and pitch-bend sweeps across `172–196 Hz` — confirm zero chaotic buzz/crackling and smooth pitch glide.
+3. Verify 8-voice `SSAW7` + 24 dB Ladder CPU bar improvement and dual `SSAW7` chords.
+4. Once hardware-verified: update `CHANGELOG.md`, merge `dev` → `main`, tag `v1.7.2`, and publish to `x-os`.
