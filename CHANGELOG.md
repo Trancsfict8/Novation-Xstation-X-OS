@@ -5,6 +5,25 @@ Per [`docs/RULES.md`](docs/RULES.md), `CHANGELOG.md` is updated **only on hardwa
 
 ---
 
+## [1.7.2] — 2026-12-30 (Hardware-Verified)
+
+Oscillator crossover phase-alignment bugfix, All-Naive `SSAW7` architecture upgrade, and bit-exact DSP P-RAM compaction release.  
+**Build footprint:** `3,627 / 3,660` P-words (`99.1%`, **`33`w Main Tail free** — **`+32`w reclaimed** vs `v1.7.1`, `0` undecoded Ghidra DSP words, `0` `lra` instructions), **26** safe in-place LCD overrides, **`377 B`** remaining H8S cave reserve (`179 B < 0x10000` + `198 B >= 0x10000`, `0` H8S code diffs vs `v1.7.1`, [`docs/CAVES.md`](docs/CAVES.md)), `CGRAM 0x07` free, permanent Bootloader Guardrail (`0x00000..0x03FFF`) **PASS**, SysEx flash tag `RCVE 1.7.02` (`00 0f 02 00 00`), Global screen `XStation XOS` / `1.7.2`, Grand Checksum `0x0399B5319`.
+
+### Fixed
+- **Zero-Cycle Boot-Aligned `X_MIP_CLEAN` for `Fat Saw` (Wave 9 — `+4`w DSP, `0` Runtime Cycles, `src/inc/osc_engine.inc`):**
+  - Fixed a deterministic 180° phase inversion across the `$010000` (`187.5 Hz` @ 48 kHz / `172.3 Hz` @ 44.1 kHz, `F#3`/`G3`) naive-to-mipmap crossover between `X_MIP_CLEAN` (saw reset at `idx = 0`) and `ow9_naive_loop` raw signed phase `b1` (wrap at `idx = 128`) that caused chaotic BPSK odd-harmonic sideband buzzing under pitch LFO, LFO 3 `Entropy`, or pitch-bend modulation.
+  - Negated odd-`k` harmonic weights at boot inside `boot_gen_saw_8bands` (`bgs_flat_top`), shifting all 8 Flat-Top mipmap bands by 180° (reset @ `idx = 128`) at zero runtime cost and suppressing spurious `±2·f_mod` crossover sidebands by **`~39–43 dB`** below the fundamental (`DSP56300Emu` verified across `41.5 Hz ±80c` modulation on `F#3`/`G3`).
+
+### Changed
+- **All-Naive `SSAW7` (Wave 8 — `-32`w DSP, `-5.30%` 8-Voice CPU, `src/inc/osc_engine.inc`):**
+  - Removed `osc_w8_supersaw`'s `$010000` naive-to-mipmap branch and mipmap inner loop, routing all pitches cleanly through the 4-cycle `oss_naive_path` + $f_0$-tracking `oss_hpf` for authentic JP-8000 upper-register shimmer and zero crossover seam across the entire keyboard.
+  - Reduced 8-voice `1× SSAW7` (`G4`) + 24 dB Ladder CPU from **`77.13%` → `71.83%`** (`52,103 / 72,534` cyc, `-3,840` cyc / `-5.30%`), bringing 8-voice `2× SSAW7` + 24 dB Ladder to **`88.99%`** (`89.60%` with 3-slot Mod Matrix) and `1× SSAW7` + 4-Stage Phaser + 3-MM to **`62.10%`**.
+- **4 Bit-Exact Main Tail Compactions (`-4`w DSP, `src/inc/voice_ctrl.inc`, `src/inc/osc_engine.inc`):**
+  - Reclaimed 4 additional P-words via zero-page `X_P_FFFFFF` load (`voice_ctrl.inc`), removal of redundant `tst b` / `tst a` flag checks (`voice_ctrl.inc`), and removal of a redundant `nop` ahead of `do #$20` (`osc_engine.inc`), restoring total DSP P-RAM headroom to **`33`w free** (`3,627 / 3,660`w).
+
+---
+
 ## [1.7.1] — 2026-12-29 (Hardware-Verified)
 
 Major engine architecture, filter, modulation, and workflow milestone consolidating all hardware-verified upgrades since `v1.6.3` (internal `dev` stages `v1.7.0`–`v1.7.1`): **32-Sample DMA Block Lift & Zero-Feature-Cut DSP Compaction**, **Analog 24 dB Resonance Bass Compensation (`c = 0.50`)**, **Per-Voice 4-Stage Phaser (`Type 4`)**, **Mod Matrix Destinations `11..14` + Cross-Mod + `>` 5-Char Layout**, **Arp Time Division (`MenuBtn 4` P7)**, **Osc 1/2/3 Semitone `-24..+24`**, **True Free-Running `Common = ON` LFO 1/2**, **Instant Block-0 `Delay = 0` LFO Output**, **Wide-Open LP Bypass Cutoff Tracking**, and **LFO 3 Delay (`MenuBtn 3` P16)**.  
