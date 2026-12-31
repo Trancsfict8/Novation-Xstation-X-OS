@@ -5,6 +5,26 @@ Per [`docs/RULES.md`](docs/RULES.md), `CHANGELOG.md` is updated **only on hardwa
 
 ---
 
+## [1.7.3] — 2026-12-31 (Hardware-Verified)
+
+12-voice DSP-side Ghost Release polyphony expansion (`8` H8S + `4` DSP ghost release slots, `0 B` H8S ROM) funded by a zero-feature-cut DSP56367 compaction & CPU speedup pass.  
+**Build footprint:** `3,653 / 3,660` P-words (`99.8%`, **`11`w total free**: `7`w Main Tail + `2`w IVT2 + `2`w IVT1; `0` undecoded Ghidra DSP words, `0` `lra` instructions), **26** safe in-place LCD overrides, **`377 B`** remaining H8S cave reserve (`179 B < 0x10000` + `198 B >= 0x10000`, `0` H8S code diffs vs `v1.7.2`, [`docs/CAVES.md`](docs/CAVES.md)), `CGRAM 0x07` free, permanent Bootloader Guardrail (`0x00000..0x03FFF`) **PASS**, SysEx flash tag `RCVE 1.7.03` (`00 0f 03 00 00`), Global screen `XStation XOS` / `1.7.3`, Grand Checksum `0x039BE6CAF`.
+
+### Added
+- **12-Voice DSP-Side Ghost Release Polyphony (`8 + 4` Voices, `0 B` H8S ROM, `src/inc/voice_ctrl.inc`, `src/inc/voice_audio.inc`, `src/inc/fx_eq.inc`, `src/inc/osc_engine.inc`, `src/inc/defs.inc`):**
+  - Transparently intercepts polyphonic voice steals (`v = 0..7`) when `VX_FLAGS` bit 7 (`TRIG`) fires while `VY_ENV1_LVL >= $010000` (-42 dBFS) and hands off the stolen note's live state into a free (or quietest) DSP-only release slot (`g = 8..11`) without touching the H8S 8-voice allocator or HI08 readback map (`Y:$0077..$011E`).
+  - **Exact Pitch, Phase & Filter Continuity + Clickless Block-0 Reset:** Maintains a 24-word per-voice `X_OLD_PITCH[8×3]` shadow (compensating for H8S overwriting `VX_*` before setting `TRIG`), copies `VX_*` (`$64`w into `X_GHOST_VX` @ `X:$2400..$258F`), `X_VSTATE` (`$40`w), `X_SS_PH_BASE` (`$10`w), `Y_VSTATE` (`$15`w into contiguous `Y:$011F..$0172` with `VY_GATE_FLAGS = 0` permanently in Release), and `Y_FILT_BASE_SM` via shared IVT2 helpers (`vgh_copy_x`/`vgh_copy_y`), patches the 6 note-specific `VX_*` fields (`VX_FLAGS=0`, `O1..3_PITCH`, `FILT_CUTOFF`, `PORTA_TGT`), and zero-resets voice `v` (`VY_ENV1/2_LVL`, `VS_AMP_CUR/R_CUR`, `VS_FILT_S1..S4/DEN`) so the ghost tail and newly triggered note never double-sum amplitude on block 0.
+  - **Clean Mode Guards & Unison-4 Support:** Filters out 100% of **Mono Legato** slides (`ATK1 = 0`), suppresses ghost spawning in 1-voice **Mono Retrig** (`v == 0` while `v = 1..7` idle), guards `Y_GLFO_VBASE` to `v < 8` so `Common = ON` LFO 1/2 track live patch rates, and captures all 4 detuned voices on **Unison-4** chord steals.
+  - **`~78%` (`$5800`) Spawn Gate & Ghost-First `vc_cpu_guard`:** Suppresses new ghost spawning at `>= 78%` load and sheds the quietest active **ghost** slot (`v = 8..11`) first (`-50%/blk`) before `vc_cpu_guard` ever touches H8S-owned voices (`0..7`) above Tier 1 (`81%`) / Tier 2 (`89%`). Full 12-voice bloom runs at `73.29%` (`1× Saw + 12 dB SVF`) and `90.53%` (`1× SSAW7 + 4-Stage Phaser`), while heavy `SSAW7 + 24 dB Ladder` smoothly expands to 9–10 voices (`84.70%` at 10v) with zero overruns.
+
+### Changed
+- **Zero-Feature-Cut DSP56367 Compaction & CPU Speedup (`+161`w Reclaimed, `-4.9%` to `-6.6%` CPU Faster, 100% Bit-Exact Parity, all `src/` modules):**
+  - Applied 132 strictly legal non-overlapping parallel ALU+Move folds across `voice_ctrl.inc`, `osc_engine.inc`, `filter_zdf.inc` (`-2,816` cyc/block on 24 dB Ladder, `-1,024` cyc on 4-Stage Phaser), `fx_eq.inc` (`-576` cyc on active EQ, freeing 12w in IVT2), `fx_dist.inc`, `audio_io.inc`, `voice_audio.inc`, `main.asm`, and `hw_init.inc`.
+  - Removed 18 redundant `nop`/`tst` instructions (zero-stall `normf`, `do`/`jsr`-hidden AGU latencies, reordered AGU loads, 3rd `hi08_read` `nop`, and redundant `tst a` after `lsr #n,a`), aligned L/R distortion modulo rings contiguously (`$1300..$131D`, `r5`-derived pointers), compacted `X_DIST_TYPE` to short-immediate compares, and promoted DSP-internal `Y_TMR_PREV` to free zero-page `Y:$002D`.
+  - Cut 8-voice `1× SSAW7 + 24 dB Ladder` core load from **`72.89%` → `67.95%`** (`49,286 / 72,534` cyc), `1× Saw + 24 dB Ladder` from **`73.81%` → `67.86%`**, and `2× SSAW7 + 24 dB Ladder` from **`90.03%` → `84.92%`**, verified 100% bit-exact across 36/36 `DSP56300Emu` audio/FX/TX1 hashes and 5/5 boot LUTs.
+
+---
+
 ## [1.7.2] — 2026-12-30 (Hardware-Verified)
 
 Oscillator crossover phase-alignment bugfix, All-Naive `SSAW7` architecture upgrade, and bit-exact DSP P-RAM compaction release.  
