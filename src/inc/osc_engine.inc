@@ -102,12 +102,10 @@ osc_w0_sine:
         sub     b,a
         move    a,x0
         mac     x0,y0,b                 ; b = pure linear-interp sine s in ±0.5
-        move    b,x0
-        tfr     b,a
+        tfr     b,a       b,x0          ; a = x0 = s
         move    y:<Y_TMP8,y0            ; y0 = |pw|
         mac     x0,y0,a                 ; s * (1 + |pw|)
-        mac     x0,y0,a                 ; s * (1 + 2*|pw|) in ±1.40 (bit-exact s @ pw=0!)
-        move    #<$40,x1                ; Restore +0.5 fold threshold (1w)
+        mac     x0,y0,a   #<$40,x1      ; s * (1 + 2*|pw|) | restore +0.5 fold rail
         jsr     <owf_fold_1             ; Smooth crest/trough fold into ±0.5 (LA - 3!)
         nop                             ; Keep jsr <= LA - 3 (DSP56367 DO-loop rule!)
         nop                             ; LA - 1
@@ -132,19 +130,15 @@ osc_w1_tri:
         move    x:(r2+n2),x0            ; sin(ph) in ±0.5 Q23
         mpy     x0,y1,a                 ; sin * pw
         asr     a                       ; max ±0.225 (strictly monotonic!)
-        move    a1,x0
-        clr     a
+        clr     a         a1,x0
         move    x1,a1
         add     x0,a                    ; ph_w = (ph + warp) mod 2^24
         move    a1,a                    ; Sign-extend [-1..+1)
         abs     a                       ; |signed_ph_w| in [0..+$7FFFFF]
         move    a,x0
         sub     #>$400000,a             ; Raw triangle in [-0.5, +0.5]
-        move    a,y0                    ; y0 = raw triangle
-
-        clr     a
-        move    x0,a1
-        clr     b
+        clr     a         a,y0          ; clear a | y0 = raw triangle
+        clr     b         x0,a1         ; clear b | a = 00:x0:000000
         move    x:(r6+OSC_INC),b1
         cmp     b,a
         jlt     <ow1_bot
@@ -176,7 +170,6 @@ osc_blamp_res:
         move    x:(r6+OSC_CLB),x1
         move    x:(r6+OSC_INV),x0
         normf   x1,a
-        nop
         move    a,x1
         mpy     x1,x0,a
         asl     #$02,a,a                ; t = dist/inc in [0, 1)
@@ -231,13 +224,10 @@ osc_w3_pulse:
         move    b1,y:<Y_TMP8            ; Hoisted once for all 16 samples!
         do      #$20,ow3_end
         move    x:(r0)+,x1              ; phase_u24
-        move    x1,y:<Y_TMP7
-        clr     a
-        move    x1,a1
-        clr     b
+        clr     a         x1,y:<Y_TMP7
+        clr     b         x1,a1
         move    y:<Y_TMP8,b1            ; pw_u24
-        cmp     b,a
-        move    #<$40,y0                ; +0.5
+        cmp     b,a       #<$40,y0      ; +0.5
         jlt     <ow3_naive_ok
         move    #<$c0,y0                ; -0.5
 ow3_naive_ok:
@@ -246,11 +236,8 @@ ow3_naive_ok:
         jsr     <osc_polyblep           ; Rising edge at phase = 0
         move    y:<Y_TMP9,a
         add     b,a
-        move    a,y:<Y_TMP9
-
-        clr     a
-        move    y:<Y_TMP7,a1            ; phase_u24
-        clr     b
+        clr     a         a,y:<Y_TMP9
+        clr     b         y:<Y_TMP7,a1  ; phase_u24
         move    y:<Y_TMP8,b1            ; pw_u24
         sub     b,a                     ; (phase_u24 - pw_u24) mod 2^24
         jsr     <osc_polyblep           ; Falling edge at phase = pw_u24
@@ -267,16 +254,13 @@ ow3_end:
 ; Preserves: r0, r3, r5, r6, y1
 ; -----------------------------------------------------------------------------
 osc_polyblep:
-        move    a1,x0
-        clr     a
-        move    x0,a1
-        clr     b
+        clr     a         a1,x0
+        clr     b         x0,a1
         move    x:(r6+OSC_INC),b1
         cmp     b,a
         jlt     <opb_after_wrap
         neg     a
-        move    a1,x0
-        clr     a
+        clr     a         a1,x0
         move    x0,a1
         cmp     b,a
         jge     <opb_zero
@@ -293,7 +277,6 @@ opb_eval_poly:
         move    x:(r6+OSC_CLB),x1
         move    x:(r6+OSC_INV),x0
         normf   x1,a
-        nop
         move    a,y0
         mpy     y0,x0,a
         asl     #$02,a,a                ; t = phase / inc in [0.0, 1.0)
@@ -342,8 +325,7 @@ ow5_end:
 osc_w6_bp:
         jsr     <ow_noise_pre
         add     #>$420000,b             ; c in [0.066..0.966]
-        move    b,y0                    ; y0 = c_lp
-        asr     b
+        asr     b         b,y0          ; c/2 | y0 = c_lp
         move    b,y1                    ; y1 = c_hp = c / 2
         move    x:(r5+VS_NOISE_Z1),b    ; z1 (LP)
         move    x:(r5+VS_NOISE_Z2),x1   ; Save z2 in Y_TMP8
@@ -382,8 +364,7 @@ osc_w7_hbp:
         move    x:(r3),a
         sub     b,a                     ; y1 = x - z1
         move    a,x0
-        mac     x0,y0,b                 ; z1 += c * y1
-        move    y:<Y_TMP8,x1
+        mac     x0,y0,b   y:<Y_TMP8,x1  ; z1 += c * y1 | load z2
         move    x0,a
         sub     x1,a                    ; y2 = y1 - z2
         move    a,x0
@@ -413,8 +394,7 @@ osc_w8_supersaw:
         ;   r0 = X_SS_PH_BASE  + offset [7 phases, +7 = SS*_HPF]
         move    r6,b
         move    r5,x0
-        sub     x0,b                    ; b1 = 0 (Osc 1) or 8 (Osc 2)
-        move    y:<Y_TMP4,a             ; Voice index v (0..7)
+        sub     x0,b      y:<Y_TMP4,a   ; b1 = 0 (Osc 1) or 8 (Osc 2) | voice v (0..7)
         lsl     #$04,a
         add     b,a
         tfr     a,b
@@ -492,8 +472,7 @@ osc_w9_fatsaw:
         add     #$30,a                     ; [$000036..$0000A9] (~0.15..0.48 Hz @ 48k)
         clr     b
         move    x:(r6+OSC_INC),b1          ; b = inc_a
-        move    b1,y:<Y_TMP9               ; Y_TMP9 = inc_a (pass 0)
-        add     b,a
+        add     b,a       b1,y:<Y_TMP9  ; inc_b | save inc_a (pass 0)
         move    a1,y:<Y_TMP8               ; Y_TMP8 = inc_b (pass 1)
 
         ; Clear 32-sample accumulator Y_SS_ACC[0..31]
@@ -530,8 +509,7 @@ osc_w9_fatsaw:
         move    a,x1
         move    x0,a
         mac     x1,y0,a                    ; Linear-interp saw (±0.5)
-        asr     a                          ; 0.5 weight (±0.25)
-        move    y:(r1),x0
+        asr     a         y:(r1),x0        ; 0.5 weight (±0.25) | load acc
         add     x0,a
         move    a,y:(r1)+
 ow9_mip_end:
@@ -581,12 +559,12 @@ ow9_tilt_end:
 ; Wave 10: West-Coast Wavefolder (DO #16, hoisted drive + unrolled 3-fold!)
 ; =============================================================================
 osc_w10_wavefold:
+        move    #<$40,x1                   ; +0.5 (hoisted before add x1,b!)
         move    y1,b
         asr     b
-        add     #>$400000,b                ; drive_u in [0.05..0.95] (ONCE per block!)
+        add     x1,b                       ; drive_u in [0.05..0.95] (ONCE per block!)
         move    b,y:<Y_TMP8
         move    x:<X_P_SINE,r2
-        move    #<$40,x1                   ; +0.5
         move    #<$c0,y1                   ; -0.5
 
         do      #$20,ow10_end
@@ -611,8 +589,7 @@ osc_w10_wavefold:
         jsr     <fz_sat
         move    a,x0
         move    #>$5c28f5,y0               ; 0.72 Q23
-        mpy     x0,y0,a
-        move    #<$40,x1                   ; Restore +0.5 fold threshold (clobbered by fz_sat)
+        mpy     x0,y0,a   #<$40,x1         ; 0.72 * fz_sat | restore +0.5 fold rail
         move    a,x:(r3)+
 ow10_end:
         rts
@@ -633,8 +610,7 @@ osc_w11_tzfm:
         do      #$20,ow11_end
         clr     a
         move    x:(r0)+,a1
-        move    a1,x1                      ; Carrier 24-bit phase
-        lsl     a                          ; Modulator = 2:1 harmonic ratio
+        lsl     a         a1,x1            ; Modulator = 2:1 ratio | save carrier phase
         lsr     #$0e,a
         move    a1,n2
         move    y:<Y_TMP8,y0               ; AGU slot 1: index I
@@ -642,8 +618,7 @@ osc_w11_tzfm:
         move    x:(r2+n2),x0               ; sin(2*ph)
         mpy     x0,y0,a
         asl     #$02,a,a                   ; ±2*pi rad thru-zero wrap
-        move    a1,x0
-        clr     a
+        clr     a         a1,x0
         move    x1,a1
         add     x0,a                       ; (carrier_ph + pm) mod 2^24
         lsr     #$0e,a
@@ -687,9 +662,7 @@ osc_wt_common:
         lsr     #$15,a                     ; frame = 0, 1, or 2
         lsl     #$08,a                     ; frame * 256
         add     x1,a                       ; bank_base + frame*256
-        move    a1,y:<Y_TMP7               ; Hoisted Frame A base ptr!
-
-        clr     a
+        clr     a         a1,y:<Y_TMP7     ; clear a | hoisted Frame A base ptr!
         move    b1,a1
         and     #>$1fffff,a
         lsl     #$02,a
@@ -771,8 +744,7 @@ bio_eq_end:
         move    x:<X_P_11EB85,b1           ; Initial stagger step (0.070 cyc)
         do      #$07,bio_ss_ph_s_end
         move    a1,x:(r0+$08)              ; Osc 2 PH[s]
-        move    a1,x:(r0)+                 ; Osc 1 PH[s]
-        add     b,a
+        add     b,a       a1,x:(r0)+       ; advance phase | Osc 1 PH[s]
         add     x1,b
 bio_ss_ph_s_end:
         move    (r0)+n0                    ; Skip HPF1/Osc2/HPF2 (already 0 from hw_init)
@@ -799,7 +771,6 @@ bio_wt_harm_loop:
         movem   p:(r1)+,a
         move    a1,b1
         lsr     #$10,a
-        tst     a
         jeq     <bio_wt_frame_done         ; k == 0 -> terminator! b1 = post-pass mode (0..3)
         lsl     #$02,a
         move    a1,n2
@@ -841,8 +812,7 @@ bio_wt_post_sub:
         move    #<$c0,y1                   ; -0.5 fold rail
         do      #$100,bwp_m1_end
         move    x:(r0),a
-        move    a,x0
-        asl     a
+        asl     a         a,x0             ; 2*a | save a
         add     x0,a                       ; 3*a (56-bit!)
         jsr     <owf_fold_1
         jsr     <owf_fold_1
@@ -855,8 +825,7 @@ bwp_m1_end:
         rts
 bwp_m23:
         ; Shared Mode 2 (FOF sync window) & Mode 3 (asymmetric growl) loop + exact DC removal!
-        clr     b                          ; b = sum(v >> 1) for exact DC removal
-        move    x:<X_P_ONE,y0              ; Mode 2 window w = 1.0 -> 0.0
+        clr     b         x:<X_P_ONE,y0    ; b = sum(v>>1) | Mode 2 window w = 1.0 -> 0.0
         do      #$100,bwp_m23_end
         move    x:(r0),a
         jset    #$00,y:<Y_TMP9,bwp_do3     ; Mode 3 (bit 0 = 1)?
@@ -871,8 +840,7 @@ bwp_m23:
         jmp     <bwp_m23_nx
 bwp_do3:
         ; Mode 3: Asymmetric Vowel/Monster Growl: fz_sat(2*x + |x|) >> 1
-        abs     a
-        move    x:(r0),x0
+        abs     a         x:(r0),x0
         add     x0,a
         add     x0,a
         jsr     <fz_sat                    ; Preserves b!
@@ -884,8 +852,7 @@ bwp_m23_nx:
 bwp_m23_end:
         asr     #$07,b,b                   ; dc = sum(v >> 1) >> 7 == exact mean
         move    b,x0
-        move    r6,r0
-        nop
+        move    r6,r0                      ; AGU hidden by 2-cycle DO!
         do      #$100,bwp_dc_end
         move    x:(r0),a
         sub     x0,a
@@ -955,8 +922,7 @@ bgs_flat_top:
 
         move    r6,r0
         move    x:<X_P_SINE,r2
-        move    y:<Y_TMP8,a
-        tfr     x0,b                       ; v1.7.2: 180-deg phase align (reset @ idx=128) to match
+        tfr     x0,b      y:<Y_TMP8,a      ; v1.7.2: 180-deg phase align | load k
         btst    #$00,a1                    ; raw signed b1 in ow9_naive_loop (negate x0 on odd k!)
         neg     b       ifcs
         move    b,x0

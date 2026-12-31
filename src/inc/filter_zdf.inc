@@ -68,25 +68,22 @@ fz_24_x_ok:
         move    a,x0
         mac     x0,y1,b   y:(r2)+,a     ; b = G^2*s1 + G*s2 + s3; a = s4
         move    b,x0
-        mac     x0,y1,a                 ; raw S = G^3*s1 + G^2*s2 + G*s3 + s4
-        move    (r2)-n2                 ; rewind r2 -> Y_TMP6 (1 cyc!)
+        mac     x0,y1,a   (r2)-n2       ; raw S = G^3*s1 + G^2*s2 + G*s3 + s4 | rewind r2 -> Y_TMP6!
         move    a,x0
         move    x:<X_P_ONE,b            ; 1.0
         sub     y1,b                    ; 1 - G
         move    b,y0
-        mpy     x0,y0,a                 ; S_exact = (1 - G) * S
+        mpy     x0,y0,a   y:<Y_TMP1,b   ; S_exact = (1 - G) * S | b = x_in
 
         ; Solve u = 4 * (0.25*x_in - (k/4)*(S_exact - c*x_in)) * inv_den (Q21 headroom)
         ; Analog (b5==0): Roland/Prophet c = 0.50 bass comp -> DC gain (1 + 0.5*k)/(1 + k) (+9.6 dB @ k=4!)
         ; Digital (b5==1): flat uncompensated c = 0.00
-        move    y:<Y_TMP1,b             ; b = x_in
         asr     b                       ; 0.5 * x_in
         jset    #$05,y:<Y_TMP3,fz_24_nc ; Digital skips bass comp
         sub     b,a                     ; a = S_exact - 0.5 * x_in (56-bit!)
 fz_24_nc:
         move    a,x0                    ; S_adj
-        move    y:<Y_TMP5,y0            ; Hoisted k / 4
-        asr     b                       ; 0.25 * x_in (reuses b!)
+        asr     b         y:<Y_TMP5,y0  ; 0.25 * x_in | hoisted k / 4
         mac     -x0,y0,b                ; 0.25*x_in - (k/4)*S_adj
         move    b,x0
         move    x:(r5+VS_FILT_DEN),y0   ; Hoisted 1 / (1 + k * G^4)
@@ -110,11 +107,9 @@ fz_24_st1:
         move    a,x0
         mpy     x0,y1,a                 ; v_j = (u - s_j) * G
         add     b,a                     ; lp_j = v_j + s_j
-        move    a,x1                    ; Save lp_j
-        asl     a
+        asl     a         a,x1          ; 2*lp_j | save lp_j
         sub     b,a                     ; s_j_new = 2*lp_j - s_j
-        move    a,y:(r2)+
-        tfr     x1,a                    ; Feed lp_j -> next stage
+        tfr     x1,a      a,y:(r2)+     ; Feed lp_j -> next stage | store s_j_new
         move    x1,x:(r0)+              ; X_OSC_BUF[1..4] = lp1..lp4
 fz_4p_end:
         move    (r2)-n2                 ; rewind r2 -> Y_TMP6
@@ -130,14 +125,11 @@ fz_4p_end:
         move    x:(r0)+,a               ; u0
         asr     #$02,a,a
         move    x:(r0)+,b               ; lp1
-        sub     b,a
-        move    x:(r0)+,b               ; lp2
+        sub     b,a       x:(r0)+,b     ; - lp1 | load lp2
         add     b,a
         asr     b
-        add     b,a
-        move    x:(r0)+,b               ; lp3
-        sub     b,a
-        move    x:(r0)+,b               ; lp4 (total 5 post-inc -> rewind via -n0!)
+        add     b,a       x:(r0)+,b     ; + 1.5*lp2 | load lp3
+        sub     b,a       x:(r0)+,b     ; - lp3 | load lp4 (5 post-inc -> rewind -n0!)
         asr     #$02,b,b
         add     b,a
         asl     #$02,a,a
@@ -162,9 +154,7 @@ fz_24_commit:
         move    x0,x:(r5+VS_FILT_CUR)
         move    r5,a
         add     #<VS_FILT_S1,a
-        move    a1,r1
-        nop
-        nop
+        move    a1,r1                   ; AGU hidden by 2-cyc DO + 1-cyc y:(r2)+!
         do      #$04,fz_st_s
         move    y:(r2)+,x0
         move    x0,x:(r1)+
@@ -204,8 +194,7 @@ fz_12_x_ok:
         ; v1 = a1 * ic1eq + a2 * v3 (Band-Pass)
         move    y:<Y_TMP6,x0            ; x0 = old ic1eq
         move    y:<Y_TMP0,y0            ; a1
-        mpy     x0,y0,a
-        move    y:<Y_TMP1,y1            ; y1 = a2
+        mpy     x0,y0,a   y:<Y_TMP1,y1  ; a1*ic1eq | y1 = a2
         mac     x1,y1,a
         jclr    #$03,y:<Y_TMP3,fz_12_v1_ok
         ; Unity-gain cubic limiter: v1 = v1 - 0.25*v1^3 (zero DC latch, smooth self-osc!)
@@ -214,23 +203,19 @@ fz_12_x_ok:
         move    b,x1
         mpy     x1,x0,b
         asr     #$02,b,b
-        sub     b,a
-        move    y:<Y_TMP6,x0            ; Restore old ic1eq
+        sub     b,a       y:<Y_TMP6,x0  ; v1 - 0.25*v1^3 | restore old ic1eq
         move    y:<Y_TMP9,x1            ; Restore v3
 fz_12_v1_ok:
-        move    a,y:<Y_TMP5             ; Save v1 (BP, 1-word zero-page)
-        asl     a                       ; 2 * v1 (computed directly from a!)
+        asl     a         a,y:<Y_TMP5   ; 2*v1 | save v1 (BP)
         sub     x0,a                    ; ic1eq_new = 2*v1 - old_ic1eq
         move    a,y:<Y_TMP6
 
         ; v2 = ic2eq + a2 * old_ic1eq + a3 * v3 (Low-Pass; x0=old_ic1eq, y1=a2, x1=v3!)
         move    y:<Y_TMP7,a             ; old ic2eq
         tfr     a,b                     ; b = old ic2eq
-        mac     x0,y1,a                 ; + a2 * old_ic1eq
-        move    y:<Y_TMP2,y0            ; a3
+        mac     x0,y1,a   y:<Y_TMP2,y0  ; + a2*old_ic1eq | load a3
         mac     x1,y0,a                 ; a = v2 (LP)
-        move    a,x0                    ; x0 = v2 (LP)
-        asl     a                       ; 2 * v2 (computed directly from a!)
+        asl     a         a,x0          ; 2*v2 | x0 = v2 (LP)
         sub     b,a                     ; ic2eq_new = 2*v2 - old_ic2eq
         move    a,y:<Y_TMP7
 
@@ -364,8 +349,7 @@ fz_ph_st1:
         add     b,a                     ; lp = v + s_j
         asl     a                       ; 2 * lp (56-bit)
         sub     b,a                     ; s_new = 2*lp - s_j
-        move    a,y:(r2)+               ; Store s_new
-        add     b,a                     ; Restore exact 2*lp
+        add     b,a       a,y:(r2)+     ; Restore exact 2*lp | store s_new
         sub     x1,a                    ; ap = 2*lp - u (unit-magnitude all-pass!)
 fz_ap4_end:
         move    (r2)-n2                 ; Rewind r2 -> Y_TMP6

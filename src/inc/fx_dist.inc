@@ -34,15 +34,15 @@ fx_dist_block:
         ; 0. Decode 4-Way Distortion Type from X_DIST_TYPE (X:$050C, HI08 er1>>8) -> Y_TMP1
         ;    Exact hardware values: 44.1k=$0002A0/$0003AE/$000541/$000692/$000933+
         ;                           48.0k=$0002DC/$000401/$0005B8/$000727/$000A03+
-        move    x:>X_DIST_TYPE,a
-        clr     b                       ; Default Mode 0 = Tube (slot 0; H8S RevTbl maps 4..5 -> 0)
-        cmp     #>$000340,a
+        clr     b         x:>X_DIST_TYPE,a ; Default Mode 0 = Tube | load X_DIST_TYPE
+        lsr     #$06,a                  ; 44.1k=$0A/$0E/$15/$1A, 48k=$0B/$10/$16/$1C
+        cmp     #$0d,a                  ; < $0340
         jlt     <fxd_type_ok
         move    #<$01,b1                ; Mode 1 = Hard Clip (slot 1, 1w!)
-        cmp     #>$0004a0,a
+        cmp     #$13,a                  ; < $04C0
         jlt     <fxd_type_ok
         move    #<$02,b1                ; Mode 2 = Rectifier (slot 2, 1w!)
-        cmp     #>$000620,a
+        cmp     #$18,a                  ; < $0600
         jlt     <fxd_type_ok
         move    #<$03,b1                ; Mode 3 = Sample Rate Reducer (slot 3, 1w!)
 fxd_type_ok:
@@ -52,8 +52,7 @@ fxd_type_ok:
         move    x:>X_DIST_LVL,a
         move    x:>X_DIST_MW,x0
         move    y:>Y_SM_MOD_WHEEL,y0
-        mac     x0,y0,a
-        move    y:<Y_L3_DIST,x0         ; Stage 6 Dest 3 (Dist Drv)
+        mac     x0,y0,a   y:<Y_L3_DIST,x0 ; + MW | load Stage 6 Dest 3 (Dist Drv)
         add     x0,a
         clr     a       ifmi
         move    a,x0                    ; x0 = hardware-saturated d_tgt in [0, $7FFFFF]
@@ -86,7 +85,7 @@ fxd_chk_active:
         jeq     <fxd_byp_outlvl
         move    a,x:<X_FX_DIST_WAS
         move    #>Y_FX_DIST_L_UP,r4
-        rep     #$1c                    ; Contiguous 28w ($1190..$11AB incl. L/R SRR!)
+        rep     #$1e                    ; Contiguous 30w ($1300..$131D incl. L/R SRR!)
         move    a,y:(r4)+
 
 fxd_byp_outlvl:
@@ -118,8 +117,7 @@ fxd_active:
         mpy     x0,x0,a                 ; d_cur^2
         move    a,x1
         move    #>$6ccccd,y0            ; 0.85
-        mpy     x1,y0,a
-        move    #>$133333,y0            ; 0.15
+        mpy     x1,y0,a   #>$133333,y0  ; 0.85*d^2 | load 0.15
         mac     x0,y0,a                 ; d_curve = 0.15*d + 0.85*d^2
         move    a,x1
         move    #>$7ff800,y0            ; 4095/4096
@@ -133,11 +131,10 @@ fxd_active:
         sub     x0,a                    ; 1 - d_cur
         move    a,x0
         mpy     x0,x0,a                 ; (1 - d)^2
-        tfr     a,b
+        tfr     a,b       a,x0          ; b = x0 = (1 - d)^2
         asr     b                       ; 0.5 * (1 - d)^2
         add     #>$008000,b             ; 375 Hz floor @ 96 kHz 2x OS
         move    b,y:<Y_TMP2             ; Y_TMP2 = srr_inc
-        move    a,x0
         mpy     x0,x0,a                 ; (1 - d)^4
         move    a,x1
         move    x:<X_P_ONE,a
@@ -148,14 +145,12 @@ fxd_active:
         add     #>$380000,a             ; + 0.4375 -> [0.6875 .. 0.9335]
         move    a,y0
         move    x:<X_P_ONE,a
-        mac     -x1,y0,a                ; 1.0 - c_curve * eff_comp
-        move    #<$08,b                 ; Floor = 0.0625 (squared -> -48 dB!)
+        mac     -x1,y0,a  #<$08,b       ; 1.0 - c_curve*eff_comp | floor = 0.0625
         cmp     b,a
         tfr     b,a     iflt
         move    a,x0
-        mpy     x0,x0,a                 ; comp_gain = comp_raw^2 (-12..-48 dB!)
+        mpy     x0,x0,a   y:<Y_TMP1,b   ; comp_gain = comp_raw^2 | load mode
         ; Mode 3 (SRR) runs unclipped at unity gain -> bypass attenuation comp_gain!
-        move    y:<Y_TMP1,b
         cmp     #$03,b
         jne     <fxd_comp_ok
         move    x:<X_P_ONE,a
@@ -165,12 +160,11 @@ fxd_comp_ok:
         ;    Below 0 dB ($1FF600): square (4*outlvl) -> -24..0 dB wide cut range!
         ;    Above 0 dB ($1FF600): linear 4*outlvl   -> 0..+12 dB boost!
         move    a,x1
+        move    #>$1ff600,x0            ; 0 dB reference ($1FF600)
         move    x:>X_DIST_OUTLVL,a      ; $080A00 (-12) .. $1FF600 (0dB) .. $7F6600 (+12)
         tst     a
-        jne     <fxd_ol_chk
-        move    #>$1ff600,a             ; Safety default = 0 dB if uninitialized
-fxd_ol_chk:
-        cmp     #>$1ff600,a
+        tfr     x0,a    ifeq            ; Safety default = 0 dB if uninitialized
+        cmp     x0,a
         jge     <fxd_ol_ok
         asl     #$02,a,a                ; 4 * outlvl in [0.25, 1.0)
         move    a,y0
@@ -195,18 +189,13 @@ fxd_ol_ok:
         move    a,y:<Y_TMP7
 
         ; 4. Run 2x oversampled distortion on Left & Right channels
+        ;    Contiguous layout: r1=r5+4 (DO), r2=r5+8 (ST), r3=r5+12 (SRR) derived in fx_dist_ch!
         move    x:<X_P_MIXL,r4
         move    #>Y_FX_DIST_L_UP,r5
-        move    #>Y_FX_DIST_L_DO,r1
-        move    #>Y_FX_DIST_L_ST,r2
-        move    #>Y_FX_DIST_L_SRR,r3
         jsr     <fx_dist_ch
 
-        ; r4 already points to Y_MIX_BUF_R ($1150) after Left DO #$10!
+        ; r4 already points to Y_MIX_BUF_R after Left DO #$20!
         move    #>Y_FX_DIST_R_UP,r5
-        move    #>Y_FX_DIST_R_DO,r1
-        move    #>Y_FX_DIST_R_ST,r2
-        move    #>Y_FX_DIST_R_SRR,r3
         jmp     <fx_dist_ch             ; Tail-call Right channel!
 
 ; -----------------------------------------------------------------------------
@@ -269,6 +258,13 @@ fxd_srr_hold:
 ;   Because 16 % 4 == 0, both modulo ring buffers return to base+0 after DO #$10!
 ; -----------------------------------------------------------------------------
 fx_dist_ch:
+        move    r5,a
+        add     #$04,a
+        move    a1,r1                   ; r5 + 4 = 4-aligned downsample odd ring
+        add     #$04,a
+        move    a1,r2                   ; r5 + 8 = [we1,we2,dc_x1,dc_y1]
+        add     #$04,a
+        move    a1,r3                   ; r5 + 12 = [srr_ph,srr_hold]
         movec   #<$03,m5                ; Hardware modulo-4 on 4-aligned upsample ring (1w!)
         movec   #<$03,m1                ; Hardware modulo-4 on 4-aligned downsample ring (1w!)
         move    r2,r6                   ; Working state ptr (reset from r2 each sample)
@@ -285,8 +281,7 @@ fx_dist_ch:
         move    y:(r5)+,y0              ; y0 = x[n-1] (= u_even!)
         move    y0,y:<Y_TMP4            ; Save u_even
         move    y:(r5)+,x1              ; x1 = x[n] (r5 now at oldest for n+1!)
-        mac     -x0,x1,a                ; -1/16*x[n]
-        move    #<$48,x0                ; +9/16
+        mac     -x0,x1,a  #<$48,x0      ; -1/16*x[n] | load +9/16
         mac     x0,y1,a                 ; +9/16*x[n-2]
         mac     x0,y0,a                 ; +9/16*x[n-1] -> a = u_odd
 
@@ -312,8 +307,7 @@ fx_dist_ch:
         mac     -x0,y0,a  y:(r1)+,y1    ; -1/32*wo3, y1 = wo2
         move    y:(r1)+,y0              ; y0 = wo1
         move    y:(r1)+,x1              ; x1 = w_odd (r1 now at oldest for n+1!)
-        mac     -x0,x1,a                ; -1/32*w_odd
-        move    #<$24,x0                ; 9/32
+        mac     -x0,x1,a  #<$24,x0      ; -1/32*w_odd | load 9/32
         mac     x0,y1,a                 ; +9/32*wo2
         mac     x0,y0,a                 ; +9/32*wo1 -> a = y_raw
 
@@ -323,10 +317,8 @@ fx_dist_ch:
         mpy     x0,y0,a
         move    a,x0                    ; Exact 24-bit y_scaled
         move    y:(r6),x1               ; dc_x1
-        move    x0,y:(r6)+              ; dc_x1_new = y_scaled
-        tfr     x0,a                    ; a = exact 24-bit y_scaled
-        sub     x1,a                    ; y_scaled - dc_x1
-        move    y:(r6),y1               ; dc_y1
+        tfr     x0,a      x0,y:(r6)+    ; a = exact 24-bit y_scaled | dc_x1_new = y_scaled
+        sub     x1,a      y:(r6),y1     ; y_scaled - dc_x1 | load dc_y1
         move    x:<X_P_7FC000,y0        ; R = 0.998047 (~14.9 Hz @ 48 kHz)
         mac     y1,y0,a                 ; y_dc = y_scaled - dc_x1 + R * dc_y1
         move    a,y:(r6)                ; dc_y1_new = y_dc (wet-only DC blocker state)

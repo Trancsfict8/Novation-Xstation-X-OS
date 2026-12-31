@@ -17,8 +17,7 @@ fx_eq_block:
         ; --- True Bypass check: clear L/R EQ states & skip when all 3 bands are 0 dB ---
         move    x:>X_EQ_BASS,a
         move    x:>X_EQ_TREBLE,x0
-        or      x0,a
-        move    x:>X_EQ_MID,x0
+        or      x0,a      x:>X_EQ_MID,x0
         or      x0,a
         jne     <fxeq_active
         move    x:<X_P_EQL,r4           ; a == 0: clear Y_FX_EQ_L/R (8w) against stale pops!
@@ -91,10 +90,8 @@ fxeq_ld_st:
         sub     x1,a      x:(r0)+,y0    ; x - s_lo | parallel load G_lo!
         move    a,x0
         mpy     x0,y0,a                 ; v = (x - s_lo) * G_lo
-        move    a,x0
-        add     x1,a                    ; lp = v + s_lo
-        move    a,y:<Y_TMP4             ; save lp
-        add     x0,a                    ; s_lo_new = lp + v
+        add     x1,a      a,x0          ; lp = v + s_lo | save v
+        add     x0,a      a,y:<Y_TMP4   ; s_lo_new = lp + v | save lp
         move    a,y:<Y_TMP6
 
         ; 2. High Shelf @ 5.6 kHz (1-pole TPT, G_hi from X_EQ_CONSTS[1])
@@ -103,10 +100,8 @@ fxeq_ld_st:
         sub     x1,a      x:(r0)+,y0    ; x - s_hi | parallel load G_hi!
         move    a,x0
         mpy     x0,y0,a                 ; v = (x - s_hi) * G_hi
-        move    a,x0
-        add     x1,a                    ; lp_h = v + s_hi
-        move    a,y1
-        add     x0,a                    ; s_hi_new = lp_h + v
+        add     x1,a      a,x0          ; lp_h = v + s_hi | save v
+        add     x0,a      a,y1          ; s_hi_new = lp_h + v | save lp_h
         move    a,y:<Y_TMP7
         move    y:<Y_TMP3,a             ; x
         sub     y1,a      x:(r0)+,y0    ; hp = x - lp_h | parallel load a1!
@@ -120,31 +115,26 @@ fxeq_ld_st:
         move    y:<Y_TMP8,x1            ; x1 = ic1
         mpy     x1,y0,a                 ; a1 * ic1
         mac     x0,y1,a                 ; v1 = a1*ic1 + a2*v3 (unity BP)
-        move    a,y0                    ; y0 = v1
-        asl     a                       ; 2 * v1
+        asl     a         a,y0          ; 2 * v1 | y0 = v1
         sub     x1,a                    ; ic1_new = 2*v1 - ic1
         move    a,y:<Y_TMP8
 
         move    y:<Y_TMP9,b             ; ic2
         mac     x1,y1,b   x:(r0)+,y1    ; ic2 + a2*ic1 | parallel load a3!
         mac     x0,y1,b                 ; v2 = ic2 + a2*ic1 + a3*v3
-        asl     b                       ; 2 * v2
-        move    y:<Y_TMP9,x1            ; old ic2
+        asl     b         y:<Y_TMP9,x1  ; 2 * v2 | old ic2
         sub     x1,b                    ; ic2_new = 2*v2 - ic2
         move    b,y:<Y_TMP9
         move    (r0)-n0                 ; Rewind r0 -> X_EQ_CONSTS (1 cyc!)
 
         ; 4. Combine in 56-bit accumulator: y = x + 2*(k_lo/2*lp + k_hi/2*hp + k_mid/2*v1)
         move    y:<Y_TMP2,x1            ; k_mid/2 (y0 still = v1!)
-        mpy     x1,y0,a
-        move    y:<Y_TMP4,x0            ; lp
+        mpy     x1,y0,a   y:<Y_TMP4,x0  ; k_mid/2*v1 | lp
         move    y:<Y_TMP0,y0            ; k_lo/2
-        mac     x0,y0,a
-        move    y:<Y_TMP5,x0            ; hp
+        mac     x0,y0,a   y:<Y_TMP5,x0  ; + k_lo/2*lp | hp
         move    y:<Y_TMP1,y0            ; k_hi/2
         mac     x0,y0,a
-        asl     a                       ; * 2 (56-bit headroom!)
-        move    y:<Y_TMP3,x0            ; x
+        asl     a         y:<Y_TMP3,x0  ; * 2 (56-bit headroom!) | x
         add     x0,a                    ; x + EQ delta
         move    a,y:(r4)+               ; Store saturated 24-bit result
 fxeq_loop_end:
@@ -218,11 +208,9 @@ vc_exp_lut:
         move    a,x1
         mpy     x1,#$0a,b
         mpy     x1,#$13,a
-        move    b1,x0
-        lsl     b
+        lsl     b         b1,x0
         asr     b
-        move    b0,y1
-        clr     b
+        clr     b         b0,y1
         move    x0,b1
         and     #>$0001ff,b
         move    #>Y_EXP_LUT,r2

@@ -37,8 +37,7 @@ aml_pk_end:
         move    x:<X_P_ONE,a            ; Default g_tgt = 1.0 (transparent!)
         cmp     #>$5a8279,b             ; Peak > -3 dBFS ($5A8279 = 0.7071)?
         jle     <aml_env
-        tfr     b,a                     ; a = blk_peak (> 0.7071)
-        move    #>$5a8279,b             ; b = ceiling (-3 dBFS)
+        tfr     b,a       #>$5a8279,b   ; a = blk_peak, b = ceiling (-3 dBFS)
         move    r2,y:<Y_TMP8            ; Preserve r2 (TX1 ptr clobbered by vc_div_q23!)
         jsr     <vc_div_q23             ; a = 0.7071 / blk_peak in (0.707, 1.0)
         move    y:<Y_TMP8,r2
@@ -75,8 +74,7 @@ fz_sat:
         mpy     x0,x0,a                 ; x^2
         move    a,x1
         mpy     -x1,x0,a                ; -x^3
-        asr     a                       ; -0.5 * x^3
-        move    #<$60,y0                ; 0.75 Q23 (1w!)
+        asr     a         #<$60,y0      ; -0.5 * x^3 | load 0.75 Q23 (1w!)
         mac     x0,y0,a
         mac     x0,y0,a                 ; 1.5*x - 0.5*x^3
         rts

@@ -40,8 +40,7 @@ rb_voice_loop:
 
         ; Load MSB-aligned VS_FLAGS bitmask (b16=O1,b17=O2,b18=O3,b19=Ring,b20=Noise,b21=Sync,b22=FM)
         move    x:(r5+VS_FLAGS),x0
-        move    x0,y:<Y_TMP5
-        clr     a
+        clr     a         x0,y:<Y_TMP5  ; Hard Sync flag = 0 | save VS_FLAGS
         move    a,y:<Y_TMP3             ; Hard Sync wrapped-this-block flag = 0
 
         ; Clear per-voice mix buffer Y_VOICE_MIX (32 words)
@@ -59,8 +58,7 @@ rb_voice_loop:
         ; Normal no-sync Osc 2 -> X_OSC2_BUF
         move    r5,a
         add     #<VS_PH2,a
-        move    a1,r6
-        nop
+        move    a1,r6                   ; AGU hidden by 2-cycle JSR!
         jsr     <va_gen_phases          ; Fills X_PH_BUF (skips if Wave 8!)
         move    x:<X_P_OSC2BUF,r3
         jsr     <va_run_osc_r3          ; Render block -> X_OSC2_BUF
@@ -91,7 +89,6 @@ rb_o2_sync_path:
         move    x:(r5+VS_CLB_INC2),x1
         move    x:(r5+VS_INV_INC2),x0
         normf   x1,a
-        nop
         move    a,y0
         mpy     y0,x0,a
         asl     #$02,a,a                ; t_m in [0, 1) Q23 (>= 0)
@@ -186,8 +183,7 @@ rb_osc3:
         jclr    #$12,y:<Y_TMP5,rb_noise ; Fast skip if Osc 3 muted!
         move    r5,a
         add     #<VS_PH3,a
-        move    a1,r6
-        nop
+        move    a1,r6                   ; AGU hidden by 2-cycle JSR!
         jsr     <va_gen_phases          ; Unmodulated carrier ph3 -> X_PH_BUF[16]
 
         ; Apply Osc 2 -> Osc 3 TZFM phase modulation across block if active
@@ -199,8 +195,7 @@ rb_osc3:
         move    x:(r1)+,x0              ; osc2_out (±0.5)
         mpy     x0,y0,a
         asl     #$02,a,a                ; ±4*pi rad thru-zero wrap
-        move    a1,x0
-        clr     a
+        clr     a         a1,x0         ; clear a | save pm
         move    x:(r0),a1               ; carrier ph3
         add     x0,a                    ; (ph3 + pm) mod 2^24
         move    a1,x:(r0)+
@@ -241,8 +236,7 @@ rb_voice_amp:
         move    x0,y:<Y_TMP0
         move    x:(r5+VS_AMP_R_STEP),x1
         do      #$20,rb_amp_end
-        move    y:(r0)+,x0              ; Read voice sample ONCE for both L & R!
-        add     y1,b
+        add     y1,b      y:(r0)+,x0    ; Ramp L amp | read voice sample ONCE for L & R!
         clr     b ifmi
         move    b,y0
         move    y:(r4),a
@@ -280,8 +274,7 @@ va_gen_phases:
         jeq     <vgp_skip
         move    x:(r6+OSC_PH),a
         move    x:(r6+OSC_INC),x0
-        move    x:<X_P_PHBUF,r0
-        nop
+        move    x:<X_P_PHBUF,r0         ; AGU hidden by 2-cyc DO + 1-cyc add!
         do      #$20,vgp_end
         add     x0,a
         move    a1,x:(r0)+

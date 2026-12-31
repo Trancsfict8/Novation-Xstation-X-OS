@@ -267,7 +267,7 @@ VX_PORTA_START  equ     $63         ; Start note (when VX_FLAGS bit 6 = 1)
 ; --- Stock H8S <-> DSP Y-RAM Contract (Y:$0000 .. Y:$0FFF) ---
 Y_BOOT_READY    equ     $002b       ; DSP -> H8S: write $000001 when boot done
 Y_WT_HANDSHAKE  equ     $002c       ; H8S <-> DSP: $800000 ready, $FFFFFF done
-Y_TMR_PREV      equ     $0043       ; Previous TCR1 value
+Y_TMR_PREV      equ     $002d       ; Previous TCR1 value (promoted to free ZP $002D!)
 Y_TMR_PERIOD    equ     $0044       ; Live sample period (<= $0763 = 48k, > = 44.1k)
 Y_AUDIO_ROUTE   equ     $0045       ; Audio routing switches
 Y_IN1_PREAMP    equ     $0046       ; Analog input 1 hardware preamp gain
@@ -291,22 +291,22 @@ Y_MIX_BUF_L     equ     $1280       ; Stereo Synth Bus L (32 words: Y:$1280..$12
 Y_MIX_BUF_R     equ     $12a0       ; Stereo Synth Bus R (32 words: Y:$12A0..$12BF)
 Y_VOICE_MIX     equ     $12c0       ; Per-voice oscillator sum (32 words: Y:$12C0..$12DF)
 Y_SS_ACC        equ     $12e0       ; Virus FatSaw 2-saw accumulator (32 words: Y:$12E0..$12FF)
-; Stage 4 Stereo Distortion + 3-Band TPT EQ State in 0-Wait Internal Y-RAM (Y:$1300..$1323)
+; Stage 4 Stereo Distortion + 3-Band TPT EQ State in 0-Wait Internal Y-RAM (Y:$1300..$1325)
 ; Distortion 4-word hardware modulo ring buffers (strictly 4-aligned: addr & 3 == 0 for m=3!)
-; Contiguous $1300..$131B (28 words incl. L/R SRR) cleared in one `rep #$1c` on bypass!
+; Contiguous $1300..$131D (30 words incl. L/R SRR, R = L + $10) cleared in one `rep #$1e`!
 Y_FX_DIST_L_UP  equ     $1300       ; L 4-tap upsample ring buffer (Y:$1300..$1303, 4-aligned)
 Y_FX_DIST_L_DO  equ     $1304       ; L 4-tap downsample odd ring  (Y:$1304..$1307, 4-aligned)
 Y_FX_DIST_L_ST  equ     $1308       ; L state [we1,we2,dc_x1,dc_y1](Y:$1308..$130B)
-Y_FX_DIST_R_UP  equ     $130c       ; R 4-tap upsample ring buffer (Y:$130C..$130F, 4-aligned)
-Y_FX_DIST_R_DO  equ     $1310       ; R 4-tap downsample odd ring  (Y:$1310..$1313, 4-aligned)
-Y_FX_DIST_R_ST  equ     $1314       ; R state [we1,we2,dc_x1,dc_y1](Y:$1314..$1317)
-Y_FX_DIST_L_SRR equ     $1318       ; Distortion Mode 3 (SRR) Left state  [srr_ph, srr_hold] ($1318..$1319)
-Y_FX_DIST_R_SRR equ     $131a       ; Distortion Mode 3 (SRR) Right state [srr_ph, srr_hold] ($131A..$131B)
+Y_FX_DIST_L_SRR equ     $130c       ; Distortion Mode 3 (SRR) Left state  [srr_ph, srr_hold] ($130C..$130D; $130E..$130F pad)
+Y_FX_DIST_R_UP  equ     $1310       ; R 4-tap upsample ring buffer (Y:$1310..$1313, 4-aligned)
+Y_FX_DIST_R_DO  equ     $1314       ; R 4-tap downsample odd ring  (Y:$1314..$1317, 4-aligned)
+Y_FX_DIST_R_ST  equ     $1318       ; R state [we1,we2,dc_x1,dc_y1](Y:$1318..$131B)
+Y_FX_DIST_R_SRR equ     $131c       ; Distortion Mode 3 (SRR) Right state [srr_ph, srr_hold] ($131C..$131D)
 
 ; 3-Band TPT EQ per-channel state (4 words/ch: s_lo, s_hi, ic1_mid, ic2_mid)
-Y_FX_EQ_L       equ     $131c       ; Left channel EQ state  (Y:$131C..$131F)
-Y_FX_EQ_R       equ     $1320       ; Right channel EQ state (Y:$1320..$1323)
-; Y:$1324..$1BFF (2,268 words) free internal Y-RAM!
+Y_FX_EQ_L       equ     $131e       ; Left channel EQ state  (Y:$131E..$1321)
+Y_FX_EQ_R       equ     $1322       ; Right channel EQ state (Y:$1322..$1325)
+; Y:$1326..$1BFF (2,266 words) free internal Y-RAM!
 
 Y_SM_MAIN_VOL   equ     $0062       ; Smoothed X:$0021..$0027 (7 words)
 Y_SM_PHONES_VOL equ     $0063

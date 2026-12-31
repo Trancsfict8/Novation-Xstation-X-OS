@@ -45,7 +45,6 @@ hi08_read:
         move    a1,r4
         nop
         nop
-        nop
         move    y:(r4),x0
         movep   x0,x:<<M_HTX
         rts

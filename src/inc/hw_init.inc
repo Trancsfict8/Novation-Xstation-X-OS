@@ -23,24 +23,24 @@ hw_init:
         movec   m0,m7
 
         move    #<0,r0
-        move    #<0,x0
+        move    #<0,y0
         move    #>$001c00,x1
         do      x1,clr_xy_end
-        move    x0,x:(r0)
-        move    x0,y:(r0)+
+        move    y0,x:(r0)
+        move    y0,y:(r0)+
 clr_xy_end:
         move    #>$001800,x1
         rep     x1
-        move    x0,x:(r0)+
+        move    y0,x:(r0)+
+
+        ; Populate zero-page constant/pointer pool X:$0008..$001C (21 words; preserves y0=0!)
+        jsr     <boot_init_zp_pool
 
         ; Clear entire 256K external SRAM ($040000..$07FFFF: #<4 loads MSB $040000 = 262,144w!)
-        move    #>$040000,r0
+        move    x:<X_P_WTBASE,r0
         move    #<4,x1
         rep     x1
-        move    x0,x:(r0)+
-
-        ; Populate zero-page constant/pointer pool X:$0008..$001C (21 words)
-        jsr     <boot_init_zp_pool
+        move    y0,x:(r0)+
 
         ; --- Generate 1024-sample Sine LUT at X:$1000..X:$13FF (peak 0.5 Q23) ---
         ; Symplectic quadrature oscillator (max error < -82 dB, zero P-RAM table bloat)
@@ -49,8 +49,7 @@ clr_xy_end:
         move    #<$40,y1            ; cos(0) = +0.5 (6 dB headroom, 1w!)
         move    #>$00c910,x0        ; 2*pi/1024 in Q23
         do      #$400,gen_sine_end
-        move    y0,x:(r0)+
-        move    y0,b
+        tfr     y0,b      y0,x:(r0)+
         mac     x0,y1,b
         move    b,y0
         move    y1,b

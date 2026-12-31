@@ -70,9 +70,8 @@ isr_dax_cs:
 
         ; --- Frame 0 Boundary (every 32 samples): Measure SR & Swap Ping-Pong Half ---
         movep   x:<<M_TCR1,a
-        move    y:>Y_TMR_PREV,x0
-        move    a,y:>Y_TMR_PREV
-        sub     x0,a
+        move    y:<Y_TMR_PREV,x0
+        sub     x0,a      a,y:<Y_TMR_PREV
         lsr     #$05,a                  ; 24-bit logical shift on a1 (~$0714 @ 48k, ~$07B4 @ 44.1k)
         move    a1,y:>Y_TMR_PERIOD
 
@@ -91,8 +90,7 @@ isr_dax_cs:
         movep   a1,x:<<M_DSR1           ; TX0
         add     x0,a
         movep   a1,x:<<M_DSR2           ; TX1
-        move    a1,y:<Y_DAX_PTR         ; DAX feeds from active TX1 half
-        add     x0,a
+        add     x0,a      a1,y:<Y_DAX_PTR ; DAX feeds from active TX1 half | advance TX2
         movep   a1,x:<<M_DSR3           ; TX2
         bset    #$00,y:<Y_BLOCK_READY   ; Signal main_block_loop that 16-sample half is ready!
 
@@ -101,9 +99,11 @@ isr_dax_cs:
         and     #$03,a
         cmp     #$03,a
         jeq     <isr_exit
-        movep   #>$000008,x:<<M_XCTR
-        movep   #>$000003,x:<<M_PRRD
-        movep   #>$000003,x:<<M_PCRD
+        move    #<$08,a1
+        movep   a1,x:<<M_XCTR
+        move    #<$03,a1
+        movep   a1,x:<<M_PRRD
+        movep   a1,x:<<M_PCRD
 
 isr_exit:
         move    y:<Y_ISR_SAVE_M0,x0
@@ -126,10 +126,8 @@ audio_write_block:
         lsl     #$06,a                  ; $0000 or $0040
         add     #>Y_DMA_TX0_H0,a
         move    #>$000080,x0
-        move    a1,r1                   ; TX0
-        add     x0,a
-        move    a1,r2                   ; TX1
-        add     x0,a
+        add     x0,a      a1,r1         ; TX0 | advance TX1
+        add     x0,a      a1,r2         ; TX1 | advance TX2
         move    a1,r3                   ; TX2
 
         ; Pass 0: Master Output Brickwall Safety Limiter (-3 dBFS ceiling, instant atk)
@@ -144,14 +142,11 @@ audio_write_block:
         move    y:(r4),a
         jsr     <fz_sat
         move    a,y:(r4)+               ; Store clipped L back in Y_MIX_BUF_L
-        move    a,y:(r1)+               ; TX0 L
-        abs     a
-        max     a,b
-        move    y:(r0),a
+        abs     a         a,y:(r1)+     ; |L| | TX0 L
+        max     a,b       y:(r0),a      ; track peak | load R
         jsr     <fz_sat
         move    a,y:(r0)+               ; Store clipped R back in Y_MIX_BUF_R
-        move    a,y:(r1)+               ; TX0 R
-        abs     a
+        abs     a         a,y:(r1)+     ; |R| | TX0 R
         max     a,b
 awb_tx0_end:
         move    b,y:<Y_BLK_PEAK
@@ -188,9 +183,8 @@ awb_cpu_chk:
         movep   x:<<M_TCR1,a
         move    y:<Y_BLK_TCR1_S,x0
         sub     x0,a
-        move    a1,x0
-        clr     a
-        move    x0,a1                   ; Wrap-safe unsigned 24-bit elapsed ticks
+        clr     a         a1,x0         ; Wrap-safe unsigned 24-bit elapsed ticks
+        move    x0,a1
         lsr     a                       ; /2 -> 16-sample-normalized scale ($0000..$7140)
         move    a1,y:>Y_CPU_LOAD_LAST   ; Saved for CPU guard & H8S idle meter!
         cmp     #>BLK_CPU80_THR,a       ; > ~80% ($5A00)
@@ -237,8 +231,7 @@ awb_scale_stereo:
         move    b,y0
         move    y:(r4)+,x0
         mpy     x0,y0,a   y:(r0)+,x0
-        move    a,y:(r2)+               ; Out L
-        mpy     x0,y0,a
+        mpy     x0,y0,a   a,y:(r2)+     ; Out L | compute Out R
         move    a,y:(r2)+               ; Out R
 awb_ss_end:
         rts
