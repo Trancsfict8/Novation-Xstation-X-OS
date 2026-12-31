@@ -5,6 +5,28 @@ Per [`docs/RULES.md`](docs/RULES.md), `CHANGELOG.md` is updated **only on hardwa
 
 ---
 
+## [2.0.0] — 2026-12-31 (Hardware-Verified)
+
+Major FX rack upgrade moving the 4-stage all-pass phaser out of Filter Type 4 into **FX Block 2 (Global Stereo 4-Stage FX Phaser — Full 2-Page Menu)** while keeping **12-Voice Ghost Release (`N = 4`) 100% intact**.  
+**Build footprint:** `3,658 / 3,660` P-words (`99.9%`, **`7`w total free**: `2`w Main Tail + `3`w IVT1 + `2`w IVT2; `0` undecoded Ghidra DSP words, `0` `lra` instructions), **26** safe in-place LCD overrides, **`184 B`** remaining H8S cave reserve (`29 B < 0x10000` + `155 B >= 0x10000`, [`docs/CAVES.md`](docs/CAVES.md)), `CGRAM 0x07` free, permanent Bootloader Guardrail (`0x00000..0x03FFF`) **PASS**, SysEx flash tag `RCVE 2.0.00` (`00 10 00 00 00`), Global screen `XStation XOS` / `2.0.0`, Grand Checksum `0x039A6536E`.  
+*(Version note: Novation's H8S/2320 bootloader encodes `minor` in 3 bits `0..7` of `(major<<3)|minor`, making `v2.0.0` the next valid milestone version after `v1.7.x`.)*
+
+### Added
+- **Global Stereo 4-Stage All-Pass FX Phaser (FX Block 2 — Full 2-Page Menu, `src/inc/fx_phaser.inc`, `src/inc/defs.inc`, `scripts/build_and_pack.py`, `config/lcd_overrides.json`):**
+  - Relocated the 4-stage phaser out of per-voice Filter Type 4 into the global stereo FX pipeline (`+12 dB Boost → 4-Mode Distortion → Global Stereo Phaser → 3-Band EQ → -3 dBFS Limiter`), allowing **24 dB Ladder**, **12 dB SVF**, and **12 dB Notch** filters to feed directly into a true stereo phaser.
+  - **DSP Engine (`101`w, `4,687` cyc / `6.46%` active):** Direct-`r5` zero-copy `DO #$20 × DO #$04` 1st-order TPT all-pass cascade operating on `Y_FX_PH_L/R` (`Y:$1326..$132F`), exponential stereo triangle LFO via IVT2 `vc_exp_lut` (`4.75` oct sweep, capped `<= $740000`), and contiguous Part 1 Chorus X-RAM streaming (`X:$04F5..$04F9`).
+  - **Loudness-Compensated `Phaser Level` (`X:$04F6`):** Uses `y = (1 - (1/3)*mix)*x_in + ((2/3)*mix)*ap4` (`X_P_555555` / `X_P_ONE`), delivering exact equal `2/3` dry+wet **infinite-null notches (`-41.5 / -40.2 dB` absolute, `-44.0 / -42.7 dB` relative)** with **`+2.47 dB` passband presence** at `127`, and **bit-exact 12-cycle (`0.02%`) True Bypass** with one-shot 10-word state clear at `0` (preserving 100% dry recall on Init & legacy presets).
+  - **Full 2-Page FX Block 2 Control Surface & 3-Way Directional FX Select:** Re-enabled FX Block 2 in `fx_sel_hook` (`2 Phaser ↔ 4 Distortion ↔ 5 EQ` in Synth Mode, lighting the physical **Chorus/Phaser LED** while keeping non-Synth templates 100% stock `0..5`), relabeled `Chor_Level` (`0x0A73C`) to `"Phaser Level:"`, and added **Page 1 (`PHASER_P1` @ `0x0A5B0`)** (`Phaser Rate :` + signed `Feedback:` `-64..+63` → `±0.85` clamped via `fz_fb_sat`) and **Page 2 (`PHASER_P2` @ `0x087A2`, Menu LED ON)** (`Stereo Sprd :` `0°..180°` + `Sweep Center:` `±2.0 oct`), streamed via `phaser_hi08_send` (`0x121BC`) with full native Flash save/recall (`0x118C8`).
+
+### Changed
+- **Filter Type Cleanup & Shared `fz_fb_sat` Hardening (`src/inc/filter_zdf.inc`, `src/inc/voice_ctrl.inc`, `scripts/build_and_pack.py`):**
+  - Removed per-voice Filter Type 4 Phaser (`+64`w DSP, `+54 B` H8S) so the Filter Type button wraps cleanly **`0..3` (`LP → BP → HP → 12 dB NOTCH → LP`)**.
+  - Added a 1-word Q23 saturation guard (`tfr x0,a`) inside shared `fz_fb_sat`, hardening 24 dB Ladder, 12 dB SVF, and Global FX Phaser against 56-bit overdrive folding (`a - 0.25*a^3` strictly bounded in `[-0.75, +0.75]`).
+- **12-Voice Ghost Release (`N = 4`) 100% Intact + Zero-Feature-Cut Compaction (`+35`w DSP, `src/`):**
+  - Reclaimed `+35` P-words with zero feature cuts via shared `fz_fb_sat`, inlined `boot_init_zp_pool`, compacted `vc_ghost_handoff` (`best_r1`, `vgh_oldp_ptr`), `osc_engine.inc` parallel folds (incl. `-32 cyc/v` `oss_hpf` fold), and `voice_ctrl.inc`/`fx_dist.inc`/`audio_io.inc`/`main.asm` folds—retaining full 12-voice Ghost Release polyphony (`~78%` ghost-only CPU guard) alongside all 3 simultaneous stereo FX blocks (`8v 1× SSAW7 + 24 dB Ladder + Active Phaser + Tube Dist + 3-Band EQ` at **`89.57%`** CPU with zero overruns).
+
+---
+
 ## [1.7.3] — 2026-12-31 (Hardware-Verified)
 
 12-voice DSP-side Ghost Release polyphony expansion (`8` H8S + `4` DSP ghost release slots, `0 B` H8S ROM) funded by a zero-feature-cut DSP56367 compaction & CPU speedup pass.  
