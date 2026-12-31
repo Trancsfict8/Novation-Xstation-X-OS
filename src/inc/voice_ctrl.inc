@@ -122,14 +122,14 @@ cub_l3_st:
         move    a,y:(r2+n2)
 cub_lfo3_dn:
 
-        ; --- 3. Two-Tier Dynamic CPU Guard (Tier 1 >83%, Tier 2 >91%) ---
+        ; --- 3. Ghost-First (~78%) & Two-Tier H8S Dynamic CPU Guard ---
 cub_cpu_guard_chk:
         move    y:>Y_CPU_LOAD_LAST,a
-        cmp     #>BLK_GUARD_T1,a
-        jle     <cub_voices_go
+        cmp     #>BLK_GUARD_GHOST,a     ; >= ~78% ($5800): shed ghosts first, then H8S >81%/89%
+        jlt     <cub_voices_go
         jsr     <vc_cpu_guard
 
-        ; --- 4. Update All 8 Voices (v = 0..7, stride-stepped r0/r3/r4/r5) ---
+        ; --- 4. Update All 12 Voices (v = 0..7 H8S + v = 8..11 DSP Ghost Release) ---
 cub_voices_go:
         clr     a
         move    a,y:<Y_TMP4             ; v = 0
@@ -156,10 +156,39 @@ cub_voice_loop:
         jeq     <cub_next_voice
 
 vc_active:
-        ; --- 4a. Latch Note-On Trigger (VX_FLAGS bit 7) with Envelope Pickup ---
+        ; --- 4a. Latch Note-On Trigger (VX_FLAGS bit 7) + Phase 2 Ghost Release Hand-Off ---
         jclr    #$07,x:(r0),vc_no_trig
         bclr    #$07,x:(r0)
         move    x:(r0),a
+        ; Steal Interception (v < 8 only; ghosts always have VX_FLAGS == 0):
+        ;   1) ATK1 (bit 0) == 1 filters out 100% of Mono Legato slides
+        ;   2) VY_ENV1_LVL >= $010000 (-42 dBFS)
+        ;   3) Y_CPU_LOAD_LAST < $5800 (~78% spawn gate)
+        ;   4) Mono-Retrig guard (v==0 && voices 1..7 idle) inside vc_ghost_handoff
+        jclr    #$00,a1,vc_no_ghost
+        move    y:(r4+VY_ENV1_LVL),b
+        move    #<$01,x0                ; $010000 (-42 dBFS)
+        cmp     x0,b
+        jlt     <vc_no_ghost
+        move    y:>Y_CPU_LOAD_LAST,b
+        cmp     #>BLK_GUARD_GHOST,b     ; >= ~78% -> skip spawning new ghost!
+        jge     <vc_no_ghost
+        jsr     <vc_ghost_handoff       ; Preserves r0, r3, r4, r5, n0/3/4/5, Y_TMP4, a1!
+vc_no_ghost:
+        ; Save new note's O1/O2/O3_PITCH -> X_OLD_PITCH + v*3 (for future ghost hand-off!)
+        move    y:<Y_TMP4,b             ; v (0..7)
+        move    b1,x0
+        asl     b                       ; 2*v
+        add     x0,b                    ; 3*v
+        add     #>X_OLD_PITCH,b
+        move    b1,r2
+        move    x:(r0+VX_O1_PITCH),x0   ; AGU slot 1
+        move    x:(r0+VX_O2_PITCH),y0   ; AGU slot 2
+        move    x0,x:(r2)+
+        move    y0,x:(r2)+
+        move    x:(r0+VX_O3_PITCH),x0
+        move    x0,x:(r2)
+
         move    a1,y:(r3)               ; Latch Gate/Attack/LFO flags -> Y:$007E + v*$15
 
         ; Snap per-voice base cutoff & VS_FILT_CUR on Note-On (instant keytracking, zero slide!)
@@ -341,7 +370,11 @@ vc_env2:
         ; --- 4d. LFO 1 & LFO 2 via Shared Factory-Shape vc_lfo_step ---
         move    r0,a
         add     #>VX_LFO1_WAVE,a
-        move    a1,y:<Y_GLFO_VBASE      ; v1.7.1: Latch latest active voice &VX_LFO1_WAVE for global LFO 1/2!
+        move    y:<Y_TMP4,b
+        cmp     #$08,b
+        jge     <vc_glfo_skip           ; Ghost slots (v >= 8) never overwrite live H8S LFO rate ptr!
+        move    a1,y:<Y_GLFO_VBASE      ; v1.7.1: Latch latest active H8S voice &VX_LFO1_WAVE!
+vc_glfo_skip:
         move    a1,r1
         move    r4,a
         add     #<VY_LFO1_PH,a
@@ -530,6 +563,10 @@ cub_next_voice:
         add     #$01,a
         move    a1,y:<Y_TMP4
         cmp     #$08,a
+        jne     <cub_nv_chk
+        move    #>X_GHOST_VX,r0         ; v == 8: switch r0 to 4 contiguous Ghost VX_* ($2400..$258F)!
+cub_nv_chk:
+        cmp     #$0c,a
         jlt     <cub_voice_loop
 cub_done:
         ; v1.7.1 Fix 1: Advance true free-running global LFO 1 & LFO 2 phases once per block
@@ -982,19 +1019,184 @@ vls_mul_scale:
         rts
 
 ; -----------------------------------------------------------------------------
-; Two-Tier Dynamic CPU Protection Hook (`vc_cpu_guard`)
-; Invoked when Y_CPU_LOAD_LAST > BLK_GUARD_T1 (~83% of 48 kHz 16-sample budget).
-;   Tier 1 (>83%): Fast-fade (~3-5 ms) quietest releasing (gate==0) voice.
-;   Tier 2 (>91%): If no releasing voices remain, clear gate & fast-fade
-;                  quietest held voice to prevent DMA overrun!
+; Phase 2 (v1.7.3): 12-Voice Ghost Release Steal Hand-Off (`vc_ghost_handoff`)
+; Copies live stolen state from H8S voice v (0..7) into free/quietest ghost slot
+; g = 8 + g_idx (8..11), patches 6 note-specific VX_* fields from X_OLD_PITCH &
+; Y_FILT_BASE_SM / VY_PORTA_CUR, forces ghost into Release (VY_GATE_FLAGS = 0),
+; and zero-resets voice v to prevent block-0 double-amplitude clicks!
+; Preserves: r0, r3, r4, r5, n0, n3, n4, n5, Y_TMP4 (v), a1 (VX_FLAGS)
+; -----------------------------------------------------------------------------
+vc_ghost_handoff:
+        move    a1,y:<Y_TMP9            ; Save VX_FLAGS (restored at vgh_ret!)
+
+        ; 1. Mono-Retrig Guard: if v == 0 and all voices 1..7 are silent -> skip!
+        move    y:<Y_TMP4,a
+        tst     a
+        jne     <vgh_find_slot          ; v >= 1 -> polyphonic or unison
+        move    #>Y_VOICE_BASE+Y_VOICE_STRIDE+VY_ENV1_LVL,r1 ; v=1 VY_ENV1_LVL ($009C)
+        move    #<Y_VOICE_STRIDE,n1
+        clr     b
+        do      #$07,vgh_mono_end       ; 2-cyc DO hides r1/n1 AGU!
+        move    y:(r1)+n1,x0
+        or      x0,b
+vgh_mono_end:
+        tst     b
+        jeq     <vgh_ret                ; Mono Retrig (only v=0 audible) -> no ghost!
+
+vgh_find_slot:
+        ; 2. Pick first free (env==0) or quietest active ghost slot g_idx in 0..3 (v=8..11)
+        move    #>Y_VOICE_BASE+8*Y_VOICE_STRIDE,r1 ; Ghost 0 Y_VSTATE ($011F)
+        move    #<Y_VOICE_STRIDE,n1
+        move    x:<X_P_ONE,b            ; min_env = $7FFFFF
+        move    #<0,x0                  ; Default best_g = 0 (handles all-$7FFFFF tie)
+        move    x0,y:<Y_TMP8            ; Y_TMP8 = best_g (0..3)
+        move    x0,y:<Y_TMP7            ; Y_TMP7 = cur_g  (0..3)
+        do      #$04,vgh_find_end
+        move    y:(r1+VY_ENV1_LVL),a
+        cmp     b,a
+        jge     <vgh_f_nx               ; Strict < picks FIRST free (0) or quietest ghost!
+        tfr     a,b
+        move    y:<Y_TMP7,x0
+        move    x0,y:<Y_TMP8
+vgh_f_nx:
+        move    y:<Y_TMP7,a             ; Legal target (<= LA - 3)
+        add     #$01,a
+        move    a1,y:<Y_TMP7
+        move    (r1)+n1                 ; LA
+vgh_find_end:
+
+        ; 3. Copy VX_* ($64 words): r0 -> X_GHOST_VX + g_idx * $64 (100 = 64 + 32 + 4)
+        move    y:<Y_TMP8,a
+        lsl     #$02,a                  ; 4 * g_idx
+        tfr     a,b
+        lsl     #$03,a                  ; 32 * g_idx
+        add     a,b                     ; 36 * g_idx
+        lsl     a                       ; 64 * g_idx
+        add     a,b                     ; 100 * g_idx
+        add     #>X_GHOST_VX,b
+        move    b1,r2
+        move    b1,r6                   ; Save &X_GHOST_VX[g_idx] for 6-field patch
+        move    r0,r1
+        move    #<$64,a1
+        jsr     <vgh_copy_x             ; IVT2 helper
+
+        ; 3b. Patch 6 note-specific VX_* fields in ghost snapshot (r6):
+        ;     VX_FLAGS = 0, O1/O2/O3_PITCH = X_OLD_PITCH[v], FILT_CUTOFF = Y_FILT_BASE_SM[v],
+        ;     PORTA_TGT = VY_PORTA_CUR; also copy Y_FILT_BASE_SM[v] -> [8 + g_idx]!
+        move    y:<Y_TMP4,b             ; v (0..7)
+        move    b1,x0
+        asl     b
+        add     x0,b                    ; 3*v
+        add     #>X_OLD_PITCH,b
+        move    b1,r1
+        move    #<0,x0                  ; AGU slot 1
+        move    x0,x:(r6)               ; AGU slot 2: ghost.VX_FLAGS = 0!
+        move    x:(r1)+,x0
+        move    x0,x:(r6+VX_O1_PITCH)
+        move    x:(r1)+,x0
+        move    x0,x:(r6+VX_O2_PITCH)
+        move    x:(r1)+,x0
+        move    x0,x:(r6+VX_O3_PITCH)
+
+        move    x:<X_P_FBSM,r1          ; Y_FILT_BASE_SM ($04C0)
+        move    y:<Y_TMP4,n1            ; v (0..7)
+        move    y:<Y_TMP8,a             ; g_idx (0..3) — AGU slot 1
+        add     #$08,a                  ; g = 8 + g_idx — AGU slot 2
+        move    a1,y:<Y_TMP6            ; Save g (8..11) for X_VSTATE & X_SS_PH
+        move    y:(r1+n1),x0            ; Old smoothed keytracked cutoff
+        move    x0,x:(r6+VX_FILT_CUTOFF)
+        move    a1,n1                   ; n1 = g (8..11)
+        move    y:(r4+VY_PORTA_CUR),y0  ; AGU slot 1: freeze ghost glide at stolen pitch
+        move    y0,x:(r6+VX_PORTA_TGT)  ; AGU slot 2 (2w indexed)
+        move    x0,y:(r1+n1)            ; Copy Y_FILT_BASE_SM[v] -> Y_FILT_BASE_SM[g]!
+
+        ; 4. Copy X_VSTATE ($40 words): r5 -> X_VSTATE_BASE + g * $40
+        move    y:<Y_TMP6,a             ; g (8..11)
+        lsl     #$06,a                  ; g * $40
+        move    x:<X_P_VSTATE,x0
+        add     x0,a
+        move    a1,r2
+        move    r5,r1
+        move    #<$40,a1
+        jsr     <vgh_copy_x
+
+        ; 5. Copy X_SS_PH_BASE ($10 words): v*$10 -> g*$10 (Y_SS_INC_BASE recomputed this block!)
+        move    y:<Y_TMP4,a
+        lsl     #$04,a
+        add     #>X_SS_PH_BASE,a
+        move    a1,r1
+        move    y:<Y_TMP6,a
+        lsl     #$04,a
+        add     #>X_SS_PH_BASE,a
+        move    a1,r2
+        move    #<$10,a1
+        jsr     <vgh_copy_x
+
+        ; 6. Copy Y_VSTATE ($15 words): r4 -> Y_VOICE_BASE + (8 + g_idx)*$15, force gate = 0
+        move    y:<Y_TMP8,a
+        tfr     a,b
+        lsl     #$02,a                  ; 4*g_idx
+        add     a,b                     ; 5*g_idx
+        lsl     #$02,a                  ; 16*g_idx
+        add     a,b                     ; 21*g_idx ($15*g_idx)
+        add     #>Y_VOICE_BASE+8*Y_VOICE_STRIDE,b
+        move    b1,r2
+        move    b1,r6                   ; Save &Y_VSTATE[g] for gate clear
+        move    r4,r1
+        move    #<$15,a1
+        jsr     <vgh_copy_y
+        move    #<0,x0
+        move    x0,y:(r6+VY_GATE_FLAGS) ; Permanently Release (gate=0, atk=0)!
+
+        ; 7. Clickless Zero-Reset of Voice v (prevents block-0 double-amplitude sum!)
+        move    x0,y:(r4+VY_ENV1_LVL)
+        move    x0,y:(r4+VY_ENV2_LVL)
+        move    x0,x:(r5+VS_AMP_CUR)
+        move    x0,x:(r5+VS_AMP_R_CUR)
+        move    x0,x:(r5+VS_FILT_S1)
+        move    x0,x:(r5+VS_FILT_S2)
+        move    x0,x:(r5+VS_FILT_S3)
+        move    x0,x:(r5+VS_FILT_S4)
+        move    x0,x:(r5+VS_FILT_DEN)
+vgh_ret:
+        move    y:<Y_TMP9,a             ; Restore VX_FLAGS in a1!
+        rts
+
+; -----------------------------------------------------------------------------
+; Ghost-First (~78%) & Two-Tier H8S Dynamic CPU Protection Hook (`vc_cpu_guard`)
+;   Ghost Shed (>= ~78%, $5800): Fast-fade quietest active ghost (v=8..11) FIRST.
+;   Tier 1 (> ~81%, $5C00):      Only if no ghosts active, fade quietest releasing H8S voice.
+;   Tier 2 (> ~89%, $6500):      Emergency release + fade quietest held H8S voice.
 ; -----------------------------------------------------------------------------
 vc_cpu_guard:
-        move    #<Y_VOICE_BASE,r4
+        move    #>Y_VOICE_BASE+8*Y_VOICE_STRIDE,r4 ; Ghost 0 Y_VSTATE ($011F)
         move    #<Y_VOICE_STRIDE,n4
-        move    x:<X_P_ONE,b            ; Best (quietest) releasing env level
+        move    x:<X_P_ONE,b            ; Best (quietest) ghost env level
+        move    #<0,r2                  ; Ptr to quietest active ghost
+        do      #$04,vcg_gh_end
+        move    y:(r4+VY_ENV1_LVL),a
+        tst     a
+        jeq     <vcg_gh_nx
+        cmp     b,a
+        jgt     <vcg_gh_nx              ; <= wins so even full-scale $7FFFFF ghost is eligible!
+        tfr     a,b       r4,r2
+vcg_gh_nx:
+        move    (r4)+n4
+        nop                             ; Keep vcg_gh_nx <= LA-2!
+        nop
+vcg_gh_end:
+        move    r2,a
+        tst     a
+        jne     <vcg_fade               ; Active ghost found -> shed ghost ONLY!
+
+        ; No active ghosts remain: only touch H8S voices (0..7) above BLK_GUARD_T1 (~81%)!
+        move    y:>Y_CPU_LOAD_LAST,a
+        cmp     #>BLK_GUARD_T1,a
+        jle     <vcg_done
+
+        move    #<Y_VOICE_BASE,r4       ; n4=stride, b=$7FFFFF, r2=0 already initialized!
         move    b,x0                    ; Best (quietest) held env level (1w!)
         move    x0,y:<Y_TMP0
-        move    #<0,r2                  ; Ptr to quietest releasing voice
         move    #<0,r1                  ; Ptr to quietest held voice
         do      #$08,vcg_scan_end
         move    y:(r4+VY_ENV1_LVL),a

@@ -6,8 +6,8 @@
 
 ```mermaid
 flowchart LR
-    H8S["H8S/2320 Host OS + Verified >=0x04000 UI/LFO3/Arp Hooks\nKeys / Knobs / MIDI / Live CGRAM / Telemetry / MenuBtn 2,3,4"] -->|"HI08 Polled Bridge\nX:$0000..$051D\nY:$0077..$011E"| CTRL["ctrl_update_block (fs/32)\nAnalog RC ADSRs, 32 LFOs + Global LFO 3 + 15-Dst Mod Matrix\nMixer Mods, Glide, Pan Spread + Pan LFO, ZDF/Phaser, CPU Guard"]
-    CTRL --> VOICES["render_block_8_voices (DO #$20)\n8 Poly Voices × 3 Modern Oscs (Character Morphs)\n+ Sync / Ring / TZFM / Noise"]
+    H8S["H8S/2320 Host OS + Verified >=0x04000 UI/LFO3/Arp Hooks\nKeys / Knobs / MIDI / Live CGRAM / Telemetry / MenuBtn 2,3,4"] -->|"HI08 Polled Bridge\nX:$0000..$051D\nY:$0077..$011E"| CTRL["ctrl_update_block (fs/32)\n12-Voice (8 H8S + 4 Ghost Release), Analog RC ADSRs, 32 LFOs + Global LFO 3 + 15-Dst Mod Matrix\nMixer Mods, Glide, Pan Spread + Pan LFO, ZDF/Phaser, Ghost-First CPU Guard"]
+    CTRL --> VOICES["render_block_8_voices (DO #$20)\n12 Effective Voices (8 H8S + 4 Ghost Release) × 3 Modern Oscs (Character Morphs)\n+ Sync / Ring / TZFM / Noise"]
     VOICES --> FILT["filter_zdf_block (DO #$20)\n24 dB Ladder (c=0.50 Comp) / 12 dB SVF / 4-Stage Phaser\n+ Wide-Open LP Bypass"]
     FILT --> BUS["Y_MIX_BUF_L/R[32]\n+12 dB Synth Bus Boost"]
     BUS --> DIST["fx_dist_block (96 kHz 2× OS)\n4-Mode (Tube / H-Clip / Rectif / SRR)\n2-Page Dist Menu + Phase-Aligned Mix + DC Block"]
@@ -28,45 +28,47 @@ flowchart LR
 
 ## 2. Memory Map & Resource Budget
 
-### P-RAM Layout (`3,627 / 3,660` Words — `99.1%` Used, `33` Words Free — `v1.7.2`)
-The stock H8S bootloader loads up to `3,660` 24-bit words starting at `P:$0000`. Because `M_IPRP = $000001` and only the ESAI Transmit Last Slot interrupt (`P:$003E`, `TLIE`) is enabled, both unused flash-backed IVT pockets (`P:$0002..$003D` = 60 words and `P:$0040..$00FF` = 192 words) are 100% utilized with `0` undecoded Ghidra words and `0` `lra` instructions.
+### P-RAM Layout (`3,653 / 3,660` Words — `99.8%` Used, `7`w Main Tail + `2`w IVT2 + `2`w IVT1 = `11`w Free — `v1.7.3`)
+The stock H8S bootloader loads up to `3,660` 24-bit words starting at `P:$0000`. Because `M_IPRP = $000001` and only the ESAI Transmit Last Slot interrupt (`P:$003E`, `TLIE`) is enabled, both unused flash-backed IVT pockets (`P:$0002..$003D` = 60 words and `P:$0040..$00FF` = 192 words) are heavily utilized with `0` undecoded Ghidra words and `0` `lra` instructions.
 
 | Region / Module | P-Words | Address Range / Role |
 |---|---:|---|
-| `src/main.asm` (incl. IVT Pocket 1 & `P:$0000..$003F`) | 77 | Reset (`$0000`), `awb_master_limiter` + `fz_sat` + `bio_clr_256` + `p_ss_ratios` (`$0002..$003D`), `audio_isr` vector (`$003E`), `main_block_loop` |
-| `src/inc/fx_eq.inc` (IVT Pocket 2 `P:$0040..$00FF`) | 192 | 3-Band Stereo TPT EQ (w/ 0 dB bypass state clear), `synth_bus_boost`, relocated helpers (`vc_inv_lut`, `vc_div_q23`, `vc_mix_chk`, `vc_exp_lut`, `va_run_osc`, `va_mix_osc_block`, `ow_noise_pre`, `owf_fold_1`) |
-| `src/inc/hw_init.inc` | 195 | PLL, AAR0/1, ping-pong DMA0..4 (inline DE bit), ESAI, CODEC SPI, boot Sine LUT, EQ consts, & `boot_init_zp_pool` (`21w` zero-page constant/pointer pool) |
-| `src/inc/hi08.inc` | 46 | Boot handshake (`HF3`, `Y:$0FFF`, `Y:$002C`, `Y:$002B`), `hi08_poll` |
-| `src/inc/audio_io.inc` | 192 | Minimal `audio_isr` (32-sample half toggle, ~1.5% est. silicon), ESAI TX0/1/2 + DAX, LEDs (`bclr x:<<M_PRRC`) |
-| `src/inc/voice_ctrl.inc` | 1,316 | `fs/32` control, Analog RC ADSRs (exp `AMPD`/`AMPR`/`FLTD` + `FLTS`), 32 LFOs (**true free-running global `Common=ON`**, **instant Block-0 `Delay=0`**), **Global LFO 3 (7 Dests + `OFF` + Note-On Delay)**, **3-Slot Mod Matrix (8 Src → 15 Dst incl. Cross-Mod `M2AM`/`M3AM`)**, Noise Env 2, Pan Spread + Pan LFO, Mixer Mods, CPU Guard (`lsr a` normalized `Y_CPU_LOAD_LAST`), ZDF/Phaser ctrl (w/ Bypass `VS_FILT_CUR` tracking) |
-| `src/inc/osc_engine.inc` | 838 | 17 `DO #$20` oscillator kernels, **Osc Character morphs**, intense `Waves 12..16` post-pass, **All-Naive loop-inverted 7-saw `SSAW7` + $f_0$-tracking HPF**, `DO #$02` Fat Saw, 180°-boot-aligned Flat-Top mipmaps |
-| `src/inc/filter_zdf.inc` | 295 | 24 dB Roland/Prophet ZDF Ladder (**`c = 0.50` exact Analog resonance bass comp**) + 12 dB Cytomic TPT SVF (incl. **Notch**) + **Per-Voice 4-Stage Phaser (`Type 4`)**, **Analog/Digital Model**, **Tube/Hard/Wrap OD**, Wide-Open LP Bypass |
-| `src/inc/voice_audio.inc` | 213 | 8-voice `DO #$20` block render, mid-voice `hi08_poll`, MSB-aligned `VS_FLAGS`, fast `a2` Hard Sync, ZDF/Phaser hook, stereo L/R amp ramp |
-| `src/inc/fx_dist.inc` | 263 | 4-Mode 2× OS (96 kHz) Stereo Distortion (`Tube`/`H-Clip`/`Rectif`/`SRR`), 3.0-smp phase-aligned `Dist Mix`, LFO 3 `Dist Drv` mod (clamped), DC Blocker |
-| **Total Span (`P:$0000..$0E2A`)** | **3,627** | **`33`w free in Main Tail (`P:$0E2B..$0E4B`), `0` undecoded Ghidra words, `0` `lra`** |
+| `src/main.asm` (incl. IVT Pocket 1 & `P:$0000..$003F`) | 75 | Reset (`$0000`), `awb_master_limiter` + `fz_sat` + `bio_clr_256` + `p_ss_ratios` (`$0002..$003B`, `2`w free), `audio_isr` vector (`$003E`), `main_block_loop` |
+| `src/inc/fx_eq.inc` (IVT Pocket 2 `P:$0040..$00FF`) | 190 | 3-Band Stereo TPT EQ (w/ 0 dB bypass state clear), `synth_bus_boost`, relocated helpers (`vc_inv_lut`, `vc_div_q23`, `vc_mix_chk`, `vc_exp_lut`, `va_run_osc`, `va_mix_osc_block`, `ow_noise_pre`, `owf_fold_1`, **`vgh_copy_x`/`vgh_copy_y`**; `2`w free) |
+| `src/inc/hw_init.inc` | 193 | PLL, AAR0/1, ping-pong DMA0..4 (inline DE bit), ESAI, CODEC SPI, boot Sine LUT, EQ consts, & `boot_init_zp_pool` (`21w` zero-page constant/pointer pool) |
+| `src/inc/hi08.inc` | 45 | Boot handshake (`HF3`, `Y:$0FFF`, `Y:$002C`, `Y:$002B`), `hi08_poll` |
+| `src/inc/audio_io.inc` | 180 | Minimal `audio_isr` (32-sample half toggle, ~1.5% est. silicon), ESAI TX0/1/2 + DAX, LEDs (`bclr x:<<M_PRRC`) |
+| `src/inc/voice_ctrl.inc` | 1,430 | `fs/32` control across **12 voices (`8` H8S + `4` DSP Ghost Release)**, `vc_ghost_handoff` (`X_OLD_PITCH` shadow, Legato/Mono-Retrig/`78%` guards, zero-click reset), Analog RC ADSRs, 32 LFOs, Global LFO 3, 3-Slot Mod Matrix, Pan Spread + Pan LFO, **Ghost-First (`>= 78%` `$5800`) CPU Guard**, ZDF/Phaser ctrl |
+| `src/inc/osc_engine.inc` | 806 | 17 `DO #$20` oscillator kernels, Osc Character morphs, intense `Waves 12..16` post-pass, All-Naive 7-saw `SSAW7` + $f_0$-tracking HPF, `DO #$02` Fat Saw, 180°-boot-aligned Flat-Top mipmaps (12-voice boot init) |
+| `src/inc/filter_zdf.inc` | 279 | 24 dB Roland/Prophet ZDF Ladder (`c=0.50` comp, parallel-folded `-2,816` cyc) + 12 dB Cytomic TPT SVF (incl. Notch) + Per-Voice 4-Stage Phaser (`Type 4`), Analog/Digital Model, Tube/Hard/Wrap OD, Wide-Open LP Bypass |
+| `src/inc/voice_audio.inc` | 206 | **12-voice (`8` H8S + `4` Ghost Release)** `DO #$20` block render, mid-voice `hi08_poll`, MSB-aligned `VS_FLAGS`, fast `a2` Hard Sync, ZDF/Phaser hook, stereo L/R amp ramp |
+| `src/inc/fx_dist.inc` | 245 | 4-Mode 2× OS (96 kHz) Stereo Distortion (`Tube`/`H-Clip`/`Rectif`/`SRR`), contiguous 4-aligned L/R rings, 3.0-smp phase-aligned `Dist Mix`, LFO 3 `Dist Drv` mod (clamped), DC Blocker |
+| **Total Span (`P:$0000..$0E44`)** | **3,653** | **`7`w free Main Tail (`P:$0E45..$0E4B`) + `2`w IVT2 + `2`w IVT1 = `11`w free; `0` undecoded Ghidra words, `0` `lra`** |
 
 ### Internal X-RAM (`X:$0000..$2BFF` — Silicon Ceiling `X:$2BFF`)
 - `X:$0008..$0020`: Zero-page constant/pointer pool (`X_P_ONE..X_P_MIPCLN`, 21 words initialized by `boot_init_zp_pool`) + 4 promoted single-word private audio scalars (`X_LIM_GAIN`, `X_FX_DIST_WAS`, `X_VOL_PH_STEP`, `X_PAN_LFO_PH`; 0 stock H8S hits).
-- `X:$0025..$051D`: Stock H8S parameter mirror (8 voices at `X:$002E + v*$64`, incl. `VX_VEL = +$40` raw Note-On velocity; Part 1 Synth FX `X:$04E2..$051D` incl. `X_DIST_MIX = $04FE`, Global LFO 3 `X:$0500..$0508`, `X_FILT_CHAR = $0509`, `X_DIST_TYPE = $050C`, **3-Slot Mod Matrix `X_MM_ANY = $050D` + `X_MM_SLOTS = $050E..$0516`**, `X_PAN_SPREAD = $0519`, and Pan Mod LFO `X:$051A..$051D`).
+- `X:$0025..$051D`: Stock H8S parameter mirror (8 voices at `X:$002E + v*$64`, incl. `VX_VEL = +$40` raw Note-On velocity; Part 1 Synth FX `X:$04E2..$051D` incl. `X_DIST_MIX = $04FE`, Global LFO 3 `X:$0500..$0508`, `X_FILT_CHAR = $0509`, `X_DIST_TYPE = $050C`, 3-Slot Mod Matrix `X_MM_ANY = $050D` + `X_MM_SLOTS = $050E..$0516`, `X_PAN_SPREAD = $0519`, and Pan Mod LFO `X:$051A..$051D`).
 - `X:$1000..$13FF`: Boot-generated 1,024-word Sine LUT (`±0.5` Q23).
 - `X:$1400..$1BFF`: Boot-generated 8-band × 256-sample 180°-phase-aligned Flat-Top Clean Saw mipmap (`X_MIP_CLEAN`, reset @ `idx = 128` matching naive signed phase `b1`), used by Virus Fat Saw.
 - `X:$1C00..$1C7F`: 32-sample block scratch (`X_OSC_BUF`, `X_OSC2_BUF`, `X_SYNC_TM`, `X_PH_BUF`).
-- `X:$2000..$21FF`: Per-voice hot audio state (`8 voices × $40` words: 3 unified 8-word osc blocks, amp/pan ramps, Virus FatSaw phases `+$20..+$25`, Mod Matrix persistent slots `VS_MM_REL/LFO1R/LFO2R/LFOA/DEC/FLTD/FLTS` `+$26..+$2C`, `1w`/voice free `+$2D`, ZDF/Phaser states `VS_FILT_S1..S4` & `VS_FILT_DEN`, LFO S&H latches).
-- `X:$2200..$2207`: Boot-initialized 3-Band TPT EQ constants (`$2200..$2204`), `X_LFO3_SH` (`$2205`), and permanently-zero `X_MM_ZERO` anchor (`$2206..$2207`).
-- `X:$2210..$228F`: Dedicated 7-Saw Supersaw phase + HPF state (`X_SS_PH_BASE`, `8 voices × $10` words).
-- `X:$2290..$2BFF`: **2,416 words free** 0-wait internal X-RAM (`+ 8w` at `$2208..$220F`, `+ 896w` at `$1C80..$1FFF`).
+- `X:$2000..$22FF`: Per-voice hot audio state (**12 voices × `$40` = 768w** contiguous: `v = 0..7` H8S `$2000..$21FF`, **`v = 8..11` DSP Ghost Release `$2200..$22FF`**).
+- `X:$2300..$2307`: Boot-initialized 3-Band TPT EQ constants (`$2300..$2304`), `X_LFO3_SH` (`$2305`), and permanently-zero `X_MM_ZERO` anchor (`$2306..$2307`).
+- `X:$2310..$23CF`: Dedicated 7-Saw Supersaw phase + HPF state (`X_SS_PH_BASE`, **12 voices × `$10` = 192w** contiguous).
+- `X:$23D0..$23E7`: **`X_OLD_PITCH`** (`8 × 3` = 24w) per-H8S-voice saved `O1/O2/O3_PITCH` shadow for click-free Ghost Release hand-off.
+- `X:$2400..$258F`: **`X_GHOST_VX`** (`4 × $64` = 400w) Ghost Release parameter snapshots (isolated from Part 0 FX at `X:$04A6`).
+- `X:$2590..$2BFF`: **1,648 words free** 0-wait internal X-RAM (`+ 896w` at `$1C80..$1FFF`).
 
 ### Internal Y-RAM (`Y:$0000..$1BFF`) & External SRAM (`X:$040000..$07FFFF`)
-- `Y:$0000..$000F`: Zero-page 15-word Mod Matrix Destination Bus (`Y_MM_DST..Y_MM_M3AM`, incl. `Y_MM_FLTD` `$0B`, `Y_MM_FLTS` `$0C`, Cross-Mod `Y_MM_M2AM` `$0D`, `Y_MM_M3AM` `$0E`) + `Y_GLFO_VBASE` (`Y:$000F`, last active voice `&VX_LFO1_WAVE` ptr for free-running `Common=ON` LFO 1/2).
-- `Y:$0010..$003F`: Zero-page single-cycle scratch (`Y_TMP0..Y_TMP9`, 7-word `audio_isr` save area `Y:$0022..$0028`, DMA/DAX/LED counters, LFO 3 outputs `Y:$0034..$003A`, and promoted zero-page audio scalars `Y_VOL_MAIN_CUR/STEP`, `Y_VOL_PH_CUR`, `Y_PAN_VAL`, `Y_FX_DIST_CUR` at `Y:$003B..$003F`).
-- `Y:$0062..$006E`: Smoothed physical pots & MIDI controllers (`$62..$68`) extended into zero-copy Mod Matrix Source Bus `Y_MM_SRCS` (`$66..$6E`: MW, AT, [Breath], raw LFO3, Env1, Env2, LFO1, LFO2, Vel).
-- `Y:$0077..$011E`: Per-voice H8S readback & control state (`8 voices × $15` words, including `VY_LFO1_PREV`/`VY_LFO2_PREV` and `VY_LFO1_DLY`/`VY_LFO2_DLY`).
-- `Y:$0400..$0487`: Precomputed Supersaw detuned phase increments (`$0400..$047F`) & per-voice smoothed base cutoff (`$0480..$0487`).
-- `Y:$0530..$053C`: `Y_SS_RATIOS` (`$0530..$0536`), `Y_GLFO1_PH`/`Y_GLFO2_PH` (`$0538..$0539`, true free-running global LFO 1/2 phases immune to H8S `0x14512`), and `Y_CPU_LOAD_LAST` (`$053C`, 32-sample `M_TCR1` block ticks normalized via `lsr a` to 16-sample scale `$7140` = 100% @ 48 kHz).
+- `Y:$0000..$000F`: Zero-page 15-word Mod Matrix Destination Bus (`Y_MM_DST..Y_MM_M3AM`) + `Y_GLFO_VBASE` (`Y:$000F`, last active H8S voice `v < 8` `&VX_LFO1_WAVE` ptr for free-running `Common=ON` LFO 1/2).
+- `Y:$0010..$003F`: Zero-page single-cycle scratch (`Y_TMP0..Y_TMP9`, 7-word `audio_isr` save area `Y:$0022..$0028`, DMA/DAX/LED counters, **`Y_TMR_PREV` promoted to `$002D`**, LFO 3 outputs `Y:$0034..$003A`, and promoted zero-page audio scalars `Y_VOL_MAIN_CUR/STEP`, `Y_VOL_PH_CUR`, `Y_PAN_VAL`, `Y_FX_DIST_CUR` at `Y:$003B..$003F`).
+- `Y:$0062..$006E`: Smoothed physical pots & MIDI controllers (`$62..$68`) extended into zero-copy Mod Matrix Source Bus `Y_MM_SRCS` (`$66..$6E`).
+- `Y:$0077..$0172`: Per-voice control state (**12 voices × `$15` = 252w** contiguous: `v = 0..7` H8S readback `Y:$0077..$011E`, **`v = 8..11` DSP Ghost Release `Y:$011F..$0172`**, strictly `< Y:$0177` with 0 H8S collisions).
+- `Y:$0400..$04CB`: Precomputed Supersaw detuned phase increments (`12 × $10`, `$0400..$04BF`) & per-voice smoothed base cutoff (`Y_FILT_BASE_SM`, `12`w, `$04C0..$04CB`).
+- `Y:$0530..$053C`: `Y_SS_RATIOS` (`$0530..$0536`), `Y_GLFO1_PH`/`Y_GLFO2_PH` (`$0538..$0539`), and `Y_CPU_LOAD_LAST` (`$053C`, 32-sample `M_TCR1` block ticks normalized via `lsr a` to 16-sample scale `$7140` = 100% @ 48 kHz).
 - `Y:$0600..$09FF`: Free H8S boot-uploaded math tables — 512-word `2^x` exponential LUT (`Y:$0600`) and 512-word `0.25/x` reciprocal LUT (`Y:$0800`).
 - `Y:$1000..$127F`: 32-sample ping-pong ESAI DMA buffers (`RX0/1`, `TX0/1/2` × 2 halves × 64 words).
 - `Y:$1280..$12FF`: 32-sample stereo synth bus (`Y_MIX_BUF_L/R`), per-voice mix (`Y_VOICE_MIX`), and Virus FatSaw accumulator (`Y_SS_ACC`).
-- `Y:$1300..$1323`: Contiguous FX, SRR (`Y_FX_DIST_L/R_ST..SRR` cleared via `rep #$1c`), and Global LFO 3 runtime state (**2,268 words free** Y-RAM `Y:$1324..$1BFF`).
+- `Y:$1300..$1325`: Contiguous 4-aligned FX Distortion L/R rings + SRR (`$1300..$131D`, cleared via `rep #$1e`) and 3-Band TPT EQ state (`Y_FX_EQ_L/R` `$131E..$1325`; **2,266 words free** Y-RAM `Y:$1326..$1BFF`).
 - `X:$040000..$0413FF` (External 256K SRAM): 5 morphing spectral wavetables (4 frames × 256 samples each), procedurally generated at boot.
 
 ### H8S/2320 ROM Caves & Custom SRAM Summary (Full Map in [`docs/CAVES.md`](CAVES.md))
@@ -82,9 +84,11 @@ Audio is processed in **32-sample ping-pong blocks (`0.67 ms` latency @ 48 kHz)*
 
 1. **Minimal `audio_isr` (`src/inc/audio_io.inc`):** Saves only 7 zero-page registers, feeds DAX S/PDIF from the active TX1 half, and on every 32nd frame measures exact 1-sample `M_TCR1` period (`dt >> 5`), toggles `Y_DMA_HALF`, reloads ESAI DMA0..4 (`$40`-word halves, `$80`-word channel stride), and raises `Y_BLOCK_READY = 1`.
 2. **Block Control Rate (`ctrl_update_block`, `fs/32 = 1.5 kHz`):** Runs once per 32-sample block (halving per-voice control overhead from ~14.7% → ~12.5% of total 8-voice CPU). All envelopes (biases `$6F`/`$76`, floor `$1C`), LFO rates/delays, portamento, and pot/MIDI smoothers are rescaled 1:1 to `fs/32`, with 32-sample linear ramps (`>> 5`) for voice L/R amplitudes, filter cutoff `G`, and Main/Phones volumes.
-3. **Two-Tier Dynamic CPU Protection (`vc_cpu_guard`) & Idle Telemetry:** Measures exact wall-clock 32-sample `M_TCR1` ticks and applies `lsr a` before storing `Y_CPU_LOAD_LAST` (`Y:$053C`), preserving the exact 48 kHz telemetry scale (`$7140` = 100%) and H8S idle bar calibration:
-   - **Tier 1 (`> 81%`, `$5C00`):** Fast-fades (`-50%`/blk) the quietest releasing voice and triggers the H8S idle-screen **400 ms Lightning Bolt**.
-   - **Tier 2 (`> 89%`, `$6500`):** Emergency fast-fade of the quietest held voice so worst-case 8-voice dual-Supersaw + 24 dB NL + FX chords never crackle or overrun.
+3. **Ghost-First (`>= 78%`) & Two-Tier H8S Dynamic CPU Protection (`vc_cpu_guard`) & Idle Telemetry:** Measures exact wall-clock 32-sample `M_TCR1` ticks and applies `lsr a` before storing `Y_CPU_LOAD_LAST` (`Y:$053C`), preserving the exact 48 kHz telemetry scale (`$7140` = 100%) and H8S idle bar calibration:
+   - **Ghost Release (`v = 8..11`, 0 B H8S):** On polyphonic voice steal (`VX_FLAGS` bit 7 + `ATK1 = 1` + `VY_ENV1_LVL >= $010000` + Mono-Retrig guard + `< 78%` spawn gate), hands off live voice state (`VX_*` patched from `X_OLD_PITCH[8×3]` / `Y_FILT_BASE_SM` / `VY_PORTA_CUR`, `X_VSTATE`, `X_SS_PH_BASE`, `Y_VSTATE` forced to `gate = 0`) into a free/quietest ghost slot and zero-resets voice `v` for clickless 12-voice release bloom.
+   - **Ghost Shed (`>= 78%`, `$5800`):** Fast-fades (`-50%`/blk) the quietest active **ghost** slot (`v = 8..11`) FIRST without touching any H8S-owned voice (`0..7`).
+   - **Tier 1 (`> 81%`, `$5C00`):** Only when no ghosts remain, fast-fades (`-50%`/blk) the quietest releasing H8S voice and triggers the H8S idle-screen **400 ms Lightning Bolt**.
+   - **Tier 2 (`> 89%`, `$6500`):** Emergency fast-fade of the quietest held H8S voice so worst-case chords never crackle or overrun.
 
 ---
 

@@ -356,7 +356,8 @@ X_SYNC_TM       equ     $1c40       ; Hard Sync sub-sample t_m block (<0 = no wr
 X_PH_BUF        equ     $1c60       ; Effective 24-bit phase block (32 words: X:$1C60..$1C7F)
 ; X:$1C80..$1FFF (896 words) free internal X-RAM
 
-; Clean-room per-voice hot audio state in X-RAM: X:$2000 + v * $40 (8 voices = 512 words: $2000..$21FF)
+; Clean-room per-voice hot audio state in X-RAM: X:$2000 + v * $40 (12 voices = 768w: $2000..$22FF)
+;   v = 0..7 H8S-owned voices ($2000..$21FF); v = 8..11 DSP Ghost Release slots ($2200..$22FF)
 ; Unified 8-word per-oscillator blocks (+0=PH,+1=INC,+2=WAVE,+3=LVL,+4=PW,+5=CLB,+6=INV,+7=MIP)
 X_VSTATE_BASE   equ     $2000
 X_VSTATE_STRIDE equ     $0040
@@ -444,26 +445,29 @@ VS_FILT_DEN     equ     $3d         ; Hoisted 1/(1+k*G^4) [24dB] or a2=g*a1 [12d
 VS_LFO1_SH      equ     $3e         ; Per-voice LFO 1 latched S&H value
 VS_LFO2_SH      equ     $3f         ; Per-voice LFO 2 latched S&H value
 
-; X:$2200..$2204: Boot-initialized 3-Band TPT EQ constants (0-wait X-RAM for parallel moves!)
-X_EQ_CONSTS     equ     $2200       ; [G_lo, G_hi, a1, a2, a3] (X:$2200..$2204)
-X_LFO3_SH       equ     $2205       ; Global LFO 3 latched S&H value (0-wait X-RAM)
-X_MM_ZERO       equ     $2206       ; Permanently-zero 2-word anchor (X:$2206..$2207) for LFO 3 r5+VS_MM_LFOR/A!
-; Dedicated 7-Saw Supersaw phase + HPF state: X:$2210 + v*$10 (8 voices x 16 = 128w: $2210..$228F)
+; X:$2300..$2307: Boot-initialized 3-Band TPT EQ constants & Global LFO 3 / MM anchors
+X_EQ_CONSTS     equ     $2300       ; [G_lo, G_hi, a1, a2, a3] (X:$2300..$2304)
+X_LFO3_SH       equ     $2305       ; Global LFO 3 latched S&H value (0-wait X-RAM)
+X_MM_ZERO       equ     $2306       ; Permanently-zero 2-word anchor (X:$2306..$2307) for LFO 3 r5+VS_MM_LFOR/A!
+; Dedicated 7-Saw Supersaw phase + HPF state: X:$2310 + v*$10 (12 voices x 16 = 192w: $2310..$23CF)
 ;   +$00..+$06 = Osc 1 PH0..6, +$07 = Osc 1 HPF; +$08..+$0E = Osc 2 PH0..6, +$0F = Osc 2 HPF
-X_SS_PH_BASE    equ     $2210
+X_SS_PH_BASE    equ     $2310
 X_SS_PH_STRIDE  equ     $0010
-; X:$2290..$2BFF (2,416 words) free internal X-RAM (+ 10w at $2206..$220F)
+; Phase 2 (v1.7.3) 12-Voice Ghost Release Shadow & Snapshot Buffers (0-wait internal X-RAM)
+X_OLD_PITCH     equ     $23d0       ; 8 H8S voices x 3 words [O1/O2/O3_PITCH] shadow ($23D0..$23E7)
+X_GHOST_VX      equ     $2400       ; 4 Ghost Release VX_* snapshots x $64 = 400w ($2400..$258F)
+; X:$2590..$2BFF (1,648 words) free internal X-RAM (+ 896w at $1C80..$1FFF)
 
 ; External 256K SRAM (X:$040000..$07FFFF):
 X_WT_BASE       equ     $040000     ; 5 Morphing Spectral Wavetables x 4 frames x 256 ($040000..$0413FF)
 ; X:$041400..$07FFFF (257,024 words) reserved for Stage 4 stereo FX delay/reverb/chorus!
 
 ; Clean-room private Y-RAM (untouched by H8S!)
-; Precomputed Supersaw detuned increments: Y:$0400 + v*$10 (8 voices x 16 words: $0400..$047F)
+; Precomputed Supersaw detuned increments: Y:$0400 + v*$10 (12 voices x 16 words: $0400..$04BF)
 ;   +$00..+$06 = Osc 1 7 detuned increments, +$08..+$0E = Osc 2 7 detuned increments
 Y_SS_INC_BASE   equ     $0400
 Y_SS_INC_STRIDE equ     $0010
-Y_FILT_BASE_SM  equ     $0480       ; Per-voice smoothed VX_FILT_CUTOFF (8 words: Y:$0480..$0487)
+Y_FILT_BASE_SM  equ     $04c0       ; Per-voice smoothed VX_FILT_CUTOFF (12 words: Y:$04C0..$04CB)
 
 ; v1.6.1 Zero-Page Mod Matrix Destination Bus (Y:$0000..$000A — verified 0 H8S/DSP hits in Y:$0000..$000F!)
 ; Enables 1-word / 1-cycle short-address `y:<Y_MM_...` taps across all 11 destinations!
@@ -544,5 +548,6 @@ Y_CPU_LOAD_LAST equ     $053c       ; Last measured block TCR1 ticks (16-smp nor
 SR_THRESHOLD    equ     $000763     ; Timer 1 midpoint between 48k ($0714) and 44.1k ($07B4)
 BLK_CPU80_THR   equ     $005a00     ; ~80% of 16-sample 48kHz budget (16 * $0714 = $7140)
 BLK_CPU95_THR   equ     $006c00     ; ~95% of 16-sample 48kHz budget (overrun threshold)
-BLK_GUARD_T1    equ     $005c00     ; ~81% Tier 1 CPU guard: fast-fade quietest releasing voice
-BLK_GUARD_T2    equ     $006500     ; ~89% Tier 2 emergency guard: fast-fade quietest held voice
+BLK_GUARD_GHOST equ     $005800     ; ~78% Ghost-only spawn gate & ghost-first CPU guard shed
+BLK_GUARD_T1    equ     $005c00     ; ~81% Tier 1 CPU guard: fast-fade quietest releasing H8S voice
+BLK_GUARD_T2    equ     $006500     ; ~89% Tier 2 emergency guard: fast-fade quietest held H8S voice

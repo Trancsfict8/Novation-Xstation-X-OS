@@ -721,12 +721,12 @@ bio_eq_end:
         move    #<X_VSTATE_STRIDE,n5
         move    #<Y_VOICE_BASE,r4
         move    #<Y_VOICE_STRIDE,n4
-        move    #>X_SS_PH_BASE,r0          ; Linear walk: 8 voices x 16 words ($2210..$228F)
+        move    #>X_SS_PH_BASE,r0          ; Linear walk: 12 voices x 16 words ($2310..$23CF)
         move    #<$09,n0                   ; Advance +$07 (HPF1) + 9 -> next voice +$10!
         move    #>$51eb85,x1               ; Non-uniform quadratic stagger delta (0.320 cyc)
         move    #>osc_w0_sine,y0           ; Safe default handler ptr
         move    x:<X_P_MIPCLN,y1           ; Safe default mipmap ptr
-        do      #$08,bio_ss_ph_v_end
+        do      #$0c,bio_ss_ph_v_end
         move    x:<X_P_ONE,x0              ; Full-scale default LFO delay/fade (1.0)
         move    x0,y:(r4+VY_LFO1_DLY)
         move    x0,y:(r4+VY_LFO2_DLY)

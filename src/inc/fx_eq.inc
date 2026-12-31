@@ -266,3 +266,19 @@ va_mix_osc_block:
         move    a,y:(r4)+
 vmo_end:
         rts
+
+; Shared Ghost Release block-copy helpers in freed IVT2 pocket (10w total; 2w free!)
+; Inputs: r1 = src ptr, r2 = dst ptr, a1 = word count (clobbers x0; advances r1, r2)
+vgh_copy_x:
+        do      a1,vcx_end
+        move    x:(r1)+,x0
+        move    x0,x:(r2)+
+vcx_end:
+        rts
+
+vgh_copy_y:
+        do      a1,vcy_end
+        move    y:(r1)+,x0
+        move    x0,y:(r2)+
+vcy_end:
+        rts

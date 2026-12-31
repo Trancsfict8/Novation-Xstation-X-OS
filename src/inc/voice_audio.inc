@@ -260,7 +260,7 @@ rb_next_voice:
         add     #$01,a
         move    a1,y:<Y_TMP4
         move    (r5)+n5
-        cmp     #$08,a
+        cmp     #$0c,a
         jlt     <rb_voice_loop
         rts
 
