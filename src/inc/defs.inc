@@ -314,11 +314,11 @@ Y_FX_DIST_R_SRR equ     $131c       ; Distortion Mode 3 (SRR) Right state [srr_p
 ; 3-Band TPT EQ per-channel state (4 words/ch: s_lo, s_hi, ic1_mid, ic2_mid)
 Y_FX_EQ_L       equ     $131e       ; Left channel EQ state  (Y:$131E..$1321)
 Y_FX_EQ_R       equ     $1322       ; Right channel EQ state (Y:$1322..$1325)
-; v2.0.0 Global Stereo 4-Stage FX Phaser state (12 contiguous words + LFO phase)
-Y_FX_PH_L       equ     $1326       ; Left Phaser state  [fb_lp, dc_est, s1, s2, s3, s4] (Y:$1326..$132B)
-Y_FX_PH_R       equ     $132c       ; Right Phaser state [fb_lp, dc_est, s1, s2, s3, s4] (Y:$132C..$1331)
-Y_FX_PH_LFO     equ     $1332       ; Global Stereo Phaser LFO 24-bit phase accumulator
-; Y:$1333..$1BFF (2,253 words) free internal Y-RAM!
+; v2.0.0 Global Stereo 4-Stage FX Phaser state (10 contiguous words + LFO phase)
+Y_FX_PH_L       equ     $1326       ; Left Phaser state  [s1, s2, s3, s4, ap4_prev] (Y:$1326..$132A)
+Y_FX_PH_R       equ     $132b       ; Right Phaser state [s1, s2, s3, s4, ap4_prev] (Y:$132B..$132F)
+Y_FX_PH_LFO     equ     $1330       ; Global Stereo Phaser LFO 24-bit phase accumulator
+; Y:$1331..$1BFF (2,255 words) free internal Y-RAM!
 
 Y_SM_MAIN_VOL   equ     $0062       ; Smoothed X:$0021..$0027 (7 words)
 Y_SM_PHONES_VOL equ     $0063

@@ -1517,15 +1517,15 @@ def run_checks(wav_dir: Path | None = None) -> None:
         assert [ep_byp.Y[S["Y_MIX_BUF_L"] + i] for i in range(64)] == orig_in, "Phaser True Bypass not bit-exact!"
         assert byp_cyc <= 16, f"Phaser True Bypass too slow: {byp_cyc} cyc"
 
-        # Gate 2: 50/50 Notch Cancellation at Level=127 (frozen LFO=$400000 -> u=0.5, fc~645 Hz -> notch @ 267 Hz & 1557 Hz)
+        # Gate 2: Loudness-compensated 50/50 Notch Cancellation at Level=127 (notches <= -40 dB, passband ~+2.5 dB!)
         db_n1, _, _, _, act_cyc = _run_fx_phaser(267.0, 0x7FFE00, 0, 0, 0, lfo_init=0x400000)
         db_pb, _, _, _, _ = _run_fx_phaser(645.0, 0x7FFE00, 0, 0, 0, lfo_init=0x400000)
         db_n2, _, _, _, _ = _run_fx_phaser(1557.0, 0x7FFE00, 0, 0, 0, lfo_init=0x400000)
-        assert db_n1 < -30.0 and db_n2 < -30.0 and abs(db_pb) < 1.0, (
-            f"FX Phaser 50/50 notches failed: 267Hz={db_n1:.1f}dB, 645Hz={db_pb:.2f}dB, 1557Hz={db_n2:.1f}dB"
+        assert db_n1 <= -40.0 and db_n2 <= -40.0 and 2.0 < db_pb < 3.0, (
+            f"FX Phaser 50/50 notches/+2.5dB PB failed: 267Hz={db_n1:.1f}dB, 645Hz={db_pb:+.2f}dB, 1557Hz={db_n2:.1f}dB"
         )
 
-        # Gate 3: Bipolar Feedback ±1.40 stability (-64 = $800000 & +63 = $7E0000: bounded peak & zero DC lock!)
+        # Gate 3: Bipolar Feedback ±0.85 stability (-64 = $800000 & +63 = $7E0000: bounded peak & zero DC lock!)
         _, _, fb_neg_l, _, _ = _run_fx_phaser(500.0, 0x7FFE00, 0x800000, 0x408000, 0, lfo_init=0, rate_q=0x040000, n_blks=48)
         _, _, fb_pos_l, _, _ = _run_fx_phaser(500.0, 0x7FFE00, 0x7E0000, 0x408000, 0, lfo_init=0, rate_q=0x040000, n_blks=48)
         pk_neg = max(abs(v) for v in fb_neg_l) / Q23_ONE

@@ -7,24 +7,21 @@
 ;   - X_PH_RATE   (X:$04F5): LFO Rate (FX+0x16 / patch[0x70] via lfo_calc_rate >> 2)
 ;   - X_PH_MIX    (X:$04F6): Phaser Level / Mix (FX+0x14 / patch[0x6E], 0 = True Bypass)
 ;   - X_PH_SPREAD (X:$04F7): Stereo LFO Phase Offset (FX+0x17 / patch[0x73], 0..180 deg)
-;   - X_PH_FB     (X:$04F8): Bipolar Feedback (FX+0x19 / patch[0x72], -1.40..+1.38; ±46..±63 self-osc!)
+;   - X_PH_FB     (X:$04F8): Bipolar Feedback (FX+0x19 / patch[0x72], -0.85..+0.85)
 ;   - X_PH_CENTER (X:$04F9): Sweep Center Shift (FX+0x18 / patch[0x74], ±2.0 oct)
 ;
 ; Architecture:
 ;   - Shared mono DO #$20 x DO #$04 1st-order TPT all-pass cascade operating
-;     directly on 0-wait Y_FX_PH_L/R[6] ([fb_lp, dc_est, s1..s4], zero state copy!).
-;   - Feedback path band-limiting: 1-pole ~30 Hz DC blocker (0 DC loop gain -> zero +fb DC lock)
-;     + 1-pole Nyquist damper 0.5*(ap4 + fb_lp) (0.33x @ 24 kHz -> zero -fb Nyquist oscillation)
-;     + fz_fb_sat (Q23 saturation + monotonic cubic soft-clip strictly bounded in [-0.75, +0.75]).
-;   - Dry/Wet identity: y = x_in + (0.5 * mix) * (ap4 - x_in)
-;     (unity dry @ 0, monotonic notch depth, exact 50/50 infinite-null @ 127).
+;     directly on 0-wait Y_FX_PH_L/R[5] ([s1..s4, ap4_prev], zero state copy!).
+;   - Loudness-compensated 50/50 mix: y = (1 - (1/3)*mix)*x_in + ((2/3)*mix)*ap4
+;     (exact unity @ 0, equal 2/3 dry+wet infinite-null notches & +2.50 dB passband @ 127).
 ;   - Exponential triangle LFO via IVT2 vc_exp_lut (4.75 oct sweep, clamped <= $740000).
-;   - True Bypass (X_PH_MIX == 0): clears 12-word L/R state once on active -> bypass,
+;   - True Bypass (X_PH_MIX == 0): clears 10-word L/R state once on active -> bypass,
 ;     then exits in 12 cycles (0.02% CPU).
 ; =============================================================================
 
 fx_phaser_block:
-        ; 0. True Bypass when X_PH_MIX == 0 (clear 12w L/R state once on active -> bypass!)
+        ; 0. True Bypass when X_PH_MIX == 0 (clear 10w L/R state once on active -> bypass!)
         move    x:>X_PH_MIX,a
         tst     a
         jne     <fxp_active
@@ -33,20 +30,24 @@ fx_phaser_block:
         jeq     <fxp_rts
         move    a,y:<Y_FX_PH_WAS
         move    #>Y_FX_PH_L,r4
-        rep     #$0c
+        rep     #$0a
         move    a,y:(r4)+
 fxp_rts:
         rts
 
 fxp_active:
         move    a,y:<Y_FX_PH_WAS        ; Mark active (for one-shot clear on bypass)
-        asr     a                       ; half_mix = 0.5 * mix in [0, 0.5) (exact 50/50 @ 127!)
-        move    a,y:<Y_TMP1
+        ; Loudness-compensated 50/50 weights: wet_g = (2/3)*mix -> Y_TMP1, dry_g = 1 - (1/3)*mix -> Y_TMP6
+        move    a,x0
+        move    x:<X_P_555555,y0        ; 2/3 ($555555, 1w zero-page constant)
+        mpy     x0,y0,a   x:<X_P_ONE,b  ; a = (2/3)*mix | b = 1.0
+        asr     a         a,y:<Y_TMP1   ; a = (1/3)*mix | Y_TMP1 = wet_g = (2/3)*mix
+        sub     a,b                     ; b = 1.0 - (1/3)*mix = dry_g (equals 2/3 @ mix=127!)
+        move    b,y:<Y_TMP6
 
-        ; 1. Bipolar Feedback: X_PH_FB in [-1.0, +0.984] * 0.70 (doubled -> ±1.40 in loop) -> Y_TMP0
-        ;    0 -> 0.00, Init +10 -> +0.22, ±45 -> ±0.98 (musical), ±46..±63 -> ±1.01..±1.40 (self-osc!)
+        ; 1. Bipolar Feedback: X_PH_FB in [-1.0, +1.0) * 0.85 -> Y_TMP0
         move    x:>X_PH_FB,x0
-        move    #>$59999a,y0            ; ±0.70 half-gain (applied twice via mac; mac -> ±1.40!)
+        move    #>$6ccccd,y0            ; ±0.85 max feedback (100% stable w/ fz_fb_sat!)
         mpy     x0,y0,a
         move    a,y:<Y_TMP0
 
@@ -96,24 +97,20 @@ fxp_ph_to_g:
         rts
 
 ; Shared mono 32-sample 4-Stage TPT All-Pass Phaser kernel (direct on Y:(r5), zero state copy!)
-; In:  r4 = Y_MIX_BUF_L/R, r5 = Y_FX_PH_L/R [fb_lp, dc_est, s1..s4], y1 = G, Y_TMP0 = 0.70*fb, Y_TMP1 = half_mix
-; Out: r4 += 32 (Y_MIX_BUF_R), r5 += 6 (Y_FX_PH_R)
+; In:  r4 = Y_MIX_BUF_L/R, r5 = Y_FX_PH_L/R [s1..s4, ap4_prev], y1 = G, Y_TMP0 = fb, Y_TMP1 = wet_g, Y_TMP6 = dry_g
+; Out: r4 += 32 (Y_MIX_BUF_R), r5 += 5 (Y_FX_PH_R)
 fx_phaser_ch:
-        move    #<$06,n5
+        move    #<$04,n5
+        move    y:(r5+$04),x0           ; Load ap4_prev (1w indexed!)
+        move    x0,y:<Y_TMP2
 
         do      #$20,fxp_smp_end
-        ; 1-pole DC blocker on fb_lp (~30 Hz HPF -> exact 0 DC loop gain, prevents +fb DC rail-lock!)
-        move    y:(r5)+,a               ; fb_lp (Nyquist-damped feedback), r5 -> dc_est
-        move    y:(r5),b                ; dc_est
-        sub     b,a                     ; fb_sig = fb_lp - dc_est (0 at DC!)
-        move    a,x0
-        asr     #$08,a,a                ; (fb_lp - dc_est) / 256
-        add     b,a       y:(r4),b      ; dc_new | load dry x_in
-        tfr     b,a       a,y:(r5)+     ; a = x_in | store dc_new, r5 -> s1
-        move    y:<Y_TMP0,y0            ; 0.70 * X_PH_FB
-        mac     x0,y0,a   b,y:<Y_TMP3   ; x_in + 0.70*fb*fb_sig | save x_in
-        mac     x0,y0,a                 ; x_in + 1.40*fb*fb_sig (self-oscillates cleanly @ ±46..±63!)
-        jsr     <fz_fb_sat              ; Saturate 56b->24b + cubic soft-clip strictly in [-0.75, +0.75]
+        move    y:(r4),a                ; Dry x_in
+        move    a,y:<Y_TMP3
+        move    y:<Y_TMP2,x0            ; ap4_prev
+        move    y:<Y_TMP0,y0            ; signed fb in [-0.85, +0.85]
+        mac     x0,y0,a                 ; u = x_in + fb * ap4_prev
+        jsr     <fz_fb_sat              ; Shared Q23-clamped cubic limiter (preserves y0, y1, r4, r5, n5!)
 
         do      #$04,fxp_ap_end
         move    a,x1                    ; Save stage input u
@@ -127,16 +124,16 @@ fx_phaser_ch:
         add     b,a       a,y:(r5)+     ; Restore 2*lp | store s_new
         sub     x1,a                    ; ap = 2*lp - u (unit-magnitude all-pass!)
 fxp_ap_end:
-        move    (r5)-n5                 ; Rewind r5 -> fb_lp
-        move    y:(r5),b                ; fb_lp_prev
-        add     a,b       y:<Y_TMP3,x0  ; ap4 + fb_lp_prev | x0 = x_in
-        asr     b                       ; fb_lp_new = 0.5*(ap4 + fb_lp_prev) (kills 24 kHz Nyquist!)
-        sub     x0,a      b,y:(r5)      ; ap4 - x_in | store fb_lp_new
+        move    (r5)-n5                 ; Rewind r5 -> s1
+        move    a,y:<Y_TMP2             ; Save ap4_prev
         move    a,x0
-        move    y:<Y_TMP3,b             ; x_in
-        move    y:<Y_TMP1,y0            ; half_mix in [0, 0.5)
-        mac     x0,y0,b                 ; y = x_in + half_mix * (ap4 - x_in)
+        move    y:<Y_TMP1,y0            ; wet_g = (2/3) * mix
+        mpy     x0,y0,b   y:<Y_TMP3,x0  ; wet_g * ap4 | x0 = x_in
+        move    y:<Y_TMP6,y0            ; dry_g = 1 - (1/3) * mix
+        mac     x0,y0,b                 ; y = wet_g * ap4 + dry_g * x_in (+2.5 dB passband @ 127!)
         move    b,y:(r4)+               ; Store in-place
 fxp_smp_end:
-        move    (r5)+n5                 ; Advance r5 -> Y_FX_PH_R!
+        move    (r5)+n5                 ; r5 -> ap4_prev
+        move    y:<Y_TMP2,x0
+        move    x0,y:(r5)+              ; Store ap4_prev & advance r5 -> Y_FX_PH_R!
         rts
