@@ -27,6 +27,7 @@
 fx_process_block:
         jsr     <synth_bus_boost        ; +12 dB (4x) synth bus makeup gain pre-FX
         jsr     <fx_dist_block
+        jsr     <fx_phaser_block
         jsr     <fx_eq_block
         rts
 
@@ -134,15 +135,14 @@ fxd_active:
         tfr     a,b       a,x0          ; b = x0 = (1 - d)^2
         asr     b                       ; 0.5 * (1 - d)^2
         add     #>$008000,b             ; 375 Hz floor @ 96 kHz 2x OS
-        move    b,y:<Y_TMP2             ; Y_TMP2 = srr_inc
-        mpy     x0,x0,a                 ; (1 - d)^4
+        mpy     x0,x0,a   b,y:<Y_TMP2   ; (1 - d)^4 | store srr_inc
         move    a,x1
         move    x:<X_P_ONE,a
         sub     x1,a                    ; c_curve = 1 - (1 - d)^4
         move    a,x1
         move    x:>X_DIST_COMP,a        ; $400000 (Comp=0) .. $7F0000 (Comp=127)
-        asr     a                       ; 0.5 * X_DIST_COMP
-        add     #>$380000,a             ; + 0.4375 -> [0.6875 .. 0.9335]
+        asr     a         #<$38,y0      ; 0.5 * X_DIST_COMP | 0.4375 Q23
+        add     y0,a                    ; + 0.4375 -> [0.6875 .. 0.9335]
         move    a,y0
         move    x:<X_P_ONE,a
         mac     -x1,y0,a  #<$08,b       ; 1.0 - c_curve*eff_comp | floor = 0.0625

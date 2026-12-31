@@ -136,8 +136,7 @@ audio_write_block:
         ; Pass 1: True Stereo Cubic Soft-Clip Limiter (shared fz_sat) on
         ; Y_MIX_BUF_L/R[32], track stereo peak in Y_BLK_PEAK, write TX0 L/R!
         move    x:<X_P_MIXL,r4
-        move    x:<X_P_MIXR,r0
-        clr     b                       ; b = running stereo block peak
+        clr     b         x:<X_P_MIXR,r0 ; b = running stereo block peak | load Y_MIX_BUF_R
         do      #$20,awb_tx0_end
         move    y:(r4),a
         jsr     <fz_sat

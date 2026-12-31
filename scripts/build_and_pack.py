@@ -2381,6 +2381,14 @@ def build_stage4_and_stage5_caves(stage2_syms: dict[str, int]) -> tuple[dict[str
     cm.mark("eq_by")                                      # 10 B: r0l = 7 - (r0l >> 4)
     cm.jsr24("SHR4_R0L")
     cm.emit(0x17, 0x88, 0x88, 0x07, 0x54, 0x70)           # neg.b r0l; add.b #7, r0l; rts
+    # v2.0.0 Global Stereo FX Phaser Page 1/2 Strings in S5_ChorMega tail (0x0A860..0x0A885, 38 / 38 B exact!)
+    assert cm.pc() == 0x0A860, f"Unexpected S5_ChorMega tail PC 0x{cm.pc():05X}"
+    cm.mark("STR_PH_FB")                                  # 0x0A860 (10 B)
+    cm.emit(*b"Feedback:\x00")
+    cm.mark("STR_PH_SPRD")                                # 0x0A86A (14 B)
+    cm.emit(*b"Stereo Sprd :\x00")
+    cm.mark("STR_PH_CTR")                                 # 0x0A878 (14 B -> ends 0x0A886 exact!)
+    cm.emit(*b"Sweep Center:\x00")
 
     # 8. Comp_Mega (0x0A934..0x0AA6F, 306 / 316 B, 10 B free, < 0x10000):
     #    Stage 4 Utils+DDRAM+Guard2+Bolt (158 B) + EQ Page 2 & Str (66 B) + FX 4<->5 Hook (30 B) + Boot Dist (52 B)
@@ -2480,18 +2488,25 @@ def build_stage4_and_stage5_caves(stage2_syms: dict[str, int]) -> tuple[dict[str
     cmp.mark("str_pan_spread")                            # 14 B
     cmp.emit(*b"Pan Spread  :\x00")
 
-    # Feature 2a: FX Select Up/Down Skip Dead Blocks (4 <-> 5 in Synth Mode only, 30 B)
+    # Feature 2a: v2.0.0 3-Way Directional FX Select Up/Down (2 Phaser <-> 4 Dist <-> 5 EQ in Synth Mode; 40 B)
+    # Stock caller @ 0x0BA92 loads signed delta (+1 / -1) into r5l and er6 = 0x0000B289.
     cmp.mark("fx_sel_hook")
     cmp.emit(0x6A, 0x28, 0x00, 0x01, 0xD2, 0x88, 0xA8, 0x29)
     cmp.bcc16(0x60, "ORIG_B86E")                          # non-Synth (!= 0x29) -> 100% stock 0..5 cycle
-    cmp.emit(0x68, 0x68, 0xA8, 0x04)                      # current @0xB289 == 4 (Distortion)?
-    cmp.bcc8(0x47, "sel_eq")
-    cmp.emit(0xF8, 0x04)                                  # -> 4 (Distortion)
-    cmp.bcc8(0x40, "sel_wr")
-    cmp.mark("sel_eq")
-    cmp.emit(0xF8, 0x05)                                  # -> 5 (EQ)
+    cmp.emit(0x68, 0x68, 0x08, 0xD8)                      # r0l = @0xB289 + r5l (signed ±1)
+    cmp.emit(0xA8, 0x03)                                  # hit bypassed Compressor (3)?
+    cmp.bcc8(0x46, "sel_lo")
+    cmp.emit(0x08, 0xD8)                                  # skip 3 in direction of r5l (2+1->4, 4-1->2)
+    cmp.mark("sel_lo")
+    cmp.emit(0xA8, 0x02)                                  # < 2 (came from 2-1)?
+    cmp.bcc8(0x44, "sel_hi")                              # bhs sel_hi (unsigned >= 2)
+    cmp.emit(0xF8, 0x05)                                  # wrap to 5 (EQ)
+    cmp.mark("sel_hi")
+    cmp.emit(0xA8, 0x06)                                  # >= 6 (came from 5+1)?
+    cmp.bcc8(0x45, "sel_wr")                              # blo sel_wr (unsigned < 6)
+    cmp.emit(0xF8, 0x02)                                  # wrap to 2 (Phaser)
     cmp.mark("sel_wr")
-    cmp.emit(0x68, 0xE8)                                  # mov.b r0l, @er6 (@0x0000B289 = 4 or 5)
+    cmp.emit(0x68, 0xE8)                                  # mov.b r0l, @er6 (@0x0000B289 = 2, 4, or 5)
     cmp.jmp24("ORIG_B8A8")                                # update physical FX LED & return to 0x0BA9E -> 0x0BBEE
 
     # Feature 2b: Synth-Mode Boot/Template Default to Distortion (4) + Part 1 LED (52 B)
@@ -2803,6 +2818,8 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
         "NTH_STR":          0x0000922C,
         "LFO_WAVE_STR":     0x00009776,
         "SYNC_STR_FN":      0x00009866,  # Stock Arp/LFO sync string formatter (r6l=0..15 -> er6="32nd T".."1 bar")
+        "SAVE_MENU_SCREEN": 0x0000A3D8,  # Stock FX menu screen saver (@0x17CA2 -> return to Page 2 after Level knob)
+        "FX_EDIT_ENTER":    0x0000A5F2,  # Stock FX Edit/Menu page installer (er6 = cfg struct)
         "ARP_SET_SYNC":     0x00015F1A,  # Stock Arp clock divider updater (r1l=0..15; updates live Arp timer!)
         "OSC_MOD_BODY":     0x00011CDC,  # Shared 122 B Osc 1/2/3 PitchMod body (ends in rts @ 0x11D56)
         "FILT_MOD_CONT":    0x00011E72,  # Stock Filter Mod continuation after Osc 3 PitchMod
@@ -2906,15 +2923,15 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_send.mark("STR_L3_PHASE")
     s6b_send.emit(*b"LFO 3 Init Phase\x00\x00")           # 17 B + 1 B even pad
 
-    # v1.7.0 Filter Type Button Max=4 Hook (0x073B2 -> jsr @s7_filt_type_max; 28 B)
-    # In Synth Mode (@0x1D288==0x29) & Filter Type ctrl ((@(0x15,er6)&0x3F)==0x31), expand max 2 -> 4 (LP/BP/HP/Notch/Phaser)!
+    # v2.0.0 Filter Type Button Max=3 Hook (0x073B2 -> jsr @s7_filt_type_max; 28 B)
+    # In Synth Mode (@0x1D288==0x29) & Filter Type ctrl ((@(0x15,er6)&0x3F)==0x31), expand max 2 -> 3 (LP/BP/HP/Notch)!
     s6b_send.mark("s7_filt_type_max")
     s6b_send.emit(0x6E, 0x61, 0x00, 0x12)                 # mov.b @(0x12, er6), r1h (stock max)
     s6b_send.emit(0x6A, 0x20, 0x00, 0x01, 0xD2, 0x88, 0xA0, 0x29)  # Synth Mode?
     s6b_send.bcc8(0x46, "ftm_rts")
     s6b_send.emit(0x6E, 0x60, 0x00, 0x15, 0xE0, 0x3F, 0xA0, 0x31)  # bit5 + fmt ID 0x11 == Filter Type!
     s6b_send.bcc8(0x46, "ftm_rts")
-    s6b_send.emit(0xF1, 0x04)                             # max = 4 (LP/BP/HP/Notch/Phaser!)
+    s6b_send.emit(0xF1, 0x03)                             # max = 3 (LP/BP/HP/Notch; Phaser moved to FX Block 2!)
     s6b_send.mark("ftm_rts")
     s6b_send.emit(0x54, 0x70)                             # rts
 
@@ -3015,22 +3032,85 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s6b_send.mark("mm_dr_dn")
     s6b_send.emit(0x01, 0x00, 0x6D, 0x75, 0x01, 0x00, 0x6D, 0x73, 0x01, 0x00, 0x6D, 0x72, 0x54, 0x70)
 
-    # 0b2. v1.7.0 s7_filt_type_str (Notch + Phaser) in Delay_P1 (< 0x10000: 38 / 82 B -> 44 B FREE <0x10000!)
+    # 0b2. v2.0.0 s7_filt_type_str (16 B, Notch only) + PHASER_P1 (48 B) + STR_PH_RATE (14 B) in Delay_P1 (< 0x10000: 78 / 82 B!)
     s7_ft_str = H8Asm(STAGE7_DELAY_P1_CAVE, 82, "S7_DelayP1_TypeStr")
     s7_ft_str.mark("s7_filt_type_str")
     s7_ft_str.emit(0xAE, 0x03)                            # cmp.b #3, r6l
     s7_ft_str.bcc8(0x47, "ft_notch")
-    s7_ft_str.emit(0xAE, 0x04)                            # cmp.b #4, r6l
-    s7_ft_str.bcc8(0x47, "ft_phaser")
     s7_ft_str.jmp24("ORIG_98D0")                          # 0..2 -> stock LOW-PASS / BAND-PASS / HIGH-PASS
     s7_ft_str.mark("ft_notch")
     s7_ft_str.movl_imm(6, "STR_NOTCH")                    # 3 -> "NOTCH    " (in Dead04FB0!)
     s7_ft_str.emit(0x54, 0x70)
-    s7_ft_str.mark("ft_phaser")
-    s7_ft_str.movl_imm(6, "STR_PHASER")                   # 4 -> "PHASER   "
-    s7_ft_str.emit(0x54, 0x70)
-    s7_ft_str.mark("STR_PHASER")
-    s7_ft_str.emit(*b"PHASER   \x00")                     # 10 B (total 38 / 82 B -> 44 B free!)
+    # v2.0.0 Phaser Page 1 Quick-Edit (Menu LED OFF, linked from Chor_Level 0x0A74E -> next PHASER_P2 @ 0x087A2!)
+    assert (s7_ft_str.pc() & 1) == 0, "PHASER_P1_DESC must be even-aligned"
+    ph_p1_desc_addr = s7_ft_str.pc()
+    ph_p1_cfg_addr = ph_p1_desc_addr + 20
+    ph_p1_enter_addr = ph_p1_cfg_addr + 18
+    str_ph_rate_addr = ph_p1_enter_addr + 10
+    s7_ft_str.mark("phaser_p1_desc")
+    for w in (
+        str_ph_rate_addr,     # +0x00 line1_str ("Phaser Rate :")
+        0xA74A,               # +0x02 prev_page (Chor_Level -> "Phaser Level:")
+        0x87A2,               # +0x04 next_page (PHASER_P2 @ Dead087A2 -> Menu LED!)
+        ph_p1_enter_addr,     # +0x06 on_enter_fn
+        0x0000,               # +0x08 on_page_btn_fn (0 = Quick-Edit, matches Dist P1)
+        0x0000,               # +0x0A
+        0x6658,               # +0x0C on_save_fn
+        0xA860,               # +0x0E line2_str ("Feedback:" in S5_ChorMega tail!)
+        0x0000,               # +0x10
+        0x0000,               # +0x12
+    ):
+        s7_ft_str.emit(*w.to_bytes(2, "big"))
+    s7_ft_str.mark("phaser_p1_cfg")
+    s7_ft_str.emit(0, 0, 0, 0)                            # +0x00 runtime FX base ptr (populated by 0x0A5FA)
+    s7_ft_str.emit(0x16, 0x19)                            # +0x04 fx_off1=0x16 (Rate), +0x05 fx_off2=0x19 (Feedback)
+    for w in (
+        0x0D00,               # +0x06 pos1 (row 0, col 13)
+        0x0D01,               # +0x08 pos2 (row 1, col 13)
+        0xB06E,               # +0x0A draw1 (Line 1 unsigned 0..127)
+        0xB0BA,               # +0x0C draw2 (Line 2 signed -64..+63)
+        0xAF44,               # +0x0E knob1 (Rate 0..127 writer + redraw)
+        0xAF4A,               # +0x10 knob2 (Feedback -64..+63 writer + redraw)
+    ):
+        s7_ft_str.emit(*w.to_bytes(2, "big"))
+    s7_ft_str.mark("phaser_p1_enter")                     # 10 B (matches Dist P1 @ 0xAB28)
+    s7_ft_str.movl_imm(6, "phaser_p1_cfg")
+    s7_ft_str.bcc16(0x00, "FX_EDIT_ENTER")
+    s7_ft_str.mark("STR_PH_RATE")                         # 14 B (total 78 / 82 B -> 4 B spare!)
+    s7_ft_str.emit(*b"Phaser Rate :\x00")
+
+    # 0b2a. v2.0.0 Phaser Page 2 Menu in Dead087A2 (< 0x10000: 52 / 52 B exact, Menu LED ON!)
+    ph_p2 = H8Asm(0x087A2, 52, "S8_PhaserP2_087A2")
+    ph_p2.mark("phaser_p2_desc")                          # 0x087A2 (20 B)
+    for w in (
+        0xA86A,               # +0x00 line1_str ("Stereo Sprd :" in S5_ChorMega tail!)
+        0x0000,               # +0x02 prev_page (NULL, matches Dist P2 & EQ P2)
+        0x0000,               # +0x04 next_page (NULL, 1 Menu page)
+        0x87C8,               # +0x06 on_enter_fn (phaser_p2_enter)
+        0x75C8,               # +0x08 on_page_btn_fn (Menu handler -> Menu LED ON!)
+        0x0000,               # +0x0A
+        0x6658,               # +0x0C on_save_fn
+        0xA878,               # +0x0E line2_str ("Sweep Center:" in S5_ChorMega tail!)
+        0x0000,               # +0x10
+        0x0000,               # +0x12
+    ):
+        ph_p2.emit(*w.to_bytes(2, "big"))
+    ph_p2.mark("phaser_p2_cfg")                           # 0x087B6 (18 B)
+    ph_p2.emit(0, 0, 0, 0)                                # +0x00 runtime FX base ptr (populated by 0x0A5FA)
+    ph_p2.emit(0x17, 0x18)                                # +0x04 fx_off1=0x17 (Stereo Spread), +0x05 fx_off2=0x18 (Sweep Center)
+    for w in (
+        0x0D00,               # +0x06 pos1 (row 0, col 13)
+        0x0D01,               # +0x08 pos2 (row 1, col 13)
+        0xB06E,               # +0x0A draw1 (Line 1 unsigned 0..127)
+        0xB086,               # +0x0C draw2 (Line 2 unsigned 0..127)
+        0xAF44,               # +0x0E knob1 (Stereo Spread 0..127 writer + redraw)
+        0xAF44,               # +0x10 knob2 (Sweep Center 0..127 writer + redraw)
+    ):
+        ph_p2.emit(*w.to_bytes(2, "big"))
+    ph_p2.mark("phaser_p2_enter")                         # 0x087C8 (14 B -> ends 0x087D6 exact!)
+    ph_p2.bsr16("SAVE_MENU_SCREEN")                       # returns to Page 2 after Phaser Level knob
+    ph_p2.movl_imm(6, "phaser_p2_cfg")
+    ph_p2.bcc16(0x00, "FX_EDIT_ENTER")
 
     # 0b2b. Dead04FB0 (0x04FB0..0x04FBB, 10 / 12 B < 0x10000): STR_NOTCH ("NOTCH    \0")
     mm_04fb0 = H8Asm(STAGE7B_MM_04FB0_CAVE, 12, "S7b_04FB0_NotchStr")
@@ -3151,6 +3231,13 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s7c_mod_cave.emit(0x1A, 0x00)                                      # dec.b r0h
     s7c_mod_cave.bcc8(0x46, "mm_putN")
     s7c_mod_cave.emit(0x54, 0x70)                                      # rts
+    # v2.0.0 Phaser HI08 Unsigned (0..127 -> $000000..$7FFE00) & Signed ((v-64)<<17 -> $800000..$7E0000) Helpers (28 B -> 218/224 B!)
+    s7c_mod_cave.mark("ph_u7_wr")                                      # 14 B: r1h = 0..127 -> tail-call HI08_WR_X
+    s7c_mod_cave.emit(0xE1, 0x7F, 0x0C, 0x19, 0x10, 0x09, 0x0D, 0x19, 0x18, 0x11)
+    s7c_mod_cave.bcc16(0x00, "HI08_WR_X")
+    s7c_mod_cave.mark("ph_s7_wr")                                      # 14 B: r1h = 0..127 (center 64) -> signed Q23 -> tail-call HI08_WR_X
+    s7c_mod_cave.emit(0x81, 0xC0, 0x10, 0x01, 0x18, 0x99, 0x0D, 0x19, 0x18, 0x11)
+    s7c_mod_cave.bcc16(0x00, "HI08_WR_X")
 
     # 0b3d. v1.7.0 Mega-Cave 1: Osc 1/2/3 Pitch Dedup (0x11F56..0x121F1 -> frees 382 B @ 0x12074!)
     #       Hosts MM_DST_NAMES (15x5 = 76 B), mm_enc_turn (110 B), osc_semi_chk/pot/enc (62 B), s7_filt_notch+Phaser (64 B)
@@ -3218,10 +3305,10 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s7c_pit_cave.emit(0x79, 0x05, 0x58, 0x28)                          # mov.w #0x5828, r5 (r5h=88 max, r5l=40 min!)
     s7c_pit_cave.mark("ose_rts")
     s7c_pit_cave.emit(0x54, 0x70)                                      # rts
-    # 3. v1.7.0 Procedural 10x8 Filter LCD Graphic Notch (Type 3) + 2-Notch Phaser (Type 4) Branch (64 B)
+    # 3. v2.0.0 Procedural 10x8 Filter LCD Graphic Notch (Type 3) Branch (32 B; Type 4 Phaser moved to FX Block 2!)
     s7c_pit_cave.mark("s7_filt_notch")
-    s7c_pit_cave.emit(0xAB, 0x03)                                      # cmp.b #3, r3l (Type >= 3?)
-    s7c_pit_cave.bcc8(0x44, "fn_do")                                   # bcc fn_do (3=Notch or 4=Phaser!)
+    s7c_pit_cave.emit(0xAB, 0x03)                                      # cmp.b #3, r3l (Type == 3 Notch?)
+    s7c_pit_cave.bcc8(0x47, "fn_do")                                   # beq fn_do
     s7c_pit_cave.emit(0x0C, 0x48, 0x18, 0x28)                          # displaced flp: r0l = x - fc_col
     s7c_pit_cave.jmp24("C13_FLP_CONT")                                 # LP/BP/HP -> exact stock C13 path!
     s7c_pit_cave.mark("fn_do")
@@ -3229,9 +3316,7 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s7c_pit_cave.bcc8(0x4A, "fn_abs")
     s7c_pit_cave.emit(0x17, 0x88)                                      # r0l = |diff|
     s7c_pit_cave.mark("fn_abs")
-    s7c_pit_cave.emit(0xFC, 0x03, 0xAB, 0x04)                          # default passband y = 3; Type == 4 (Phaser)?
-    s7c_pit_cave.bcc8(0x47, "fn_ph")
-    # Type 3: 1-Notch V-Dip
+    s7c_pit_cave.emit(0xFC, 0x03)                                      # default passband y = 3
     s7c_pit_cave.emit(0xA8, 0x00)                                      # |diff| == 0?
     s7c_pit_cave.bcc8(0x46, "fn_side")
     s7c_pit_cave.emit(0xFC, 0x07)                                      # deep V-dip bottom y = 7
@@ -3239,26 +3324,7 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s7c_pit_cave.mark("fn_side")
     s7c_pit_cave.emit(0xA8, 0x01)                                      # |diff| == 1?
     s7c_pit_cave.bcc8(0x46, "fn_plot")
-    s7c_pit_cave.emit(0xFC, 0x06, 0x18, 0xAC)                          # walls: y = 6 - res_h
-    s7c_pit_cave.bcc8(0x40, "fn_plot")
-    # Type 4: 2-Notch Phaser (notches at |diff|==2, walls at 1 & 3, resonant center peak y = 3 - res_h at 0!)
-    s7c_pit_cave.mark("fn_ph")
-    s7c_pit_cave.emit(0xA8, 0x00)                                      # |diff| == 0?
-    s7c_pit_cave.bcc8(0x46, "fp_c2")
-    s7c_pit_cave.emit(0x18, 0xAC)                                      # y = 3 - res_h (0..3 center peak!)
-    s7c_pit_cave.bcc8(0x40, "fn_plot")
-    s7c_pit_cave.mark("fp_c2")
-    s7c_pit_cave.emit(0xA8, 0x02)                                      # |diff| == 2? (both notches!)
-    s7c_pit_cave.bcc8(0x46, "fp_w")
-    s7c_pit_cave.emit(0xFC, 0x07)                                      # deep notch bottom y = 7!
-    s7c_pit_cave.bcc8(0x40, "fn_plot")
-    s7c_pit_cave.mark("fp_w")
-    s7c_pit_cave.emit(0xA8, 0x01)                                      # |diff| == 1?
-    s7c_pit_cave.bcc8(0x47, "fp_wall")
-    s7c_pit_cave.emit(0xA8, 0x03)                                      # |diff| == 3?
-    s7c_pit_cave.bcc8(0x46, "fn_plot")                                 # |diff| >= 4 -> passband y = 3
-    s7c_pit_cave.mark("fp_wall")
-    s7c_pit_cave.emit(0xFC, 0x05)                                      # notch walls y = 5
+    s7c_pit_cave.emit(0xFC, 0x06, 0x18, 0xAC)                          # walls: y = 6 - res_h (falls through to fn_plot!)
     s7c_pit_cave.mark("fn_plot")
     s7c_pit_cave.jmp24("C13_FPL")                                      # -> plot_vline in C13!
     s7c_pit_cave.mark("STR_ARP_TDIV")
@@ -3313,6 +3379,23 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     s7c_pit_cave.mark("me_tx")
     s7c_pit_cave.bsr16("s6_lfo3_send")                                 # stream Mod Matrix HI08!
     s7c_pit_cave.bcc16(0x00, "mm_draw_menu")                           # redraw Matrix!
+    # 5. v2.0.0 Global Stereo FX Phaser 5-Param HI08 Streamer (54 B -> 382/382 B exact!)
+    #    Called from s6_lfo3_from_fx (er5 == 0x600000 live; Synth Part 1 FX struct == 0x0001B300!)
+    #    Streams contiguous X:$04F5..$04F9: Rate, Mix, Stereo Spread, Feedback, Sweep Center.
+    s7c_pit_cave.mark("phaser_hi08_send")
+    s7c_pit_cave.emit(0x7A, 0x06, 0x00, 0x01, 0xB3, 0x00)              # er6 = 0x0001B300 (Part 1 Synth FX struct)
+    s7c_pit_cave.emit(0x6E, 0x60, 0x00, 0x16)                          # r0h = FX+0x16 (Phaser Rate 0..127)
+    s7c_pit_cave.bsr16("lfo_calc_rate")                                # er1 = exp rate (preserves er5, er6)
+    s7c_pit_cave.emit(0x79, 0x04, 0x04, 0xF5)                          # r4 = 0x04F5 (X_PH_RATE)
+    s7c_pit_cave.bsr16("HI08_WR_X")                                    # -> X:$04F5 (r4 auto-inc -> 0x04F6)
+    s7c_pit_cave.emit(0x6E, 0x61, 0x00, 0x14)                          # r1h = FX+0x14 (Phaser Level/Mix)
+    s7c_pit_cave.bsr16("ph_u7_wr")                                     # -> X:$04F6 (r4 -> 0x04F7)
+    s7c_pit_cave.emit(0x6E, 0x61, 0x00, 0x17)                          # r1h = FX+0x17 (Stereo Spread)
+    s7c_pit_cave.bsr16("ph_u7_wr")                                     # -> X:$04F7 (r4 -> 0x04F8)
+    s7c_pit_cave.emit(0x6E, 0x61, 0x00, 0x19)                          # r1h = FX+0x19 (Feedback)
+    s7c_pit_cave.bsr16("ph_s7_wr")                                     # -> X:$04F8 (r4 -> 0x04F9)
+    s7c_pit_cave.emit(0x6E, 0x61, 0x00, 0x18)                          # r1h = FX+0x18 (Sweep Center)
+    s7c_pit_cave.bcc16(0x00, "ph_s7_wr")                               # -> X:$04F9 & tail-return!
 
     mm_cpop = H8Asm(STAGE7B_MM_15EDA_CAVE, 32, "S7b_15EDA_CtrlPopup")
     mm_cpop.mark("mm_ctrl_popup")
@@ -3619,12 +3702,13 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
     env3_skip.bsr16("ENV_PADR_SUB")                       # Env 1 Peak + Atk + Dec + Rel (0x12E00..0x12EA1)
     env3_skip.bcc16(0x00, "ENV1_SUS_CONT")                # bra 0x00012EC2 (Env 1 Sustain + VoiceLvl + Env 2)
 
-    # 2. S6_Env3 @ 0x12D7A (134 B cap): 108 B strings + s6_lfo3_from_fx (14 B) = 122 / 134 B (12 B spare!)
+    # 2. S6_Env3 @ 0x12D7A (134 B cap): 112 B strings + s6_lfo3_from_fx (18 B w/ phaser_hi08_send) = 130 / 134 B (4 B spare!)
     s6_env3 = H8Asm(STAGE6_ENV3_CAVE_ADDR, 134, "S6_Env3_Str_Fx")
-    s6_env3.emit(*STAGE6_STRINGS_BLOB)                    # 108 B (ends at 0x12DE6, even!)
-    s6_env3.mark("s6_lfo3_from_fx")                       # 14 B: hooked from 0x14248 (tail of 0x141B0)
+    s6_env3.emit(*STAGE6_STRINGS_BLOB)                    # 112 B (ends at 0x12DEA, even!)
+    s6_env3.mark("s6_lfo3_from_fx")                       # 18 B: hooked from 0x14248 (tail of 0x141B0)
     s6_env3.emit(0x6A, 0x28, 0x00, 0x01, 0x7A, 0xB9)      # mov.b @0x17AB9, r0l (Synth Mode Part 1?)
     s6_env3.bcc8(0x47, "fx_rts")
+    s6_env3.bsr16("phaser_hi08_send")                     # v2.0.0: stream FX Block 2 Phaser X:$04F5..$04F9!
     s6_env3.bsr16("s6_lfo3_send")
     s6_env3.mark("fx_rts")
     s6_env3.emit(0x54, 0x70)
@@ -3854,6 +3938,7 @@ def build_stage6_lfo3_caves(stage2_syms: dict[str, int]) -> tuple[dict[str, tupl
         osc3_entry,
         s6b_send,
         s7_ft_str,
+        ph_p2,
         mm_04fb0,
         mm_revp1,
         mm_revp1b,
@@ -3932,6 +4017,9 @@ def apply_stage6_lfo3(rom: bytearray, stage2_syms: dict[str, int]) -> dict[str, 
     )
     assert bytes(rom[STAGE7B_MM_04FB0_CAVE : STAGE7B_MM_04FB0_CAVE + 8]) == bytes.fromhex("7A05 0000 4CBE F803"), (
         "Unexpected stock bytes in dead 0x04FB0 cave"
+    )
+    assert bytes(rom[0x087A2 : 0x087AA]) == bytes.fromhex("FEF0 5C00 FCEC FE7F"), (
+        "Unexpected stock bytes in dead 0x087A2 cave (Phaser Page 2)"
     )
     assert bytes(rom[STAGE7B_MM_15EDA_CAVE : STAGE7B_MM_15EDA_CAVE + 8]) == bytes.fromhex("5C00 0880 7800 6A25"), (
         "Unexpected stock bytes in dead 0x15EDA cave"
@@ -4098,6 +4186,9 @@ def apply_stage6_lfo3(rom: bytearray, stage2_syms: dict[str, int]) -> dict[str, 
     rom[STAGE7C_SEMI_ENC_HOOK : STAGE7C_SEMI_ENC_HOOK + 8] = (
         bytes([0x5E]) + s6_syms["osc_semi_enc"].to_bytes(3, "big") + bytes([0x00, 0x00, 0x00, 0x00])
     )
+
+    # 10. v2.0.0 Link FX Block 2 Chor_Level.next_page (0x0A74E) -> PHASER_P1_DESC (< 0x10000)
+    rom[0x0A74E:0x0A750] = s6_syms["phaser_p1_desc"].to_bytes(2, "big")
 
     summary = ", ".join(f"{n}@0x{b:05X}[{len(p)}/{l}B]" for n, (b, l, p) in caves.items())
     print(

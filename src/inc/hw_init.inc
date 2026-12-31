@@ -34,7 +34,12 @@ clr_xy_end:
         move    y0,x:(r0)+
 
         ; Populate zero-page constant/pointer pool X:$0008..$001C (21 words; preserves y0=0!)
-        jsr     <boot_init_zp_pool
+        move    #>p_zp_pool,r0
+        move    #<X_P_ONE,r1
+        do      #$15,bio_zp_end
+        movem   p:(r0)+,x0
+        move    x0,x:(r1)+
+bio_zp_end:
 
         ; Clear entire 256K external SRAM ($040000..$07FFFF: #<4 loads MSB $040000 = 262,144w!)
         move    x:<X_P_WTBASE,r0
@@ -135,38 +140,6 @@ init_dma_tx_end:
         bclr    #$04,x:<<M_HCR
         jmp     <boot_handshake
 
-boot_init_zp_pool:
-        move    #>p_zp_pool,r0
-        move    #<X_P_ONE,r1
-        do      #$15,bio_zp_end
-        movem   p:(r0)+,x0
-        move    x0,x:(r1)+
-bio_zp_end:
-        rts
-
-p_zp_pool:
-        dc      $7fffff                 ; X_P_ONE
-        dc      Y_MIX_BUF_L             ; X_P_MIXL
-        dc      X_SINE_LUT              ; X_P_SINE
-        dc      X_OSC_BUF               ; X_P_OSCBUF
-        dc      X_PH_BUF                ; X_P_PHBUF
-        dc      Y_VOICE_MIX             ; X_P_VMIX
-        dc      X_OSC2_BUF              ; X_P_OSC2BUF
-        dc      Y_SS_ACC                ; X_P_SSACC
-        dc      Y_MIX_BUF_R             ; X_P_MIXR
-        dc      X_VSTATE_BASE           ; X_P_VSTATE
-        dc      $11eb85                 ; X_P_11EB85
-        dc      $000100                 ; X_P_0100
-        dc      X_WT_BASE               ; X_P_WTBASE
-        dc      Y_FX_EQ_L               ; X_P_EQL
-        dc      X_EQ_CONSTS             ; X_P_EQC
-        dc      Y_INV_LUT               ; X_P_INVLUT
-        dc      Y_FILT_BASE_SM          ; X_P_FBSM
-        dc      $555555                 ; X_P_555555
-        dc      $ffffff                 ; X_P_FFFFFF
-        dc      $7fc000                 ; X_P_7FC000
-        dc      X_MIP_CLEAN             ; X_P_MIPCLN
-
 codec_delay:
         rep     #$64
         nop
@@ -190,3 +163,26 @@ codec_spi_clk:
 codec_spi_loop_end:
         bset    #$00,y:<<M_PDRE
         jmp     <codec_delay
+
+p_zp_pool:
+        dc      $7fffff                 ; X_P_ONE
+        dc      Y_MIX_BUF_L             ; X_P_MIXL
+        dc      X_SINE_LUT              ; X_P_SINE
+        dc      X_OSC_BUF               ; X_P_OSCBUF
+        dc      X_PH_BUF                ; X_P_PHBUF
+        dc      Y_VOICE_MIX             ; X_P_VMIX
+        dc      X_OSC2_BUF              ; X_P_OSC2BUF
+        dc      Y_SS_ACC                ; X_P_SSACC
+        dc      Y_MIX_BUF_R             ; X_P_MIXR
+        dc      X_VSTATE_BASE           ; X_P_VSTATE
+        dc      $11eb85                 ; X_P_11EB85
+        dc      $000100                 ; X_P_0100
+        dc      X_WT_BASE               ; X_P_WTBASE
+        dc      Y_FX_EQ_L               ; X_P_EQL
+        dc      X_EQ_CONSTS             ; X_P_EQC
+        dc      Y_INV_LUT               ; X_P_INVLUT
+        dc      Y_FILT_BASE_SM          ; X_P_FBSM
+        dc      $555555                 ; X_P_555555
+        dc      $ffffff                 ; X_P_FFFFFF
+        dc      $7fc000                 ; X_P_7FC000
+        dc      X_MIP_CLEAN             ; X_P_MIPCLN

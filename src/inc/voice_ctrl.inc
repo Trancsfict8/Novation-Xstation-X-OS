@@ -74,8 +74,7 @@ cub_pan_st:
         ; instant $7FFFFF when LFO 3 Delay == 0 or uninitialized!).
         move    #<0,x1                  ; Hoisted: 0 for Y_LFO3_DLY reset & vc_lfo_step x1=0
         move    #<X_VOICE_BASE,r1
-        move    #<X_VOICE_STRIDE,n1
-        clr     a
+        clr     a         #<X_VOICE_STRIDE,n1 ; clear a | load stride (hidden by 2-cyc DO!)
         do      #$08,cub_l3t_end
         move    x:(r1)+n1,x0
         or      x0,a
@@ -176,11 +175,7 @@ vc_active:
         jsr     <vc_ghost_handoff       ; Preserves r0, r3, r4, r5, n0/3/4/5, Y_TMP4, a1!
 vc_no_ghost:
         ; Save new note's O1/O2/O3_PITCH -> X_OLD_PITCH + v*3 (for future ghost hand-off!)
-        move    y:<Y_TMP4,b             ; v (0..7)
-        move    b1,x0
-        asl     b                       ; 2*v
-        add     x0,b                    ; 3*v
-        add     #>X_OLD_PITCH,b
+        jsr     <vgh_oldp_ptr
         move    b1,r2
         move    x:(r0+VX_O1_PITCH),x0   ; AGU slot 1
         move    x:(r0+VX_O2_PITCH),y0   ; AGU slot 2
@@ -211,8 +206,7 @@ vc_chk_lfo1_rst:
         add     #<VY_LFO1_PH,b
         move    b1,r2
         move    #>Y_GLFO1_PH,r1
-        move    #<$03,n2
-        tfr     a,b                     ; LFO 1 flags: b22=DlyRst, b18=Common, b17=KS, b16=OneShot
+        tfr     a,b       #<$03,n2      ; LFO 1 flags | stride +3 (n2 unused until after jsr!)
         jsr     <vc_lfo_rst_sub
         move    (r2)+n2                 ; r2 -> VY_LFO2_PH
         move    (r1)+                   ; r1 -> Y_GLFO2_PH
@@ -356,7 +350,6 @@ vc_pan_gains:
         move    a,x:(r5+VS_FILT_S2)
         move    a,x:(r5+VS_FILT_S3)
         move    a,x:(r5+VS_FILT_S4)
-        move    a,x:(r5+VS_FILT_DEN)    ; Clear Phaser ap4_prev feedback state on idle!
 
 vc_env2:
         move    r0,a
@@ -452,8 +445,7 @@ vc_mm_cm_end:
         ;   MSB-aligned (1w #<imm8,x0!): b16=O1, b17=O2, b18=O3, b19=Ring, b20=Noise, b21=Sync, b22=FM
         move    r0,a
         add     #<VX_MIX_O3,a
-        move    a1,r1
-        clr     b
+        clr     b         a1,r1         ; clear flags | r1 = &VX_MIX_O3 (2 insns before r1!)
         move    y:(r4+VY_LFO1_OUT),y0
         move    y:(r4+VY_LFO2_OUT),y1
 
@@ -888,8 +880,8 @@ vls_sine:
 
 vls_tri:
         move    b1,a
-        abs     a
-        sub     #>$400000,a
+        abs     a         #<$40,x0
+        sub     x0,a
         jmp     <vls_scale
 
 vls_saw:
@@ -931,8 +923,8 @@ vls_sh_hold:
         move    b,x0                    ; x0 = u
         mpy     x0,x0,a                 ; u^2
         asr     b         a,y0          ; 0.5 * u | y0 = u^2
-        neg     b                       ; -0.5 * u
-        add     #>$600000,b             ; 0.75 - 0.5 * u
+        neg     b         #<$60,x0      ; -0.5 * u | 0.75 Q23
+        add     x0,b                    ; 0.75 - 0.5 * u
         move    b,x0
         mpy     x0,y0,a                 ; u^2 * (0.75 - 0.5 * u)
         asl     #$02,a,a                ; s(u) = 3*u^2 - 2*u^3 in [0, 1.0)
@@ -1034,8 +1026,7 @@ vc_ghost_handoff:
         tst     a
         jne     <vgh_find_slot          ; v >= 1 -> polyphonic or unison
         move    #>Y_VOICE_BASE+Y_VOICE_STRIDE+VY_ENV1_LVL,r1 ; v=1 VY_ENV1_LVL ($009C)
-        move    #<Y_VOICE_STRIDE,n1
-        clr     b
+        clr     b         #<Y_VOICE_STRIDE,n1 ; clear b | stride (hidden by 2-cyc DO!)
         do      #$07,vgh_mono_end       ; 2-cyc DO hides r1/n1 AGU!
         move    y:(r1)+n1,x0
         or      x0,b
@@ -1051,13 +1042,14 @@ vgh_find_slot:
         move    #<0,x0                  ; Default best_g = 0 (handles all-$7FFFFF tie)
         move    x0,y:<Y_TMP8            ; Y_TMP8 = best_g (0..3)
         move    x0,y:<Y_TMP7            ; Y_TMP7 = cur_g  (0..3)
+        move    r1,y:<Y_TMP5            ; Y_TMP5 = best ghost Y_VSTATE ptr (eliminates g*21 calc!)
         do      #$04,vgh_find_end
         move    y:(r1+VY_ENV1_LVL),a
         cmp     b,a
         jge     <vgh_f_nx               ; Strict < picks FIRST free (0) or quietest ghost!
-        tfr     a,b
-        move    y:<Y_TMP7,x0
+        tfr     a,b       y:<Y_TMP7,x0
         move    x0,y:<Y_TMP8
+        move    r1,y:<Y_TMP5
 vgh_f_nx:
         move    y:<Y_TMP7,a             ; Legal target (<= LA - 3)
         add     #$01,a
@@ -1083,11 +1075,7 @@ vgh_find_end:
         ; 3b. Patch 6 note-specific VX_* fields in ghost snapshot (r6):
         ;     VX_FLAGS = 0, O1/O2/O3_PITCH = X_OLD_PITCH[v], FILT_CUTOFF = Y_FILT_BASE_SM[v],
         ;     PORTA_TGT = VY_PORTA_CUR; also copy Y_FILT_BASE_SM[v] -> [8 + g_idx]!
-        move    y:<Y_TMP4,b             ; v (0..7)
-        move    b1,x0
-        asl     b
-        add     x0,b                    ; 3*v
-        add     #>X_OLD_PITCH,b
+        jsr     <vgh_oldp_ptr
         move    b1,r1
         move    #<0,x0                  ; AGU slot 1
         move    x0,x:(r6)               ; AGU slot 2: ghost.VX_FLAGS = 0!
@@ -1132,18 +1120,11 @@ vgh_find_end:
         move    #<$10,a1
         jsr     <vgh_copy_x
 
-        ; 6. Copy Y_VSTATE ($15 words): r4 -> Y_VOICE_BASE + (8 + g_idx)*$15, force gate = 0
-        move    y:<Y_TMP8,a
-        tfr     a,b
-        lsl     #$02,a                  ; 4*g_idx
-        add     a,b                     ; 5*g_idx
-        lsl     #$02,a                  ; 16*g_idx
-        add     a,b                     ; 21*g_idx ($15*g_idx)
-        add     #>Y_VOICE_BASE+8*Y_VOICE_STRIDE,b
-        move    b1,r2
-        move    b1,r6                   ; Save &Y_VSTATE[g] for gate clear
+        ; 6. Copy Y_VSTATE ($15 words): r4 -> best ghost Y_VSTATE (Y_TMP5), force gate = 0
+        move    y:<Y_TMP5,r2
         move    r4,r1
         move    #<$15,a1
+        move    r2,r6                   ; Save &Y_VSTATE[g] for gate clear (hides r2 AGU!)
         jsr     <vgh_copy_y
         move    #<0,x0
         move    x0,y:(r6+VY_GATE_FLAGS) ; Permanently Release (gate=0, atk=0)!
@@ -1157,9 +1138,16 @@ vgh_find_end:
         move    x0,x:(r5+VS_FILT_S2)
         move    x0,x:(r5+VS_FILT_S3)
         move    x0,x:(r5+VS_FILT_S4)
-        move    x0,x:(r5+VS_FILT_DEN)
 vgh_ret:
         move    y:<Y_TMP9,a             ; Restore VX_FLAGS in a1!
+        rts
+
+; Shared helper: compute b = X_OLD_PITCH + 3 * Y_TMP4 (preserves a, r0, r3..r6!)
+vgh_oldp_ptr:
+        move    y:<Y_TMP4,b             ; v (0..7)
+        asl     b         b1,x0         ; 2*v | x0 = v
+        add     x0,b                    ; 3*v
+        add     #>X_OLD_PITCH,b
         rts
 
 ; -----------------------------------------------------------------------------
@@ -1368,14 +1356,9 @@ vcf_sm_mac_end:
         tfr     x0,a    ifgt
         move    a,y:<Y_TMP0             ; g_q21 = g / 4
 
-        ; 3. Build VS_FILT_MODE from +$3B (Type 0..4) & +$3C (Slope) + Bypass + X_FILT_CHAR (Model/OD)
-        move    x:(r1)+,b               ; +$3B: VX_FILT_TYPE (0=LP,1=BP,2=HP,3=12dB Notch,4=4-Stage Phaser)
-        and     #$07,b
-        cmp     #$04,b                  ; Type 4 = Per-Voice 4-Stage Phaser (b9=1, b2=0!)
-        jne     <vcf_chk_byp
-        clr     b                       ; Clear bit 2 (12 dB SVF flag) before setting bit 9!
-        bset    #$09,b1
-        jmp     <vcf_chk_char
+        ; 3. Build VS_FILT_MODE from +$3B (Type 0..3) & +$3C (Slope) + Bypass + X_FILT_CHAR (Model/OD)
+        move    x:(r1)+,b               ; +$3B: VX_FILT_TYPE (0=LP, 1=BP, 2=HP, 3=12dB Notch)
+        and     #$03,b
 vcf_chk_byp:
         ; Wide-Open LP Bypass: Type==LP && drive==0 && res==0 (raw>=$597000) && eff_fc==127
         move    y:<Y_TMP1,a             ; drive == 0?
@@ -1406,8 +1389,7 @@ vcf_chk_char:
         or      x0,b      y:<Y_TMP1,a   ; b5=DigModel, b6..7=ODType | load drive
         tst     a
         jne     <vcf_has_od
-        bclr    #$06,b1                 ; Drive==0: clear b6..7 ODType (preserve b0..5 & b9 Phaser!)
-        bclr    #$07,b1
+        and     #$3f,b                  ; Drive==0: clear b6..7 ODType (preserve b0..5!)
         jset    #$05,b1,vcf_mode_rd     ; Digital Model -> pure linear ZDF (b3=0)
         move    y:<Y_TMP2,a             ; Analog Model: NL feedback when Res >= 0.90 ($733333)
         cmp     #>$733333,a
@@ -1481,13 +1463,6 @@ vcf_coeff_go:
         move    a,y0
         mac     -x0,y0,a
 vcf_24_k_ok:
-        jclr    #$09,y:<Y_TMP3,vcf_24_k_dig
-        ; Per-Voice 4-Stage Phaser: feedback fb = clamp(0.85 * res_lin) -> VS_FILT_K!
-        move    y:<Y_TMP2,x0            ; res_lin in [0, 1.0)
-        move    #>$6ccccd,y0            ; 0.85 max feedback (lush vocal resonance, 100% stable!)
-        mpy     x0,y0,a
-        jmp     <vcf_24_k_st
-vcf_24_k_dig:
         jclr    #$05,y:<Y_TMP3,vcf_24_k_st
         move    #<$7c,x0                ; Digital linear cap: k <= 3.875 (+30 dB, zero unit-circle runaway!)
         cmp     x0,a
@@ -1503,13 +1478,11 @@ vcf_24_k_st:
         mac     x0,y0,a                 ; *(1 + drive)
         mac     x0,y0,a                 ; *(1 + 2*drive) -> 1x..3x moderate progressive drive!
         move    a,x:(r5+VS_FILT_COMP)
-        jset    #$09,y:<Y_TMP3,vcf_24_rts ; Phaser keeps VS_FILT_DEN as ap4_prev feedback state!
         move    x:(r5+VS_FILT_K),y0
         mpy     x1,y0,a   #<$20,b       ; (k/4)*G^4 | 0.25 Q23 (1w!)
         add     b,a                     ; 0.25 + (k/4)*G^4
         jsr     <vc_div_q23             ; 1 / (1 + k * G^4)
         move    a,x:(r5+VS_FILT_DEN)
-vcf_24_rts:
         rts
 
 vcf_prep_12db:

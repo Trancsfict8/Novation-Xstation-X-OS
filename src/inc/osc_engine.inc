@@ -91,8 +91,7 @@ osc_w0_sine:
         lsr     #$0e,a                  ; 10-bit index (0..1023)
         move    x:<X_P_SINE,x1
         add     x1,a
-        move    a1,r2
-        clr     b
+        clr     b         a1,r2         ; clear b | r2 = sine ptr (4 insns before x:(r2)+!)
         move    x0,b1
         and     #>$003fff,b             ; 14-bit sub-index
         lsl     #$09,b                  ; -> Q23 fraction [0..1)
@@ -134,9 +133,9 @@ osc_w1_tri:
         move    x1,a1
         add     x0,a                    ; ph_w = (ph + warp) mod 2^24
         move    a1,a                    ; Sign-extend [-1..+1)
-        abs     a                       ; |signed_ph_w| in [0..+$7FFFFF]
+        abs     a         #<$40,y0      ; |signed_ph_w| in [0..+$7FFFFF] | load 0.5 Q23
         move    a,x0
-        sub     #>$400000,a             ; Raw triangle in [-0.5, +0.5]
+        sub     y0,a                    ; Raw triangle in [-0.5, +0.5]
         clr     a         a,y0          ; clear a | y0 = raw triangle
         clr     b         x0,a1         ; clear b | a = 00:x0:000000
         move    x:(r6+OSC_INC),b1
@@ -283,8 +282,8 @@ opb_eval_poly:
         move    a,x0
         mpy     -x0,x0,b                ; -t^2
         asr     b                       ; -0.5 * t^2
-        add     x0,b                    ; t - 0.5 * t^2
-        sub     #>$400000,b             ; t - 0.5 * t^2 - 0.5
+        add     x0,b      #<$40,y0      ; t - 0.5 * t^2 | load 0.5 Q23
+        sub     y0,b                    ; t - 0.5 * t^2 - 0.5
         rts
 
 ; =============================================================================
@@ -315,8 +314,7 @@ osc_w5_hp:
         move    x:(r3),a
         sub     b,a                     ; y = x - z1
         move    a,x0
-        mac     x0,y0,b                 ; z1 += c * y
-        move    x0,x:(r3)+
+        mac     x0,y0,b   x0,x:(r3)+    ; z1 += c * y | store HP output
 ow5_end:
         move    b,x:(r5+VS_NOISE_Z1)
         rts
@@ -438,8 +436,7 @@ oss_hpf:
         move    x:(r3),b                   ; b = raw[k]
         sub     a,b                        ; b = y = raw - lp_z1
         move    b,x0                       ; x0 = HPF output
-        mac     x0,x1,a                    ; lp_z1 += c * y
-        move    x0,x:(r3)+                 ; Write in-place to X_OSC_BUF / X_OSC2_BUF!
+        mac     x0,x1,a   x0,x:(r3)+       ; lp_z1 += c * y | write in-place (-32 cyc/voice!)
 oss_hpf_end:
         move    a,x:(r0)                   ; Store updated lp_z1 ONCE
         rts
@@ -466,8 +463,8 @@ osc_w9_fatsaw:
 
         ; Compute always-on slow beat increment inc_b = inc_a + ($000030 + (u>>16))
         move    y1,a
-        asr     a
-        add     #>$400000,a                ; u in [0.05..0.95] Q23
+        asr     a         #<$40,x0
+        add     x0,a                       ; u in [0.05..0.95] Q23
         lsr     #$10,a                     ; [$06..$79]
         add     #$30,a                     ; [$000036..$0000A9] (~0.15..0.48 Hz @ 48k)
         clr     b
@@ -498,8 +495,7 @@ osc_w9_fatsaw:
         lsr     #$10,a                     ; 8-bit table idx (0..255)
         move    r4,x0                      ; Band base
         add     x0,a                       ; Band base + idx (no n2 stall!)
-        move    a1,r2
-        tfr     b,a                        ; AGU slot 1
+        tfr     b,a       a1,r2            ; AGU slot 1 | load r2 = old a1 (4 cyc before x:(r2)+!)
         and     #>$00ffff,a                ; AGU slots 2-3 (16-bit frac)
         lsl     #$07,a                     ; Q23 frac [0..1)
         move    a1,y0
@@ -601,8 +597,8 @@ ow10_end:
 ; =============================================================================
 osc_w11_tzfm:
         move    y1,b
-        asr     b
-        add     #>$400000,b                ; index I in [0.05..0.95] (ONCE!)
+        asr     b         #<$40,x0
+        add     x0,b                       ; index I in [0.05..0.95] (ONCE!)
         move    b,y:<Y_TMP8
         move    x:<X_P_SINE,r2
         move    #>$399999,y1               ; +45% makeup (1.45 * 0.5 = ±0.725)
@@ -653,8 +649,8 @@ osc_w16_wt:
 osc_wt_common:
         ; Compute Frame A base address & Q23 morph frac ONCE per 16-sample block!
         move    y1,a
-        asr     a
-        add     #>$400000,a                ; u in [0.05..0.95]
+        asr     a         #<$40,x0
+        add     x0,a                       ; u in [0.05..0.95]
         move    a,x0
         move    #<$60,y0                   ; 0.75 Q23
         mpy     x0,y0,a                    ; 0.75 * u
@@ -913,8 +909,8 @@ bgs_k_loop:
         asl     #$02,b,a                   ; a = 4 * (u - 0.80)
         add     b,a                        ; a = t = 5 * (u - 0.80) in (0, 1]
         move    a,y0                       ; Hardware saturation clamps t <= 1.0
-        mpy     -y0,y0,a                   ; -t^2
-        add     #>$7fffff,a                ; w = 1 - t^2 (smooth taper -> 0 at nh)
+        mpy     -y0,y0,a  x:<X_P_ONE,x1    ; -t^2 | 1.0 Q23
+        add     x1,a                       ; w = 1 - t^2 (smooth taper -> 0 at nh)
         move    a,y0
         mpy     x0,y0,a
         move    a,x0                       ; x0 = tapered harmonic weight

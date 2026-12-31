@@ -170,11 +170,11 @@
       "replacement": "no control"
     },
     {
-      "category": "bypassed_fx_chorus",
+      "category": "fx_phaser",
       "rom_offset": "0x0A73C",
       "max_length": 13,
       "expected_stock": "Chorus Level:",
-      "replacement": "no control"
+      "replacement": "Phaser Level:"
     },
     {
       "category": "bypassed_fx_compressor",

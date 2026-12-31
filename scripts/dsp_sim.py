@@ -1312,7 +1312,10 @@ def run_checks(wav_dir: Path | None = None) -> None:
                 e.Y[0x0800 + i] = inv_lut[i]
             for i in range(1024):
                 e.X[0x1000 + i] = int(round(0.5 * math.sin(2.0 * math.pi * i / 1024.0) * Q23_ONE)) & 0xFFFFFF
-            e.run_until(S["BOOT_INIT_ZP_POOL"], set(), max_steps=10000)
+            zp_src = S["P_ZP_POOL"]
+            zp_dst = S["X_P_ONE"]
+            for i in range(21):
+                e.X[zp_dst + i] = e.P[zp_src + i]
 
         def _test_8v_dsp(spread_q: int, depth_q: int, rate_q: int) -> list[tuple[float, float, float, float]]:
             out = []
@@ -1460,41 +1463,97 @@ def run_checks(wav_dir: Path | None = None) -> None:
         flts_mod = s24(em.X[S["X_VSTATE_BASE"] + S["VS_MM_FLTS"]]) / Q23_ONE
         assert flts_mod > 0.90, f"Cross-Mod M1->M2AM->M2->M3AM->M3->FLTS failed: {flts_mod:.4f}"
 
-        # Per-Voice 4-Stage Phaser (Type 4): verify deep notch at ~880 Hz vs flat 2.1 kHz passband
-        def _phaser_db(freq_hz: float) -> float:
+        # v2.0.0 Global Stereo 4-Stage FX Phaser Live DSP56300Emu Gates:
+        #   1) True Bypass (Level==0): bit-exact dry output + <= 16 cyc/block + one-shot state clear
+        #   2) 50/50 Notch Cancellation at Level==127 (0 FB, frozen LFO @ 0.5 -> fc~645 Hz: deep notch @ ~267 Hz & ~1557 Hz vs passband @ ~645 Hz)
+        #   3) Bipolar Feedback stability at max negative (-64 -> $800000) & max positive (+63 -> $7E0000)
+        #   4) Stereo Spread L/R decorrelation (Spread=0 mono exact L==R vs Spread=64 90 deg vs Spread=127 180 deg)
+        #   5) Sweep Center shift (Center=0 low vs Center=127 high changes L/R transfer function cleanly)
+        def _run_fx_phaser(freq_hz: float, mix_q: int, fb_q: int, spread_q: int, center_q: int,
+                           lfo_init: int = 0x400000, rate_q: int = 0, n_blks: int = 16) -> tuple[float, float, list[int], list[int], int]:
             ep = _Emu(p_words)
             _init_emu_luts(ep)
-            xb0 = S["X_VOICE_BASE"]
-            ep.X[xb0 + S["VX_FLAGS"]] = 0x000099
-            ep.X[xb0 + S["VX_SYNC_MODE"]] = 0x000006
-            ep.X[xb0 + S["VX_FILT_TYPE"]] = 4
-            ep.X[xb0 + S["VX_FILT_CUTOFF"]] = 0x480000
-            ep.X[xb0 + S["VX_FILT_RES"]] = Q23_MAX
-            ep.X[xb0 + S["VX_ENV1_PEAK"]] = Q23_MAX
-            ep.X[xb0 + S["VX_ENV1_ATK"]] = Q23_MAX
-            ep.X[xb0 + S["VX_ENV1_SUS"]] = Q23_MAX
-            ep.X[xb0 + S["VX_VOICE_LVL"]] = Q23_MAX
+            ep.X[S["X_PH_RATE"]] = rate_q
+            ep.X[S["X_PH_MIX"]] = mix_q
+            ep.X[S["X_PH_SPREAD"]] = spread_q
+            ep.X[S["X_PH_FB"]] = fb_q
+            ep.X[S["X_PH_CENTER"]] = center_q
+            ep.Y[S["Y_FX_PH_LFO"]] = lfo_init
+            ep.Y[S["Y_FX_PH_WAS"]] = 0
             ph_s = 0.0
-            outs = []
-            for blk in range(16):
-                ep.run_until(S["CTRL_UPDATE_BLOCK"], set(), max_steps=60000)
+            outs_l: list[int] = []
+            outs_r: list[int] = []
+            last_cyc = 0
+            for blk in range(n_blks):
                 for i in range(32):
-                    ep.Y[S["Y_VOICE_MIX"] + i] = int(round(0.25 * math.sin(ph_s) * Q23_ONE)) & 0xFFFFFF
+                    smp = int(round(0.25 * math.sin(ph_s) * Q23_ONE)) & 0xFFFFFF
+                    ep.Y[S["Y_MIX_BUF_L"] + i] = smp
+                    ep.Y[S["Y_MIX_BUF_R"] + i] = smp
                     ph_s += 2.0 * math.pi * freq_hz / FS_DEFAULT
-                ep.R[5] = S["X_VSTATE_BASE"]
-                ep.run_until(S["FILTER_ZDF_BLOCK"], set(), max_steps=60000)
-                if blk >= 8:
-                    outs.extend(s24(ep.Y[S["Y_VOICE_MIX"] + i]) / Q23_ONE for i in range(32))
-            rms_o = math.sqrt(sum(v * v for v in outs) / len(outs))
-            return 20.0 * math.log10(max(rms_o / (0.25 / math.sqrt(2.0)), 1e-9))
+                cy0 = ep.cycles
+                ep.run_until(S["FX_PHASER_BLOCK"], set(), max_steps=40000)
+                last_cyc = ep.cycles - cy0
+                if blk >= n_blks // 2:
+                    outs_l.extend(s24(ep.Y[S["Y_MIX_BUF_L"] + i]) for i in range(32))
+                    outs_r.extend(s24(ep.Y[S["Y_MIX_BUF_R"] + i]) for i in range(32))
+            ref_rms = 0.25 / math.sqrt(2.0)
+            rms_l = math.sqrt(sum((v / Q23_ONE) ** 2 for v in outs_l) / len(outs_l))
+            rms_r = math.sqrt(sum((v / Q23_ONE) ** 2 for v in outs_r) / len(outs_r))
+            db_l = 20.0 * math.log10(max(rms_l / ref_rms, 1e-9))
+            db_r = 20.0 * math.log10(max(rms_r / ref_rms, 1e-9))
+            return db_l, db_r, outs_l, outs_r, last_cyc
 
-        ph_n1 = _phaser_db(880.0)
-        ph_ctr = _phaser_db(2100.0)
-        assert ph_n1 < -30.0 and abs(ph_ctr) < 1.5, f"Phaser 2-notch failed: 880Hz={ph_n1:.1f}dB, 2.1kHz={ph_ctr:.1f}dB"
+        # Gate 1: True Bypass bit-exact & ~12 cyc
+        ep_byp = _Emu(p_words)
+        _init_emu_luts(ep_byp)
+        ep_byp.X[S["X_PH_MIX"]] = 0
+        ep_byp.Y[S["Y_FX_PH_WAS"]] = 0
+        orig_in = [int(round(0.3 * math.sin(i * 0.4) * Q23_ONE)) & 0xFFFFFF for i in range(64)]
+        for i in range(64):
+            ep_byp.Y[S["Y_MIX_BUF_L"] + i] = orig_in[i]
+        cy0 = ep_byp.cycles
+        ep_byp.run_until(S["FX_PHASER_BLOCK"], set(), max_steps=1000)
+        byp_cyc = ep_byp.cycles - cy0
+        assert [ep_byp.Y[S["Y_MIX_BUF_L"] + i] for i in range(64)] == orig_in, "Phaser True Bypass not bit-exact!"
+        assert byp_cyc <= 16, f"Phaser True Bypass too slow: {byp_cyc} cyc"
+
+        # Gate 2: 50/50 Notch Cancellation at Level=127 (frozen LFO=$400000 -> u=0.5, fc~645 Hz -> notch @ 267 Hz & 1557 Hz)
+        db_n1, _, _, _, act_cyc = _run_fx_phaser(267.0, 0x7FFE00, 0, 0, 0, lfo_init=0x400000)
+        db_pb, _, _, _, _ = _run_fx_phaser(645.0, 0x7FFE00, 0, 0, 0, lfo_init=0x400000)
+        db_n2, _, _, _, _ = _run_fx_phaser(1557.0, 0x7FFE00, 0, 0, 0, lfo_init=0x400000)
+        assert db_n1 < -30.0 and db_n2 < -30.0 and abs(db_pb) < 1.0, (
+            f"FX Phaser 50/50 notches failed: 267Hz={db_n1:.1f}dB, 645Hz={db_pb:.2f}dB, 1557Hz={db_n2:.1f}dB"
+        )
+
+        # Gate 3: Bipolar Feedback stability (-64 = $800000 & +63 = $7E0000) across 48 sweeping blocks
+        _, _, fb_neg_l, _, _ = _run_fx_phaser(500.0, 0x7FFE00, 0x800000, 0x408000, 0, lfo_init=0, rate_q=0x040000, n_blks=48)
+        _, _, fb_pos_l, _, _ = _run_fx_phaser(500.0, 0x7FFE00, 0x7E0000, 0x408000, 0, lfo_init=0, rate_q=0x040000, n_blks=48)
+        pk_neg = max(abs(v) for v in fb_neg_l) / Q23_ONE
+        pk_pos = max(abs(v) for v in fb_pos_l) / Q23_ONE
+        assert 0.05 < pk_neg < 0.99 and 0.05 < pk_pos < 0.99, f"Bipolar FB unstable: neg={pk_neg:.3f}, pos={pk_pos:.3f}"
+
+        # Gate 4: Stereo Spread L/R decorrelation (Spread=0 exact mono L==R; Spread=64 90 deg & Spread=127 180 deg decorrelated!)
+        _, _, sp0_l, sp0_r, _ = _run_fx_phaser(700.0, 0x7FFE00, 0x200000, 0x000000, 0, lfo_init=0x000000)
+        _, _, sp64_l, sp64_r, _ = _run_fx_phaser(700.0, 0x7FFE00, 0x200000, 0x408000, 0, lfo_init=0x000000)
+        _, _, sp127_l, sp127_r, _ = _run_fx_phaser(700.0, 0x7FFE00, 0x200000, 0x7FFE00, 0, lfo_init=0x000000)
+        diff0 = max(abs(a - b) for a, b in zip(sp0_l, sp0_r)) / Q23_ONE
+        diff64 = max(abs(a - b) for a, b in zip(sp64_l, sp64_r)) / Q23_ONE
+        diff127 = max(abs(a - b) for a, b in zip(sp127_l, sp127_r)) / Q23_ONE
+        assert diff0 == 0.0 and diff64 > 0.05 and diff127 > 0.10, (
+            f"Stereo Spread failed: d0={diff0:.5f}, d64={diff64:.4f}, d127={diff127:.4f}"
+        )
+
+        # Gate 5: Sweep Center shift (Center=0 -> $800000 shifts notch down; Center=127 -> $7E0000 shifts notch up!)
+        db_c_lo, _, _, _, _ = _run_fx_phaser(267.0, 0x7FFE00, 0, 0, 0x800000, lfo_init=0x400000)
+        db_c_hi, _, _, _, _ = _run_fx_phaser(267.0, 0x7FFE00, 0, 0, 0x7E0000, lfo_init=0x400000)
+        assert db_c_lo > -10.0 and db_c_hi > -10.0 and abs(db_c_lo - db_n1) > 20.0, (
+            f"Sweep Center shift failed: ctr0={db_c_lo:.1f}dB, ctr64={db_n1:.1f}dB, ctr127={db_c_hi:.1f}dB"
+        )
         print(
-            f"PASS: v1.7.0 Live DSP56300Emu Gates verified "
-            f"(Analog c=0.50 DC={g_ana:.3f} vs Digital={g_dig:.3f}, "
-            f"Cross-Mod FLTS={flts_mod:.3f}, Phaser 880Hz={ph_n1:.1f}dB / 2.1kHz={ph_ctr:+.2f}dB)"
+            f"PASS: v1.7.0+v2.0.0 Live DSP56300Emu Gates verified "
+            f"(Analog c=0.50 DC={g_ana:.3f} vs Digital={g_dig:.3f}, Cross-Mod FLTS={flts_mod:.3f}, "
+            f"FX Phaser Byp={byp_cyc}c/Act={act_cyc}c, Notches={db_n1:.1f}/{db_n2:.1f}dB, PB={db_pb:+.2f}dB, "
+            f"FB-64/+63 pk={pk_neg:.2f}/{pk_pos:.2f}, Spread d0/64/127={diff0:.3f}/{diff64:.3f}/{diff127:.3f})"
         )
 
         # v1.7.1 Live DSP56300Emu Gates:

@@ -40,7 +40,6 @@ filter_zdf_block:
         move    x0,y:(r2)+
 fz_ld_s:
         move    (r2)-n2                 ; r2 = Y_TMP6
-        jset    #$09,y:<Y_TMP3,fz_phaser_loop ; Type 4: Per-Voice 4-Stage Phaser (shares ld/st!)
 
         do      #$20,fz_24_end
         ; 1. Ramp G by hoisted Y_TMP2 (0 when static!)
@@ -89,14 +88,9 @@ fz_24_nc:
         move    x:(r5+VS_FILT_DEN),y0   ; Hoisted 1 / (1 + k * G^4)
         mpy     x0,y0,a
         asl     #$02,a,a                ; u0 = (x_in - k*S_adj) * inv_den!
-        ; Single-point inlined unity-gain soft-clipper on feedback node u:
+        ; Single-point shared unity-gain soft-clipper on feedback node u:
         jclr    #$03,y:<Y_TMP3,fz_24_st1
-        move    a,x0
-        mpy     x0,x0,b
-        move    b,x1
-        mpy     x1,x0,b
-        asr     #$02,b,b
-        sub     b,a
+        jsr     <fz_fb_sat
 
 fz_24_st1:
         move    a,x:(r0)+               ; X_OSC_BUF[0] = u0 (r0 already = X_OSC_BUF!)
@@ -197,13 +191,9 @@ fz_12_x_ok:
         mpy     x0,y0,a   y:<Y_TMP1,y1  ; a1*ic1eq | y1 = a2
         mac     x1,y1,a
         jclr    #$03,y:<Y_TMP3,fz_12_v1_ok
-        ; Unity-gain cubic limiter: v1 = v1 - 0.25*v1^3 (zero DC latch, smooth self-osc!)
-        move    a,x0
-        mpy     x0,x0,b
-        move    b,x1
-        mpy     x1,x0,b
-        asr     #$02,b,b
-        sub     b,a       y:<Y_TMP6,x0  ; v1 - 0.25*v1^3 | restore old ic1eq
+        ; Shared unity-gain cubic limiter: v1 = v1 - 0.25*v1^3 (zero DC latch, smooth self-osc!)
+        jsr     <fz_fb_sat
+        move    y:<Y_TMP6,x0            ; Restore old ic1eq
         move    y:<Y_TMP9,x1            ; Restore v3
 fz_12_v1_ok:
         asl     a         a,y:<Y_TMP5   ; 2*v1 | save v1 (BP)
@@ -303,62 +293,13 @@ fz_od_wrap:
         asr     a
         rts
 
-        ; =====================================================================
-        ; v1.7.0 Per-Voice 4-Stage TPT All-Pass Phaser (Type 4, DO #$20)
-        ; Reuses VS_FILT_S1..S4 (Y_TMP6..9) + VS_FILT_DEN (ap4_prev), shares
-        ; 24 dB Ladder prologue (fz_ld_s) & epilogue (fz_24_commit)!
-        ; =====================================================================
-fz_phaser_loop:
-        do      #$20,fz_ph_end
-        ; 1. Ramp G by hoisted Y_TMP2
-        move    y:<Y_TMP0,a
-        move    y:<Y_TMP2,x0
-        add     x0,a
-        move    a,y:<Y_TMP0
-        move    a,y1                    ; y1 = current G in [0.002, 0.78]
-
-        ; 2. Input gain + optional pre-filter Overdrive
-        move    y:(r4),x0
-        move    x:(r5+VS_FILT_COMP),y0
-        mpy     x0,y0,a
-        asl     a
-        jclr    #$08,y:<Y_TMP3,fz_ph_x_ok
-        jsr     <fz_od_shape
-fz_ph_x_ok:
-        move    a,y:<Y_TMP1             ; Save dry x_in
-
-        ; 3. Feedback injection: u = x_in + fb * ap4_prev (+ Analog cubic warmth when b3==1)
-        move    x:(r5+VS_FILT_DEN),x0   ; ap4_prev
-        move    y:<Y_TMP5,y0            ; fb in [0, 0.85]
-        mac     x0,y0,a
-        jclr    #$03,y:<Y_TMP3,fz_ph_st1
+        ; Shared unity-gain cubic feedback limiter: a = a - 0.25*a^3
+        ; Used by 24 dB Ladder, 12 dB SVF, and Global Stereo FX Phaser! Preserves y0, y1, r0..r7, n0..n7.
+fz_fb_sat:
         move    a,x0
         mpy     x0,x0,b
         move    b,x1
         mpy     x1,x0,b
         asr     #$02,b,b
         sub     b,a
-fz_ph_st1:
-        ; 4. Cascade 4 x 1st-Order TPT All-Pass stages (2 deep notches @ 0.414*fc & 2.414*fc!)
-        do      #$04,fz_ap4_end
-        move    a,x1                    ; Save stage input u
-        move    y:(r2),b                ; s_j
-        sub     b,a                     ; u - s_j
-        move    a,x0
-        mpy     x0,y1,a                 ; v = (u - s_j) * G
-        add     b,a                     ; lp = v + s_j
-        asl     a                       ; 2 * lp (56-bit)
-        sub     b,a                     ; s_new = 2*lp - s_j
-        add     b,a       a,y:(r2)+     ; Restore exact 2*lp | store s_new
-        sub     x1,a                    ; ap = 2*lp - u (unit-magnitude all-pass!)
-fz_ap4_end:
-        move    (r2)-n2                 ; Rewind r2 -> Y_TMP6
-        move    a,x:(r5+VS_FILT_DEN)    ; Save ap4_prev for next sample's feedback
-
-        ; 5. Classic 50/50 Phaser Mix: y = 0.5 * (x_in + ap4)
-        move    y:<Y_TMP1,b
-        add     b,a
-        asr     a
-        move    a,y:(r4)+
-fz_ph_end:
-        jmp     <fz_24_commit
+        rts

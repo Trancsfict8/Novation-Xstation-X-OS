@@ -227,7 +227,7 @@ VX_LFO2_DELAY   equ     $5d
 VX_LFO2_DSYNC   equ     $5e
 VX_LFO2_SCALE   equ     $5f
 
-; Stock Part 1 Synth FX Distortion, EQ, Pan Mod & Balance (X:$04E2..$051D = Part0+$3C)
+; Stock Part 1 Synth FX Distortion, Phaser, EQ, Pan Mod & Balance (X:$04E2..$051D = Part0+$3C)
 ; Verified from stock H8S 0x13C2E..0x13D82 & DSP P:$0B4A..$0D37 (Part 0=Audio In, Part 1=Synth!)
 X_DIST_LVL      equ     $04eb       ; Synth Distortion Level (0..$7FFFFF, 0=True Bypass)
 X_DIST_MW       equ     $04ec       ; Synth Distortion Mod Wheel depth (signed Q23)
@@ -236,6 +236,12 @@ X_DIST_OUTLVL   equ     $04f1       ; Synth Distortion/FX Output Level ($080A00=
 X_EQ_BASS       equ     $04f2       ; Synth EQ Bass Level ($C00000..$7E0000, 0=0 dB, 200 Hz)
 X_EQ_TREBLE     equ     $04f3       ; Synth EQ Treble Level ($C00000..$7E0000, 0=0 dB, 5.6 kHz)
 X_EQ_MID        equ     $04f4       ; Synth EQ Mid Range ($C00000..$7E0000, 0=0 dB, 2.0 kHz)
+; v2.0.0 Global Stereo 4-Stage FX Phaser (Contiguous Bypassed Part 1 Chorus X-RAM X:$04F5..$04F9)
+X_PH_RATE       equ     $04f5       ; Phaser LFO Rate (FX+0x16 / patch[0x70] via H8S lfo_calc_rate)
+X_PH_MIX        equ     $04f6       ; Phaser Level / Mix (FX+0x14 / patch[0x6E], 0..$7FFE00, 0=True Bypass)
+X_PH_SPREAD     equ     $04f7       ; Phaser Stereo Spread (FX+0x17 / patch[0x73], 0..$7FFE00 -> 0..180 deg)
+X_PH_FB         equ     $04f8       ; Phaser Bipolar Feedback (FX+0x19 / patch[0x72], signed -1..+1 -> ±0.85)
+X_PH_CENTER     equ     $04f9       ; Phaser Sweep Center (FX+0x18 / patch[0x74], signed -1..+1 -> ±2 oct)
 X_DIST_MIX      equ     $04fe       ; Repurposed Part 1 Rev Level ($04C2+$3C) -> Parallel Dist Dry/Wet Mix (0..$7F0000)
 ; Stage 6 Global LFO 3 Parameter Block in Bypassed Part 1 Reverb X-RAM (X:$0500..$0508)
 ; Matches exact 8-word vc_lfo_step layout (+$00..+$07) + Dest (+$08); Stage 6b PHOFF/MODE ready!
@@ -268,6 +274,8 @@ VX_PORTA_START  equ     $63         ; Start note (when VX_FLAGS bit 6 = 1)
 Y_BOOT_READY    equ     $002b       ; DSP -> H8S: write $000001 when boot done
 Y_WT_HANDSHAKE  equ     $002c       ; H8S <-> DSP: $800000 ready, $FFFFFF done
 Y_TMR_PREV      equ     $002d       ; Previous TCR1 value (promoted to free ZP $002D!)
+; Note: Y:$002E is LIVE H8S HI08 traffic (0x1455A) — never use!
+Y_FX_PH_WAS     equ     $002f       ; v2.0.0 Phaser active flag (verified 0 H8S ROM hits in Y:$002F!)
 Y_TMR_PERIOD    equ     $0044       ; Live sample period (<= $0763 = 48k, > = 44.1k)
 Y_AUDIO_ROUTE   equ     $0045       ; Audio routing switches
 Y_IN1_PREAMP    equ     $0046       ; Analog input 1 hardware preamp gain
@@ -306,7 +314,11 @@ Y_FX_DIST_R_SRR equ     $131c       ; Distortion Mode 3 (SRR) Right state [srr_p
 ; 3-Band TPT EQ per-channel state (4 words/ch: s_lo, s_hi, ic1_mid, ic2_mid)
 Y_FX_EQ_L       equ     $131e       ; Left channel EQ state  (Y:$131E..$1321)
 Y_FX_EQ_R       equ     $1322       ; Right channel EQ state (Y:$1322..$1325)
-; Y:$1326..$1BFF (2,266 words) free internal Y-RAM!
+; v2.0.0 Global Stereo 4-Stage FX Phaser state (10 contiguous words + LFO phase)
+Y_FX_PH_L       equ     $1326       ; Left Phaser state  [s1, s2, s3, s4, ap4_prev] (Y:$1326..$132A)
+Y_FX_PH_R       equ     $132b       ; Right Phaser state [s1, s2, s3, s4, ap4_prev] (Y:$132B..$132F)
+Y_FX_PH_LFO     equ     $1330       ; Global Stereo Phaser LFO 24-bit phase accumulator
+; Y:$1331..$1BFF (2,255 words) free internal Y-RAM!
 
 Y_SM_MAIN_VOL   equ     $0062       ; Smoothed X:$0021..$0027 (7 words)
 Y_SM_PHONES_VOL equ     $0063

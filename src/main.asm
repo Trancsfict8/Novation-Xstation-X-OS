@@ -27,8 +27,7 @@
 ; =============================================================================
         org     P:$0002
 awb_master_limiter:
-        move    x:<X_P_MIXL,r4
-        clr     b                       ; b = max(|L|, |R|) across 64 words (32 L + 32 R)
+        clr     b         x:<X_P_MIXL,r4 ; b = max(|L|, |R|) across 64 words | load Y_MIX_BUF_L
         do      #$40,aml_pk_end
         move    y:(r4)+,a
         abs     a
@@ -119,6 +118,7 @@ start:
         include "inc/filter_zdf.inc"
         include "inc/voice_audio.inc"
         include "inc/fx_dist.inc"
+        include "inc/fx_phaser.inc"
 
 ; =============================================================================
 ; Main 16-Sample Ping-Pong Audio & Continuous HI08 Dispatch Loop
