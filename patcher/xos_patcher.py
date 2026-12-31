@@ -221,11 +221,12 @@ def patch_factory_firmware(
             # 2. Assemble clean-room DSP56367 source
             mem, syms, mod_words = asm56367.assemble_source(src_path=src_asm)
             word_count = asm56367.write_outputs(mem, dsp_bin_path)
-            max_words = build_and_pack.DSP_STAGE2_MAX_WORDS
-            pct = 100.0 * word_count / max_words
+            max_words = build_and_pack.DSP_TOTAL_MAX_WORDS
+            used_words = len(mem)
+            pct = 100.0 * used_words / max_words
             print(
-                f"Assembled {src_asm.name}: {word_count} / {max_words} P-words "
-                f"({pct:.1f}%, {max_words - word_count}w free, {len(syms)} symbols)"
+                f"Assembled {src_asm.name}: {used_words} / {max_words} P-words "
+                f"({pct:.1f}%, {max_words - used_words}w free, span={word_count}w, {len(syms)} symbols)"
             )
 
             # 3. Build patched ROM via unified build_and_pack.build_patched_rom()
@@ -263,7 +264,7 @@ def patch_factory_firmware(
         messages=messages,
         version_str=ver_str,
         rcve_label=rcve_label,
-        word_count=word_count,
+        word_count=used_words,
         max_words=max_words,
         n_overrides=n_overrides,
         grand_checksum=grand_cs,

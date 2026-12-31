@@ -2,7 +2,7 @@
 
 ## 1. System Overview
 
-**Novation X-Station X-OS** is a clean-room Motorola/Freescale **DSP56367** synthesis and effects engine (`ROM 0x0E00C..0x10AF6`, max `3,660` 24-bit words) paired with surgical, bootloader-safe **H8S/2320** UI/graphics/FX/LFO 3 hooks (`>= 0x04000`, tracked in [`docs/CAVES.md`](CAVES.md)) for the Novation X-Station (`XS3003 OS`).
+**Novation X-Station X-OS** is a clean-room Motorola/Freescale **DSP56367** synthesis and effects engine (Stage 2 `ROM 0x0E00C..0x10AF6` [`3,660`w] + Option A2 Stage 3 Boot Overlay [`+232`w across 4 Tier 1 Flash pockets] = **`3,892` 24-bit words**, `P:$0000..$0F33`) paired with surgical, bootloader-safe **H8S/2320** UI/graphics/FX/LFO 3/boot-loader hooks (`>= 0x04000`, tracked in [`docs/CAVES.md`](CAVES.md)) for the Novation X-Station (`XS3003 OS`).
 
 ```mermaid
 flowchart LR
@@ -17,7 +17,7 @@ flowchart LR
 ```
 
 ### Dual-CPU Hardware Split & Bootloader Invariant
-- **Host MCU (Renesas H8S/2320):** Runs the factory OS (`XS3003 OS`) with **permanent byte-for-byte protection of the entire `0x00000..0x03FFF` bootloader sector** (enforced by `verify_bootloader_protection()` before & after `.syx` round-trip; full byte map in [`docs/bootloader_map.md`](bootloader_map.md)). Only `26` length-checked in-place ASCII overrides (`config/lcd_overrides.json`), single-source `VERSION` sync, and verified `>= 0x04000` H8S hooks placed inside 0-XREF dead/bypassed/deduped caves (`184 B` reserve remaining in [`docs/CAVES.md`](CAVES.md)) extend the UI/workflow:
+- **Host MCU (Renesas H8S/2320):** Runs the factory OS (`XS3003 OS`) with **permanent byte-for-byte protection of the entire `0x00000..0x03FFF` bootloader sector** (enforced by `verify_bootloader_protection()` before & after `.syx` round-trip; full byte map in [`docs/bootloader_map.md`](bootloader_map.md)). Only `26` length-checked in-place ASCII overrides (`config/lcd_overrides.json`), single-source `VERSION` sync, and verified `>= 0x04000` H8S hooks placed inside 0-XREF dead/bypassed/deduped caves (`116 B` reserve remaining in [`docs/CAVES.md`](CAVES.md)) extend the UI/workflow and Stage 3 DSP boot loader:
   - **Live CGRAM Parameter Graphics (`0x02..0x04`):** All-17-wave 10×8 Osc Character glyphs (auto-generated for intense `Waves 12..16`) + Line 1 `"Osc 1/2/3 Character"`, 4 Distortion curves + `BYP`, live 10×8 Filter response (LP/BP/HP/**Notch V-dip**) + `OPEN`, live 15×8 Env 1/2 ADSR contour, live 15×8 3-Band EQ curve + signed Mid (`-64..+63`).
   - **2-Page Phaser, Distortion & EQ Menus + Synth FX Lock:** **FX Block 2 Stereo Phaser** (`Phaser Level:` → P1 `Phaser Rate:`/`Feedback:` → P2 `Stereo Sprd:`/`Sweep Center:`, physical Chorus/Phaser LED + Menu LED), Distortion P1 (`Dst Type:`/`Dist Mix:`) → P2 (`Compensation:`/`Output Level:`), EQ P1 → P2 (`Pan Spread:`/`Output Level:`), Synth Part 1 + Distortion boot-default, FX `1/2` & `1+2` lock, and 3-way directional FX Select (`2 Phaser ↔ 4 Distortion ↔ 5 EQ`; all non-Synth templates `!= 0x29` pass straight through to stock).
   - **Live Idle Telemetry (`12.5 Hz`) & 20×16 Pixel Boot Logo (`0x00..0x08`):** `0..8` Active Voice Stack Meter (`0x05`, Col 7), 1-cell vertical CPU bar meter (`0x06`, Col 6, polling DSP `Y_CPU_LOAD_LAST` @ `Y:$053C`, `#.#.#` top-10% cap; **`CGRAM 0x07` FREE**), 400 ms sticky Lightning Bolt (`0x08`, Col 8) on voice steal / DSP `vc_cpu_guard`, and boot-once `X-OS` pixel emblem (`0x088FC`).
@@ -29,12 +29,12 @@ flowchart LR
 
 ## 2. Memory Map & Resource Budget
 
-### P-RAM Layout (`3,658 / 3,660` Words — `99.9%` Used, `2`w Main Tail + `3`w IVT1 + `2`w IVT2 = `7`w Free — `v2.0.0`)
-The stock H8S bootloader loads up to `3,660` 24-bit words starting at `P:$0000`. Because `M_IPRP = $000001` and only the ESAI Transmit Last Slot interrupt (`P:$003E`, `TLIE`) is enabled, both unused flash-backed IVT pockets (`P:$0002..$003D` = 60 words and `P:$0040..$00FF` = 192 words) are heavily utilized with `0` undecoded Ghidra words and `0` `lra` instructions.
+### P-RAM Layout (`3,653 / 3,892` Used Words — `93.9%` Used, `239`w Total Free [`221`w Stage 2 Tail + `13`w Stage 3 Tail + `3`w IVT1 + `2`w IVT2] — `v2.0.1`)
+Stock Stage 1 (`0x0DFEE`, untouched) configures DSP56367 `OMR` (`MS=1, MSW[1:0]=10, CE=0`), mapping `4,096` contiguous 0-wait internal P-words at `P:$0000..$0FFF` (+ `1,024`w at `P:$2400..$27FF`) with zero X/Y-RAM collisions. In `v2.0.1`, the **`68 B` Option A2 Single-Header Split-Feed H8S Boot Loader** (`0x149B0 -> S3_Entry/S3_Setup/S3_Loop/S3_Tbl`) writes one HI08 header `(total_words, P:$0000)` and streams Stage 2 (`3,660`w @ `0x0E012`) plus up to **`+232`w** of Stage 3 payload across 4 reclaimed Tier 1 Flash pockets (`T1_P1_KStatMain` `162`w, `T1_P2_KStatDisp` `21`w, `T1_P3_KStatTbl` `31`w, `T1_P4_RamTest` `18`w) through stock TXDE loop `0x14A58` into `P:$0E4C..$0F33` (`0`w DSP overhead; all reachable via 1-word `jsr`/`jmp <label`). Because `M_IPRP = $000001` and only ESAI `TLIE` (`P:$003E`) is enabled, both IVT pockets (`P:$0002..$003D` and `P:$0040..$00FF`) are also populated with `0` undecoded Ghidra words and `0` `lra` instructions.
 
 | Region / Module | P-Words | Address Range / Role |
 |---|---:|---|
-| `src/main.asm` (incl. IVT Pocket 1 & `P:$0000..$003F`) | 74 | Reset (`$0000`), `awb_master_limiter` + `fz_sat` + `bio_clr_256` + `p_ss_ratios` (`$0002..$003A`, `3`w free), `audio_isr` vector (`$003E`), `main_block_loop` |
+| `src/main.asm` (incl. IVT Pocket 1 & Stage 3 `main_block_loop`) | 74 | Reset (`$0000`), `awb_master_limiter` + `fz_sat` + `bio_clr_256` + `p_ss_ratios` (`$0002..$003A`, `3`w free), `audio_isr` vector (`$003E`), Stage 3 `main_block_loop` (`$0F1A..$0F26`) |
 | `src/inc/fx_eq.inc` (IVT Pocket 2 `P:$0040..$00FF`) | 190 | 3-Band Stereo TPT EQ (w/ 0 dB bypass state clear), `synth_bus_boost`, relocated helpers (`vc_inv_lut`, `vc_div_q23`, `vc_mix_chk`, `vc_exp_lut`, `va_run_osc`, `va_mix_osc_block`, `ow_noise_pre`, `owf_fold_1`, `vgh_copy_x`/`vgh_copy_y`; `2`w free) |
 | `src/inc/hw_init.inc` | 191 | PLL, AAR0/1, ping-pong DMA0..4 (inline DE bit), ESAI, CODEC SPI, boot Sine LUT, & inlined `21w` zero-page constant/pointer pool (`p_zp_pool`) |
 | `src/inc/hi08.inc` | 45 | Boot handshake (`HF3`, `Y:$0FFF`, `Y:$002C`, `Y:$002B`), `hi08_poll` |
@@ -42,10 +42,10 @@ The stock H8S bootloader loads up to `3,660` 24-bit words starting at `P:$0000`.
 | `src/inc/voice_ctrl.inc` | 1,396 | `fs/32` control across **12 voices (`8` H8S + `4` DSP Ghost Release)**, compacted `vc_ghost_handoff` (`best_r1`, `vgh_oldp_ptr`, `X_OLD_PITCH` shadow, Legato/Mono-Retrig/`78%` guards, zero-click reset), Analog RC ADSRs, 32 LFOs, Global LFO 3, 3-Slot Mod Matrix, Pan Spread + Pan LFO, Ghost-First (`>= 78%`) CPU Guard, ZDF ctrl |
 | `src/inc/osc_engine.inc` | 796 | 17 `DO #$20` oscillator kernels, Osc Character morphs, intense `Waves 12..16` post-pass, All-Naive 7-saw `SSAW7` + folded $f_0$-tracking HPF (`-32 cyc/v`), `DO #$02` Fat Saw, 180°-boot-aligned Flat-Top mipmaps (12-voice boot init) |
 | `src/inc/filter_zdf.inc` | 231 | 24 dB Roland/Prophet ZDF Ladder (`c=0.50` comp) + 12 dB Cytomic TPT SVF (LP/BP/HP/Notch), shared Q23-clamped `fz_fb_sat`, Analog/Digital Model, Tube/Hard/Wrap OD, Wide-Open LP Bypass |
-| `src/inc/voice_audio.inc` | 206 | **12-voice (`8` H8S + `4` Ghost Release)** `DO #$20` block render, mid-voice `hi08_poll`, MSB-aligned `VS_FLAGS`, fast `a2` Hard Sync, ZDF hook, stereo L/R amp ramp |
 | `src/inc/fx_dist.inc` | 244 | `fx_process_block` dispatcher + 4-Mode 2× OS (96 kHz) Stereo Distortion (`Tube`/`H-Clip`/`Rectif`/`SRR`), contiguous 4-aligned L/R rings, 3.0-smp phase-aligned `Dist Mix`, LFO 3 `Dist Drv` mod, DC Blocker |
 | `src/inc/fx_phaser.inc` | 101 | **Global Stereo 4-Stage TPT All-Pass FX Phaser** (`Y_FX_PH_L/R` direct zero-copy), exponential stereo triangle LFO (`vc_exp_lut`), `0°..180°` Stereo Spread, `±2 oct` Sweep Center, `±0.85` bipolar feedback (Q23-clamped `fz_fb_sat`), loudness-compensated `+2.5 dB` 50/50 mix, 12-cyc True Bypass |
-| **Total Span (`P:$0000..$0E49`)** | **3,658** | **`2`w free Main Tail (`P:$0E4A..$0E4B`) + `3`w IVT1 + `2`w IVT2 = `7`w free; `0` undecoded Ghidra words, `0` `lra`** |
+| `src/inc/voice_audio.inc` *(Stage 3 `P:$0E4C..$0F19`)* | 206 | **12-voice (`8` H8S + `4` Ghost Release)** `DO #$20` block render, mid-voice `hi08_poll`, MSB-aligned `VS_FLAGS`, fast `a2` Hard Sync, ZDF hook, stereo L/R amp ramp *(spans Pockets 1–3; `main_block_loop` spans Pockets 3–4)* |
+| **Total Used (`P:$0000..$0F26`, span `3,879`w)** | **3,653** | **`221`w Stage 2 free (`P:$0D6F..$0E4B`) + `13`w Stage 3 free (`P:$0F27..$0F33`) + `5`w IVT1/2 = `239`w free (`3,892`w cap); `0` undecoded Ghidra words, `0` `lra`** |
 
 ### Internal X-RAM (`X:$0000..$2BFF` — Silicon Ceiling `X:$2BFF`)
 - `X:$0008..$0020`: Zero-page constant/pointer pool (`X_P_ONE..X_P_MIPCLN`, 21 words initialized by `boot_init_zp_pool`) + 4 promoted single-word private audio scalars (`X_LIM_GAIN`, `X_FX_DIST_WAS`, `X_VOL_PH_STEP`, `X_PAN_LFO_PH`; 0 stock H8S hits).
@@ -75,7 +75,7 @@ The stock H8S bootloader loads up to `3,660` 24-bit words starting at `P:$0000`.
 
 ### H8S/2320 ROM Caves & Custom SRAM Summary (Full Map in [`docs/CAVES.md`](CAVES.md))
 - **Bootloader (`0x00000..0x03FFF`):** `0` unauthorized bytes modified (`PASS` before & after `.syx` round-trip).
-- **Remaining Verified Cave Reserve:** **`184 B`** total (**`29 B` `< 0x10000`** + **`155 B` `>= 0x10000`**).
+- **Remaining Verified Cave Reserve:** **`116 B`** total (**`29 B` `< 0x10000`** untouched + **`87 B` `>= 0x10000`**).
 - **Custom H8S SRAM:** `6 B` boot-zeroed internal RAM (`0xFFF408..0xFFF40D`: `telem_div`, `steal_hold`, `telem_cache`, `voice_cache`, `mm_slot`, `mm_field`; `~498 B` internal RAM free + `136 B` ext SRAM `0x17C06..0x17C8D`).
 
 ---

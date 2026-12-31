@@ -1,29 +1,33 @@
-# Session Handoff — Novation X-Station X-OS `v2.0.0` (Hardware-Verified `main` Release)
+# Session Handoff — Novation X-Station X-OS `v2.0.1` (`dev` — Stage 3 DSP Boot Overlay, Pending Hardware Test)
 
-**Date:** 2026-12-31 | **Active Branch:** `dev` (in sync with `main` @ `v2.0.0`)  
-**Hardware-Verified `main` Release:** **`v2.0.0`** (`dist/xstation_xos_v2.0.0.syx`, Grand Checksum **`0x039A6536E`**, SysEx Tag **`00 10 00 00 00`** → flash screen **`RCVE 2.0.00`**, Global **`XStation XOS` / `2.0.0`**, Boot Logo **`X-OS 2.0.0`**, `.syx` SHA-256 `0e88d600a7b9721541c0192766326b4a226d15fead6d19c614e2e0263c0ac7d9`).
-
----
-
-## 1. Resource & Performance Snapshot (`v2.0.0`)
-- **DSP56367 P-RAM:** **`3,658 / 3,660` P-words (`99.9%`, `7`w total free: `2`w Main Tail `P:$0E4A..$0E4B` + `3`w IVT1 + `2`w IVT2)** — `0` undecoded Ghidra DSP words, `0` `lra` instructions. IVT1 = `57/60`w, IVT2 = `190/192`w.
-- **DSP56367 Internal RAM:** `1,648`w free X-RAM (`$2590..$2BFF` + `896`w `$1C80..$1FFF`), `2,255`w free Y-RAM (`$1331..$1BFF`; `Y_FX_PH_WAS` @ `$002F`, live `Y:$002E` untouched).
-- **DSP56300Emu Full 32-Sample Block Cycles (`ctrl + rend + fx + awb`, 48 kHz budget `72,534` cyc, `1× SSAW7 + 24 dB Ladder`):**
-  - `8v` (`0-MM`): Byp = `50,734` (`69.95%`) | **Active Stereo Phaser** ≈ `55,182` (**`76.08%`**) | **Phaser + Tube Dist + 3-Band EQ** ≈ `64,966` (**`89.57%`**)
-  - `10v` (`0-MM`): Byp = `62,645` (`86.37%`) | **Active Stereo Phaser** ≈ `67,093` (**`92.50%`**) | **Phaser + Tube Dist + 3-Band EQ** ≈ `76,877` (`105.99%` uncapped — prevented on hw by `78%` ghost gate)
-  - **Stereo Phaser solo cost:** Bypass = **`12` cyc (`0.02%`)**, Active = **`4,687` cyc (`6.46%`)**, notches **`-41.5 / -40.2 dB`** (`-44.0 / -42.7 dB` relative), passband **`+2.47 dB`**.
-- **H8S/2320 Caves & Custom SRAM:** **`184 B`** verified free cave reserve (**`29 B < 0x10000`** + **`155 B >= 0x10000`**), `6 B` internal RAM (`0xFFF408..0xFFF40D`), `CGRAM 0x07` free, `26` in-place LCD overrides, Bootloader Guardrail (`0x00000..0x03FFF`) **PASS**. Full registry in [`docs/CAVES.md`](CAVES.md).
+**Date:** 2026-12-31 | **Active Branch:** `dev` (`v2.0.1`, ahead of hardware-verified `main` @ `v2.0.0`)  
+**Current `dev` Build:** **`v2.0.1`** (`dist/xstation_xos_v2.0.1.syx`, Grand Checksum **`0x0394B33B9`**, SysEx Tag **`00 10 01 00 00`** → flash screen **`RCVE 2.0.01`**, Global **`XStation XOS` / `2.0.1`**, Boot Logo **`X-OS 2.0.1`**, `.syx` SHA-256 `e8fc5f8b610276f390da3ed7243aa01f136e1f4fba23dce7dc3273ffc940b990`).  
+**Last Hardware-Verified `main` Release:** **`v2.0.0`** (`dist/xstation_xos_v2.0.0.syx`, Grand Checksum **`0x039A6536E`**, `RCVE 2.0.00`).
 
 ---
 
-## 2. Latest Hardware-Verified Release (`v2.0.0` — Global Stereo 4-Stage FX Phaser, 12-Voice Ghost Release Intact)
-- **Global Stereo 4-Stage All-Pass FX Phaser (`src/inc/fx_phaser.inc`, `101`w DSP, FX Block 2):**
-  - Moved out of per-voice Filter Type 4 (`+64`w DSP, `+54 B` H8S) into post-distortion, pre-EQ FX Block 2 (`+12 dB Boost → 4-Mode Distortion → Global Stereo Phaser → 3-Band EQ → -3 dBFS Limiter`), funded by `+35`w zero-feature-cut compaction while keeping 12-voice Ghost Release (`N = 4`) 100% intact.
-  - Direct-`r5` zero-copy `DO #$20 × DO #$04` TPT all-pass cascade on `Y_FX_PH_L/R` (`Y:$1326..$132F`), exponential triangle LFO (`vc_exp_lut`), loudness-compensated 50/50 mix `y = (1 - (1/3)*mix)*x + ((2/3)*mix)*ap4` (`+2.47 dB` passband / `-41.5 / -40.2 dB` notches @ `127`, 12-cyc True Bypass @ `0`), `±0.85` bipolar feedback via Q23-clamped `fz_fb_sat` (`tfr x0,a` hardened for Ladder/SVF/Phaser), `0°..180°` Stereo Spread, and `±2 oct` Sweep Center.
-  - H8S FX Block 2: 3-way directional `fx_sel_hook` (`2 Phaser ↔ 4 Distortion ↔ 5 EQ`, physical Chorus/Phaser LED; non-Synth templates 100% stock), `"Phaser Level:"` (`0x0A73C`) → P1 (`PHASER_P1` @ `0x0A5B0`: `Phaser Rate :`/`Feedback:`) → P2 (`PHASER_P2` @ `0x087A2`, Menu LED ON: `Stereo Sprd :`/`Sweep Center:`), streamed via `phaser_hi08_send` (`0x121BC`) to `X:$04F5..$04F9` with native Flash save/recall (`0x118C8`).
-- **Filter Type Cleanup:** Filter Type wraps cleanly `0..3` (`LP → BP → HP → 12 dB NOTCH → LP`).
+## 1. Resource & Performance Snapshot (`v2.0.1`)
+- **DSP56367 P-RAM (`3,892`w Cap via Stage 3 Option A2):** **`3,653 / 3,892` used (`93.9%`, `239`w total free: `221`w Stage 2 tail `P:$0D6F..$0E4B` + `13`w Stage 3 tail `P:$0F27..$0F33` + `3`w IVT1 + `2`w IVT2; span `3,879`w `P:$0000..$0F26`)** — `0` undecoded Ghidra DSP words, `0` `lra` instructions. Stock Stage 1 `OMR` (`0x0DFEE`, `MS=1, MSW[1:0]=10, CE=0`) untouched.
+- **DSP56367 Internal RAM:** `1,648`w free X-RAM (`$2590..$2BFF` + `896`w `$1C80..$1FFF`), `2,255`w free Y-RAM (`$1331..$1BFF`).
+- **`DSP56300Emu` Parity vs. `v2.0.0`:** **100% bit-exact** boot LUTs (`9e5b0713dc647ced`), 12-voice Ghost+SSAW7+Ladder+Phaser+Dist+EQ audio (`bcc2b77e2b745d96`), and **`0` cycle delta** (`[65891, 65156, 65426, 91964, 89306, 89302]`).
+- **H8S/2320 Caves & Custom SRAM:** **`116 B`** verified free cave reserve (**`29 B < 0x10000` untouched** + **`87 B >= 0x10000`**), `6 B` internal RAM (`0xFFF408..0xFFF40D`), `CGRAM 0x07` free, `26` in-place LCD overrides, Bootloader Guardrail (`0x00000..0x03FFF`) **PASS**. Full registry in [`docs/CAVES.md`](CAVES.md).
 
 ---
 
-## 3. Next Step
-- `dev` and `main` are cleanly synced at hardware-verified **`v2.0.0`** (with `x-os` `main` pushed and `X-Station-XOS-Patcher_v2.0.0.exe` published on GitHub Releases). Start next development work on `dev` (`v2.0.1` / `v2.1.0`).
+## 2. Latest Unmerged `dev` Stage (`v2.0.1` — Option A2 Tier 1 Stage 3 DSP Boot Overlay, `+232`w)
+- **Tier 1 Flash Reclamation (`698 B` = `+232`w, Ceiling `3,892`w / `P:$0F33`):**
+  - `T1_P1_KStatMain` (`0x15C5C..0x15E41`, `486 B` = `162`w) + `T1_P2_KStatDisp` (`0x159DE..0x15A1D`, `64 B` = `21`w; `0x159DC` live `rts` untouched) + `T1_P3_KStatTbl` (`0x10D0A..0x10D66`, `93 B` = `31`w) + `T1_P4_RamTest` (`0x0DD5E..0x0DD94`, `55 B` = `18`w; `0x0DD95` `"SEND MIDI OS ?"` untouched).
+  - Cleanly ignores legacy A/K-Station (`0x40`/`0x41`) SysEx via `nop; nop` at `0x1592E` & `0x15934`; native X-Station (`0x42`, `0x15928 -> 0x15A1E`) and Tier 2 FX menus (`Comp_Level`/`Reverb_Level`/`Delay_Level`) remain 100% untouched.
+- **Option A2 Single-Header Split-Feed H8S Loader (`68 B >= 0x10000`, `0`w DSP overhead):**
+  - Hooks `0x149B0` (`bsr 0x132A6` right after stock `mov.l #0x0E00C, er4`) → `S3_Entry` (`0x132A6`, `12 B`) → `S3_Setup` (`0x1307E`, `10 B`) → `S3_Loop` (`0x15892` `Dead15892`, `30 B`) walking `S3_Tbl` (`0x12726`, `16 B` packed `(cnt8<<24)|addr24`) and calling stock TXDE-polled HI08 loop `0x14A58` verbatim.
+  - Verified in H8/300H live-ROM emulator (`TXDE=ready` & `3-poll-stall`: all `3,879` words + header `(3879, P:$0000)` 100% word-for-word exact, `SP/ER5/ER6` preserved; SysEx `0x40`/`0x41` ignored, `0x42 -> 0x15A1E`) and Ghidra H8S disassembly (`0` invalid instructions).
+- **4-Pocket Silicon Proof-of-Execution (`P:$0E4C..$0F26`, `219`w):**
+  - Placed `voice_audio.inc` (`206`w) + `main_block_loop` (`13`w) at `org P:$0E4C`, spanning **all 4 Tier 1 pockets** (`162 + 21 + 31 + 5 = 219`w) so every rendered audio block proves end-to-end multi-pocket Stage 3 execution on silicon.
+
+---
+
+## 3. Active Hardware Verification Checklist (`dist/xstation_xos_v2.0.1.syx`) & Next Step
+- [ ] Flash `dist/xstation_xos_v2.0.1.syx`: confirm `RCVE 2.0.01`, boot splash `X-OS 2.0.1`, Global `XStation XOS / 2.0.1`.
+- [ ] Play polyphonic chords (Saw/SSAW7 + 24 dB Ladder + Ghost Release): clean audio proves all 4 Stage 3 pockets (`voice_audio.inc` + `main_block_loop` @ `P:$0E4C..$0F26`) streamed and executed cleanly at 0-wait.
+- [ ] Engage Global Stereo Phaser, 4-Mode Distortion, 3-Band EQ, and verify native X-Station SysEx Patch Dump/Receive still works cleanly.
+- **Next Step:** After hardware sign-off on `v2.0.1`, use the unlocked **`239`w** P-RAM headroom for the next synth/FX milestone on `dev` (or merge `v2.0.1` once approved).

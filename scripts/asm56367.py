@@ -987,6 +987,10 @@ def assemble_source(
     return mem, symbols, mod_words
 
 
+# Stock DSP56367 OMR (MS=1, MSW[1:0]=10, CE=0) contiguous lower internal P-RAM ceiling: P:$0000..$0FFF (4,096w)
+DSP_PRAM_LOWER_MAX_WORDS = 0x1000
+
+
 def write_outputs(mem: dict[int, int], out_bin: Path, out_lod: Path | None = None, out_le24: Path | None = None) -> int:
     if not mem:
         raise ValueError("Assembled image is empty")
@@ -995,6 +999,11 @@ def write_outputs(mem: dict[int, int], out_bin: Path, out_lod: Path | None = Non
     if min_addr != 0:
         raise ValueError(f"Expected image to start at P:$0000, got P:${min_addr:04X}")
     word_count = max_addr + 1
+    if word_count > DSP_PRAM_LOWER_MAX_WORDS:
+        raise ValueError(
+            f"Assembled image ({word_count} words, max P:${max_addr:04X}) exceeds contiguous lower "
+            f"internal P-RAM ceiling P:$0FFF ({DSP_PRAM_LOWER_MAX_WORDS} words)"
+        )
 
     be_buf = bytearray(word_count * 3)
     le_buf = bytearray(word_count * 3)

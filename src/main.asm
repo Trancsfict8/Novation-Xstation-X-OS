@@ -106,7 +106,7 @@ p_ss_ratios:
         include "inc/fx_eq.inc"
 
 ; =============================================================================
-; Boot Entry & Modular Engine Includes (P:$0100 ..)
+; Boot Entry & Modular Engine Includes (Stage 2: P:$0100 .. P:$0E4B)
 ; =============================================================================
         org     P:$0100
 start:
@@ -116,12 +116,19 @@ start:
         include "inc/voice_ctrl.inc"
         include "inc/osc_engine.inc"
         include "inc/filter_zdf.inc"
-        include "inc/voice_audio.inc"
         include "inc/fx_dist.inc"
         include "inc/fx_phaser.inc"
 
 ; =============================================================================
-; Main 16-Sample Ping-Pong Audio & Continuous HI08 Dispatch Loop
+; Stage 3 DSP Boot Overlay (Option A2 Split-Feed: P:$0E4C .. P:$0F33, 232w)
+; Hosts voice_audio.inc (206w) + main_block_loop (17w) = 223w spanning ALL FOUR
+; Tier 1 Flash pockets (162 + 21 + 31 + 9w) for end-to-end silicon proof!
+; =============================================================================
+        org     P:$0e4c
+        include "inc/voice_audio.inc"
+
+; =============================================================================
+; Main 32-Sample Ping-Pong Audio & Continuous HI08 Dispatch Loop
 ; =============================================================================
 main_block_loop:
         jsr     <hi08_poll              ; Drain HI08 continuously while awaiting next block!

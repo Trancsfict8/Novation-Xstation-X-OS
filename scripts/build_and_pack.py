@@ -32,6 +32,26 @@ import unpack_syx
 DSP_STAGE2_HEADER_OFFSET = 0x0E00C
 DSP_STAGE2_END_OFFSET = 0x10AF6
 DSP_STAGE2_MAX_WORDS = 0x0E4C  # 3660 words (10,980 payload bytes + 6 header bytes = 10,986 bytes)
+
+# Stage 3 DSP Boot Overlay — Option A2 Single-Header Split-Feed (v2.0.1, Tier 1 = +232w -> 3,892w / P:$0F33)
+# Stock Stage 1 OMR (0x0DFEE: MS=1, MSW[1:0]=10, CE=0) provides 436w contiguous 0-wait P-RAM at P:$0E4C..$0FFF.
+# Tier 1 reclaims 698 B across 4 verified dead/legacy pockets (leaving Tier 2 FX menus & native 0x42 SysEx untouched):
+DSP_STAGE3_POCKETS: tuple[tuple[str, int, int], ...] = (
+    ("T1_P1_KStatMain", 0x15C5C, 0x15E42),  # 486 B -> 162w (Legacy 0x40/0x41 A/K-Station SysEx importer)
+    ("T1_P2_KStatDisp", 0x159DE, 0x15A1E),  #  64 B ->  21w (Legacy 0x40/0x41 SysEx RX handler; 0x159DC rts untouched)
+    ("T1_P3_KStatTbl",  0x10D0A, 0x10D67),  #  93 B ->  31w (Legacy K-Station 0x5D-byte patch template)
+    ("T1_P4_RamTest",   0x0DD5E, 0x0DD95),  #  55 B ->  18w (Dead 0-XREF CPU RAM test strings; 0x0DD95 untouched)
+)
+DSP_STAGE3_MAX_WORDS = sum((end - start) // 3 for _, start, end in DSP_STAGE3_POCKETS)  # 232 words
+DSP_TOTAL_MAX_WORDS = DSP_STAGE2_MAX_WORDS + DSP_STAGE3_MAX_WORDS  # 3,892 words (P:$0000..$0F33)
+
+STAGE3_BOOT_HOOK_ADDR  = 0x149B0  # Stock: 5C 00 00 98 (bsr 0x14A4C) right after mov.l #0x0000E00C, er4
+STAGE3_KSTAT_SKIP_ADDR = 0x1592C  # Stock: A0 40 58 70 00 AC A0 41 58 70 00 A6 (A/K-Station 0x40/0x41 -> 0x159DE)
+STAGE3_ENTRY_CAVE_ADDR = 0x132A6  # S6_LfoDedup_UI tail (12 B: 0x132A6..0x132B1) -> s3_entry
+STAGE3_SETUP_CAVE_ADDR = 0x1307E  # S6_RatePkt_Sel tail (10 B: 0x1307E..0x13087) -> s3_setup
+STAGE3_LOOP_CAVE_ADDR  = 0x15892  # Dead15892 (30 B: 0x15892..0x158AF) -> s3_loop_go
+STAGE3_TBL_CAVE_ADDR   = 0x12726  # S6b_Osc2Cave_Send tail (18 B: 0x12726..0x12737) -> S3_TBL (<= 16 B)
+
 ROM_VERSION_BYTES_OFFSET = 0x001B8  # Stock: 0x18 0x03 -> (major<<3)|minor, patch
 
 # Permanent H8S/2320 Bootloader Sector Protection Ranges (verified from stock_rom.bin disassembly):
@@ -4228,6 +4248,154 @@ def verify_with_ghidra(le24_bin: Path, out_asm: Path, ghidra_bat: Path) -> None:
     print(f"  Verified disassembly written to {out_asm}")
 
 
+def apply_stage3_dsp_overlay(
+    rom: bytearray,
+    stock_rom: bytes,
+    dsp_payload: bytes,
+    word_count: int,
+) -> dict[str, int]:
+    """
+    Install Option A2 Single-Header Split-Feed Stage 3 DSP Boot Overlay (Tier 1: +232w -> 3,892w).
+      - Reclaims 4 verified dead/legacy Tier 1 Flash pockets (698 B = 232w), keeping native 0x42 SysEx,
+        Stage 1 OMR (0x0DFEE), Bootloader (0x00000..0x03FFF), and Tier 2 FX menus 100% untouched.
+      - Places the 68 B Option A2 loader strictly in >= 0x10000 free caves (Dead15892 + Stage 6 tails),
+        reusing stock 0x14A58 TXDE-polled HI08 24-bit word streamer verbatim (0w DSP overhead!).
+    """
+    # Strict stock-ROM assertions before touching a single byte
+    assert bytes(rom[0x149AA:0x149B4]) == bytes.fromhex("7A04 0000 E00C 5C00 0098"), (
+        "Unexpected stock bytes at DSP_BOOT Stage 2 call site 0x149AA..0x149B3"
+    )
+    assert bytes(rom[0x14A58:0x14A60]) == bytes.fromhex("7850 6A28 0000 0004"), (
+        "Unexpected stock bytes at HI08 TXDE word loop 0x14A58"
+    )
+    assert bytes(rom[0x15926:0x1593A]) == bytes.fromhex("1C90 5870 00F2 A040 5870 00AC A041 5870 00A6 4008"), (
+        "Unexpected stock bytes at SysEx product-ID dispatcher 0x15926..0x15939"
+    )
+    assert bytes(rom[0x15C5C:0x15C64]) == bytes.fromhex("7A05 0001 7E70 5C00"), (
+        "Unexpected stock bytes at T1_P1_KStatMain 0x15C5C"
+    )
+    assert bytes(rom[0x159DC:0x159E6]) == bytes.fromhex("5470 6848 5C00 FF6C 7920"), (
+        "Unexpected stock bytes at 0x159DC rts / T1_P2_KStatDisp 0x159DE"
+    )
+    assert bytes(rom[0x10D0A:0x10D12]) == bytes.fromhex("0202 0300 0000 0000"), (
+        "Unexpected stock bytes at T1_P3_KStatTbl 0x10D0A"
+    )
+    assert bytes(rom[0x0DD5E:0x0DD6E]) == b"TESTING CPU RAM\x00", (
+        "Unexpected stock bytes at T1_P4_RamTest 0x0DD5E"
+    )
+    assert bytes(rom[0x0DD95:0x0DDA4]) == b"\xffSEND MIDI OS ?", (
+        "Unexpected stock bytes at live SEND MIDI OS string 0x0DD95"
+    )
+    assert bytes(rom[STAGE3_LOOP_CAVE_ADDR : STAGE3_LOOP_CAVE_ADDR + 8]) == bytes.fromhex("6840 6E48 0001 A020"), (
+        "Unexpected stock bytes in Dead15892 cave 0x15892"
+    )
+    # Verify Stage 6 tails reserved for Option A2 loader are still completely untouched
+    for tail_name, t_start, t_len in (
+        ("S6_LfoDedup_UI tail", STAGE3_ENTRY_CAVE_ADDR, 12),
+        ("S6_RatePkt_Sel tail", STAGE3_SETUP_CAVE_ADDR, 10),
+        ("S6b_Osc2Cave_Send tail", STAGE3_TBL_CAVE_ADDR, 18),
+    ):
+        assert bytes(rom[t_start : t_start + t_len]) == stock_rom[t_start : t_start + t_len], (
+            f"Stage 6 overflowed into {tail_name} @ 0x{t_start:05X}..0x{t_start + t_len - 1:05X}"
+        )
+
+    # 1. Cleanly disable legacy A-Station (0x40) & K-Station (0x41) SysEx branches; native 0x42 (0x15928 -> 0x15A1E) untouched!
+    rom[0x1592E:0x15932] = bytes([0x00, 0x00, 0x00, 0x00])  # nop; nop (0x40 falls through to 0x15938: bra 0x15942 -> rts)
+    rom[0x15934:0x15938] = bytes([0x00, 0x00, 0x00, 0x00])  # nop; nop (0x41 falls through to 0x15938: bra 0x15942 -> rts)
+
+    # 2. Slice Stage 3 DSP payload [3660 : word_count] across active Tier 1 pockets (skipping unused pockets!)
+    s2_words = min(word_count, DSP_STAGE2_MAX_WORDS)
+    s3_words = max(0, word_count - DSP_STAGE2_MAX_WORDS)
+    if s3_words > DSP_STAGE3_MAX_WORDS:
+        raise RuntimeError(
+            f"Stage 3 DSP overflow ({s3_words} words > {DSP_STAGE3_MAX_WORDS}w Tier 1 capacity)"
+        )
+
+    s3_bytes = dsp_payload[DSP_STAGE2_MAX_WORDS * 3 :]
+    assert len(s3_bytes) == s3_words * 3
+    active_entries: list[tuple[str, int, int]] = []  # (name, rom_addr, words)
+    word_cursor = 0
+    for p_name, p_start, p_end in DSP_STAGE3_POCKETS:
+        cap_w = (p_end - p_start) // 3
+        take_w = min(s3_words - word_cursor, cap_w)
+        if take_w > 0:
+            chunk = s3_bytes[word_cursor * 3 : (word_cursor + take_w) * 3]
+            rom[p_start : p_start + len(chunk)] = chunk
+            active_entries.append((p_name, p_start, take_w))
+            word_cursor += take_w
+    assert word_cursor == s3_words
+
+    # 3. Assemble Option A2 Single-Header Split-Feed H8S Loader (<= 68 B, all >= 0x10000!)
+    #    Hook 0x149B0: bsr s3_entry (er4 = 0x0000E00C, er5 = 0x00600000 from stock 0x14982/0x149AA)
+    ext = {
+        "HI08_TXDE_LOOP": 0x00014A58,  # Stock TXDE-polled 24-bit word streamer: (er4=src, e3=count, er5=0x600000) -> rts
+        "S3_TBL": STAGE3_TBL_CAVE_ADDR,
+    }
+    s2_stream_words = 2 + s2_words  # 2-word HI08 header @ 0x0E00C (total_words, 0x000000) + Stage 2 words
+
+    # 3a. S3_Entry @ 0x132A6 (12 / 12 B): stream 2-word header + Stage 2 words, then branch to s3_setup
+    s3_entry = H8Asm(STAGE3_ENTRY_CAVE_ADDR, 12, "S3_Entry")
+    s3_entry.mark("s3_entry")
+    s3_entry.emit(0x79, 0x0B, (s2_stream_words >> 8) & 0xFF, s2_stream_words & 0xFF)  # mov.w #(2+s2_words), e3
+    s3_entry.bsr16("HI08_TXDE_LOOP")                                                  # bsr 0x00014A58
+    s3_entry.bcc16(0x00, "s3_setup")                                                  # bra 0x0001307E
+
+    # 3b. S3_Setup @ 0x1307E (10 / 10 B): load S3_TBL ptr into er2, branch to s3_loop_go
+    s3_setup = H8Asm(STAGE3_SETUP_CAVE_ADDR, 10, "S3_Setup")
+    s3_setup.mark("s3_setup")
+    s3_setup.movl_imm(2, "S3_TBL")                                                    # mov.l #0x00012726, er2
+    s3_setup.bcc16(0x00, "s3_loop_go")                                                # bra 0x00015892
+
+    # 3c. S3_Loop @ 0x15892 (30 / 30 B in Dead15892): walk 4-byte packed (cnt8<<24 | addr24) table -> bsr 0x14A58
+    s3_loop = H8Asm(STAGE3_LOOP_CAVE_ADDR, 30, "S3_Loop")
+    s3_loop.mark("s3_loop_go")
+    s3_loop.emit(0xF9, len(active_entries))                                           # mov.b #N_ACTIVE, r1l (sets Z if 0)
+    s3_loop.bcc8(0x47, "s3_done")                                                     # beq s3_done
+    s3_loop.mark("s3_loop")
+    s3_loop.emit(0x01, 0x00, 0x6D, 0x24)                                              # mov.l @er2+, er4 (even-aligned!)
+    s3_loop.emit(0x0D, 0xC0)                                                          # mov.w e4, r0 (r0h=cnt8, r0l=addr_hi)
+    s3_loop.emit(0x0C, 0x08)                                                          # mov.b r0h, r0l (r0l=cnt8)
+    s3_loop.emit(0x18, 0x00)                                                          # sub.b r0h, r0h (r0=cnt8)
+    s3_loop.emit(0x0D, 0x0B)                                                          # mov.w r0, e3 (e3=cnt8)
+    s3_loop.emit(0x79, 0x6C, 0x00, 0xFF)                                              # and.w #0x00FF, e4 (er4=0x00xxxxxx)
+    s3_loop.bsr16("HI08_TXDE_LOOP")                                                   # bsr 0x00014A58
+    s3_loop.emit(0x1A, 0x09)                                                          # dec.b r1l
+    s3_loop.bcc8(0x46, "s3_loop")                                                     # bne s3_loop
+    s3_loop.mark("s3_done")
+    s3_loop.emit(0x54, 0x70)                                                          # rts -> 0x149B4!
+
+    # 3d. S3_Tbl @ 0x12726 (4*N / 18 B, even-aligned in S6b_Osc2Cave_Send tail)
+    s3_tbl = H8Asm(STAGE3_TBL_CAVE_ADDR, 18, "S3_Tbl")
+    s3_tbl.mark("s3_tbl")
+    for _, p_start, take_w in active_entries:
+        assert 1 <= take_w <= 255 and 0 <= p_start <= 0xFFFFFF
+        packed = (take_w << 24) | p_start
+        s3_tbl.emit(*packed.to_bytes(4, "big"))
+
+    blocks = (s3_entry, s3_setup, s3_loop, s3_tbl)
+    all_syms = dict(ext)
+    for b in blocks:
+        all_syms.update(b.labels)
+    for b in blocks:
+        payload = b.resolve(all_syms)
+        rom[b.base : b.base + len(payload)] = payload
+
+    # 4. Patch 0x149B0..0x149B3: bsr s3_entry
+    hook_disp = all_syms["s3_entry"] - (STAGE3_BOOT_HOOK_ADDR + 4)
+    assert -32768 <= hook_disp <= 32767
+    rom[STAGE3_BOOT_HOOK_ADDR : STAGE3_BOOT_HOOK_ADDR + 4] = (
+        bytes([0x5C, 0x00]) + hook_disp.to_bytes(2, "big", signed=True)
+    )
+
+    pkt_summary = ", ".join(f"{n}@0x{a:05X}[{w}w]" for n, a, w in active_entries) or "none (Stage 2 only)"
+    tbl_bytes = len(active_entries) * 4
+    print(
+        f"Applied Stage 3 Option A2 DSP Boot Overlay ({s3_words}/{DSP_STAGE3_MAX_WORDS}w -> total {word_count}/{DSP_TOTAL_MAX_WORDS}w; "
+        f"H8S loader={12 + 10 + 30 + tbl_bytes}B >=0x10000): {pkt_summary}"
+    )
+    return all_syms
+
+
 def build_patched_rom(
     stock_rom: bytes,
     dsp_payload: bytes,
@@ -4240,25 +4408,28 @@ def build_patched_rom(
 ) -> tuple[bytearray, int]:
     """
     Single-source-of-truth ROM patcher shared by CLI `build_and_pack.py` and GUI `patcher/xos_patcher.py`.
-    Injects Stage 2 DSP, VERSION, LCD overrides, Stages 2-6b H8S hooks, and enforces the Bootloader Guardrail.
+    Injects Stage 2 + Stage 3 DSP (up to 3,892w), VERSION, LCD overrides, Stages 2-6b H8S hooks,
+    Option A2 split-feed DSP boot loader, and enforces the Bootloader Guardrail.
     """
-    if word_count > DSP_STAGE2_MAX_WORDS:
+    if word_count > DSP_TOTAL_MAX_WORDS:
         raise RuntimeError(
-            f"Assembled DSP image ({word_count} words) exceeds hardware slot limit ({DSP_STAGE2_MAX_WORDS} words)."
+            f"Assembled DSP image ({word_count} words) exceeds Stage 2+3 limit ({DSP_TOTAL_MAX_WORDS} words)."
         )
 
     rom = bytearray(stock_rom)
+    s2_words = min(word_count, DSP_STAGE2_MAX_WORDS)
+    # Write total word_count into HI08 header @ 0x0E00C (Option A2 streams header + Stage 2 + Stage 3 contiguously!)
     hi08_header = word_count.to_bytes(3, "big") + (0x000000).to_bytes(3, "big")
-    blob = hi08_header + dsp_payload
+    blob = hi08_header + dsp_payload[: s2_words * 3]
     slot_len = DSP_STAGE2_END_OFFSET - DSP_STAGE2_HEADER_OFFSET
     if len(blob) > slot_len:
-        raise RuntimeError(f"DSP blob ({len(blob)} bytes) exceeds ROM slot ({slot_len} bytes).")
+        raise RuntimeError(f"DSP Stage 2 blob ({len(blob)} bytes) exceeds ROM slot ({slot_len} bytes).")
 
     rom[DSP_STAGE2_HEADER_OFFSET : DSP_STAGE2_HEADER_OFFSET + len(blob)] = blob
     rom[DSP_STAGE2_HEADER_OFFSET + len(blob) : DSP_STAGE2_END_OFFSET] = b"\x00" * (slot_len - len(blob))
     print(
         f"Injected DSP Stage 2 at ROM 0x{DSP_STAGE2_HEADER_OFFSET:05X} "
-        f"(header+payload={len(blob)} bytes, zero-padded {slot_len - len(blob)} bytes)"
+        f"(header total={word_count}w, Stage2={s2_words}w, {len(blob)} bytes, zero-padded {slot_len - len(blob)} bytes)"
     )
 
     apply_rom_version_bytes(rom, ver_str, version_tag)
@@ -4269,6 +4440,7 @@ def build_patched_rom(
     apply_distortion_menu_page2(rom)
     apply_stage4_and_stage5(rom, stage2_syms, ver_str)
     apply_stage6_lfo3(rom, stage2_syms)
+    apply_stage3_dsp_overlay(rom, stock_rom, dsp_payload, word_count)
     if preview_glyphs:
         print(format_wave_glyph_preview())
 
@@ -4302,17 +4474,22 @@ def main() -> None:
 
     mem, syms, mod_words = asm56367.assemble_source(src_path=args.src)
     word_count = asm56367.write_outputs(mem, out_dsp_bin, out_dsp_lod, out_dsp_le24)
-    pct = 100.0 * word_count / DSP_STAGE2_MAX_WORDS
+    actual_used_words = len(mem)
+    s2_used = sum(1 for a in mem if a < DSP_STAGE2_MAX_WORDS)
+    s3_used = sum(1 for a in mem if a >= DSP_STAGE2_MAX_WORDS)
+    pct = 100.0 * actual_used_words / DSP_TOTAL_MAX_WORDS
     print(
         f"Assembled {args.src} -> {out_dsp_bin} "
-        f"({word_count} / {DSP_STAGE2_MAX_WORDS} words [{pct:.1f}%], {word_count * 3} bytes, {len(syms)} symbols)"
+        f"(used={actual_used_words} / {DSP_TOTAL_MAX_WORDS} words [{pct:.1f}%], "
+        f"span={word_count}w [Stage2={s2_used}/{DSP_STAGE2_MAX_WORDS}w, Stage3={s3_used}/{DSP_STAGE3_MAX_WORDS}w], "
+        f"{word_count * 3} bytes, {len(syms)} symbols)"
     )
     for mod, cnt in mod_words.items():
         print(f"  P-budget {mod}: {cnt} words")
 
-    if word_count > DSP_STAGE2_MAX_WORDS:
+    if word_count > DSP_TOTAL_MAX_WORDS:
         raise SystemExit(
-            f"FAIL: Assembled DSP image ({word_count} words) exceeds stock slot limit ({DSP_STAGE2_MAX_WORDS} words)"
+            f"FAIL: Assembled DSP image span ({word_count} words) exceeds Stage 2+3 limit ({DSP_TOTAL_MAX_WORDS} words)"
         )
 
     # 2. Inject DSP Stage 2, VERSION, LCD overrides & all verified H8S caves via unified builder
