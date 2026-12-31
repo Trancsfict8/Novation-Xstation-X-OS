@@ -29,7 +29,7 @@ flowchart LR
 
 ## 2. Memory Map & Resource Budget
 
-### P-RAM Layout (`3,653 / 3,660` Words — `99.8%` Used, `7`w Main Tail + `3`w IVT1 + `2`w IVT2 = `12`w Free — `v2.0.0`)
+### P-RAM Layout (`3,657 / 3,660` Words — `99.9%` Used, `3`w Main Tail + `3`w IVT1 + `2`w IVT2 = `8`w Free — `v2.0.0`)
 The stock H8S bootloader loads up to `3,660` 24-bit words starting at `P:$0000`. Because `M_IPRP = $000001` and only the ESAI Transmit Last Slot interrupt (`P:$003E`, `TLIE`) is enabled, both unused flash-backed IVT pockets (`P:$0002..$003D` = 60 words and `P:$0040..$00FF` = 192 words) are heavily utilized with `0` undecoded Ghidra words and `0` `lra` instructions.
 
 | Region / Module | P-Words | Address Range / Role |
@@ -41,11 +41,11 @@ The stock H8S bootloader loads up to `3,660` 24-bit words starting at `P:$0000`.
 | `src/inc/audio_io.inc` | 179 | Minimal `audio_isr` (32-sample half toggle, ~1.5% est. silicon), ESAI TX0/1/2 + DAX, LEDs (`bclr x:<<M_PRRC`) |
 | `src/inc/voice_ctrl.inc` | 1,396 | `fs/32` control across **12 voices (`8` H8S + `4` DSP Ghost Release)**, compacted `vc_ghost_handoff` (`best_r1`, `vgh_oldp_ptr`, `X_OLD_PITCH` shadow, Legato/Mono-Retrig/`78%` guards, zero-click reset), Analog RC ADSRs, 32 LFOs, Global LFO 3, 3-Slot Mod Matrix, Pan Spread + Pan LFO, Ghost-First (`>= 78%`) CPU Guard, ZDF ctrl |
 | `src/inc/osc_engine.inc` | 796 | 17 `DO #$20` oscillator kernels, Osc Character morphs, intense `Waves 12..16` post-pass, All-Naive 7-saw `SSAW7` + folded $f_0$-tracking HPF (`-32 cyc/v`), `DO #$02` Fat Saw, 180°-boot-aligned Flat-Top mipmaps (12-voice boot init) |
-| `src/inc/filter_zdf.inc` | 230 | 24 dB Roland/Prophet ZDF Ladder (`c=0.50` comp) + 12 dB Cytomic TPT SVF (LP/BP/HP/Notch), shared `fz_fb_sat`, Analog/Digital Model, Tube/Hard/Wrap OD, Wide-Open LP Bypass |
+| `src/inc/filter_zdf.inc` | 231 | 24 dB Roland/Prophet ZDF Ladder (`c=0.50` comp) + 12 dB Cytomic TPT SVF (LP/BP/HP/Notch), shared Q23-clamped `fz_fb_sat`, Analog/Digital Model, Tube/Hard/Wrap OD, Wide-Open LP Bypass |
 | `src/inc/voice_audio.inc` | 206 | **12-voice (`8` H8S + `4` Ghost Release)** `DO #$20` block render, mid-voice `hi08_poll`, MSB-aligned `VS_FLAGS`, fast `a2` Hard Sync, ZDF hook, stereo L/R amp ramp |
 | `src/inc/fx_dist.inc` | 244 | `fx_process_block` dispatcher + 4-Mode 2× OS (96 kHz) Stereo Distortion (`Tube`/`H-Clip`/`Rectif`/`SRR`), contiguous 4-aligned L/R rings, 3.0-smp phase-aligned `Dist Mix`, LFO 3 `Dist Drv` mod, DC Blocker |
-| `src/inc/fx_phaser.inc` | 97 | **Global Stereo 4-Stage TPT All-Pass FX Phaser** (`Y_FX_PH_L/R` direct zero-copy), exponential stereo triangle LFO (`vc_exp_lut`), `0°..180°` Stereo Spread, `±2 oct` Sweep Center, `±0.85` bipolar feedback (`fz_fb_sat`), 12-cyc True Bypass |
-| **Total Span (`P:$0000..$0E44`)** | **3,653** | **`7`w free Main Tail (`P:$0E45..$0E4B`) + `3`w IVT1 + `2`w IVT2 = `12`w free; `0` undecoded Ghidra words, `0` `lra`** |
+| `src/inc/fx_phaser.inc` | 100 | **Global Stereo 4-Stage TPT All-Pass FX Phaser** (`Y_FX_PH_L/R` direct zero-copy), exponential stereo triangle LFO (`vc_exp_lut`), `0°..180°` Stereo Spread, `±2 oct` Sweep Center, `±1.40` self-oscillating bipolar feedback (30 Hz DC blocker + Nyquist damper + `fz_fb_sat`), 12-cyc True Bypass |
+| **Total Span (`P:$0000..$0E48`)** | **3,657** | **`3`w free Main Tail (`P:$0E49..$0E4B`) + `3`w IVT1 + `2`w IVT2 = `8`w free; `0` undecoded Ghidra words, `0` `lra`** |
 
 ### Internal X-RAM (`X:$0000..$2BFF` — Silicon Ceiling `X:$2BFF`)
 - `X:$0008..$0020`: Zero-page constant/pointer pool (`X_P_ONE..X_P_MIPCLN`, 21 words initialized by `boot_init_zp_pool`) + 4 promoted single-word private audio scalars (`X_LIM_GAIN`, `X_FX_DIST_WAS`, `X_VOL_PH_STEP`, `X_PAN_LFO_PH`; 0 stock H8S hits).
@@ -70,7 +70,7 @@ The stock H8S bootloader loads up to `3,660` 24-bit words starting at `P:$0000`.
 - `Y:$0600..$09FF`: Free H8S boot-uploaded math tables — 512-word `2^x` exponential LUT (`Y:$0600`) and 512-word `0.25/x` reciprocal LUT (`Y:$0800`).
 - `Y:$1000..$127F`: 32-sample ping-pong ESAI DMA buffers (`RX0/1`, `TX0/1/2` × 2 halves × 64 words).
 - `Y:$1280..$12FF`: 32-sample stereo synth bus (`Y_MIX_BUF_L/R`), per-voice mix (`Y_VOICE_MIX`), and Virus FatSaw accumulator (`Y_SS_ACC`).
-- `Y:$1300..$1330`: Contiguous 4-aligned FX Distortion L/R rings + SRR (`$1300..$131D`, cleared via `rep #$1e`), 3-Band TPT EQ state (`Y_FX_EQ_L/R` `$131E..$1325`), and **Global Stereo FX Phaser state (`Y_FX_PH_L/R` `$1326..$132F` + `Y_FX_PH_LFO` `$1330`; 2,255 words free** Y-RAM `Y:$1331..$1BFF`).
+- `Y:$1300..$1332`: Contiguous 4-aligned FX Distortion L/R rings + SRR (`$1300..$131D`, cleared via `rep #$1e`), 3-Band TPT EQ state (`Y_FX_EQ_L/R` `$131E..$1325`), and **Global Stereo FX Phaser state (`Y_FX_PH_L/R` `$1326..$1331` `[fb_lp, dc_est, s1..s4]` + `Y_FX_PH_LFO` `$1332`; 2,253 words free** Y-RAM `Y:$1333..$1BFF`).
 - `X:$040000..$0413FF` (External 256K SRAM): 5 morphing spectral wavetables (4 frames × 256 samples each), procedurally generated at boot.
 
 ### H8S/2320 ROM Caves & Custom SRAM Summary (Full Map in [`docs/CAVES.md`](CAVES.md))
@@ -133,7 +133,7 @@ Runs in-place on `Y_MIX_BUF_L/R[32]` in **`+12 dB Boost → 4-Mode Distortion �
    - **2-Page Distortion Menu:** Page 1 controls **`Dst Type:`** (`X:$050C`: `Tube` / `H-Clip` / `Rectif` / `SRR`) and **`Dist Mix    :`** (`X:$04FE`, exact 3.0-sample phase-aligned Dry/Wet blend); Page 2 controls **`Compensation:`** (`X:$04ED`) and **`Output Level:`** (`X:$04F1`, `-24..+12 dB`). Also accepts `Distort Level` (`X:$04EB`), Mod Wheel (`X:$04EC`), and LFO 3 `Dist Drv` modulation.
    - **True Bypass:** `47 cyc/blk` bit-exact dry when `(Dist Level == 0 || Dist Mix == 0)` & `Output Level == 0 dB` (shows **`BYP`** on LCD).
 3. **Global Stereo 4-Stage TPT All-Pass FX Phaser (`fx_phaser.inc`, FX Block 2 — Chorus/Phaser LED):**
-   - **2-Page Phaser Menu (native `0x118C8` Flash Save/Recall via `FX+0x14/16/17/18/19`, Init Level = `0`):** FX Level knob controls **`Phaser Level:`** (`X:$04F6`, `0 = 12-cyc True Bypass`, `127 = exact 50/50 infinite-null cancellation` via `y = x + 0.5*mix*(ap4 - x)`); Page 1 Quick-Edit controls **`Phaser Rate :`** (`X:$04F5`, exponential `~0.02..15 Hz` via H8S `lfo_calc_rate >> 2`) and **`Feedback:`** (`X:$04F8`, signed `-64..+63` → `±0.85` bipolar feedback clamped by shared `fz_fb_sat`); Page 2 Menu (Menu LED ON) controls **`Stereo Sprd :`** (`X:$04F7`, `0..127` → `0°..180°` L/R LFO offset, Init `64 = 90°`) and **`Sweep Center:`** (`X:$04F9`, `0..127` → `±2.0 oct` shift around `120 Hz..4.0 kHz`, capped `<= $740000`).
+   - **2-Page Phaser Menu (native `0x118C8` Flash Save/Recall via `FX+0x14/16/17/18/19`, Init Level = `0`):** FX Level knob controls **`Phaser Level:`** (`X:$04F6`, `0 = 12-cyc True Bypass`, `127 = exact 50/50 infinite-null cancellation` via `y = x + 0.5*mix*(ap4 - x)`); Page 1 Quick-Edit controls **`Phaser Rate :`** (`X:$04F5`, exponential `~0.02..15 Hz` via H8S `lfo_calc_rate >> 2`) and **`Feedback:`** (`X:$04F8`, signed `-64..+63` → **`±1.40`** bipolar feedback: `0..±45` musical up to `±0.98`, `±46..±63` bounded self-oscillation via 30 Hz DC blocker + Nyquist damper + Q23-clamped `fz_fb_sat`); Page 2 Menu (Menu LED ON) controls **`Stereo Sprd :`** (`X:$04F7`, `0..127` → `0°..180°` L/R LFO offset, Init `64 = 90°`) and **`Sweep Center:`** (`X:$04F9`, `0..127` → `±2.0 oct` shift around `120 Hz..4.0 kHz`, capped `<= $740000`).
 4. **Stock-Layout 3-Band Stereo TPT EQ (`fx_eq.inc`, `P:$0040..$00FF`):**
    - **2-Page EQ Menu:** Page 1 controls Bass (`X:$04F2`, 200 Hz Low Shelf), Treble (`X:$04F3`, 5.6 kHz High Shelf), and signed Mid (`X:$04F4`, 2.0 kHz `Q=1.0` Bell, `-64..+63`) with live 15×8 EQ curve and True Bypass at `0 dB`; Page 2 controls **`Pan Spread  :`** (`X:$0519`) and **`Output Level:`** mirror.
 5. **Stereo-Linked `-3 dBFS` Brickwall Safety Limiter (`awb_master_limiter`, `P:$0002..$003D`):** Instant-attack / smooth-release peak limiter (`X_LIM_GAIN` at `X:$001D`, ceiling `$5A8279`) ahead of ESAI TX0/1/2 + DAX.

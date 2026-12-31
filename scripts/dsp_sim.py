@@ -1525,12 +1525,15 @@ def run_checks(wav_dir: Path | None = None) -> None:
             f"FX Phaser 50/50 notches failed: 267Hz={db_n1:.1f}dB, 645Hz={db_pb:.2f}dB, 1557Hz={db_n2:.1f}dB"
         )
 
-        # Gate 3: Bipolar Feedback stability (-64 = $800000 & +63 = $7E0000) across 48 sweeping blocks
+        # Gate 3: Bipolar Feedback ±1.40 stability (-64 = $800000 & +63 = $7E0000: bounded peak & zero DC lock!)
         _, _, fb_neg_l, _, _ = _run_fx_phaser(500.0, 0x7FFE00, 0x800000, 0x408000, 0, lfo_init=0, rate_q=0x040000, n_blks=48)
         _, _, fb_pos_l, _, _ = _run_fx_phaser(500.0, 0x7FFE00, 0x7E0000, 0x408000, 0, lfo_init=0, rate_q=0x040000, n_blks=48)
         pk_neg = max(abs(v) for v in fb_neg_l) / Q23_ONE
         pk_pos = max(abs(v) for v in fb_pos_l) / Q23_ONE
+        dc_neg = abs(sum(fb_neg_l) / len(fb_neg_l)) / Q23_ONE
+        dc_pos = abs(sum(fb_pos_l) / len(fb_pos_l)) / Q23_ONE
         assert 0.05 < pk_neg < 0.99 and 0.05 < pk_pos < 0.99, f"Bipolar FB unstable: neg={pk_neg:.3f}, pos={pk_pos:.3f}"
+        assert dc_neg < 0.02 and dc_pos < 0.02, f"Bipolar FB DC rail-lock: neg={dc_neg:.4f}, pos={dc_pos:.4f}"
 
         # Gate 4: Stereo Spread L/R decorrelation (Spread=0 exact mono L==R; Spread=64 90 deg & Spread=127 180 deg decorrelated!)
         _, _, sp0_l, sp0_r, _ = _run_fx_phaser(700.0, 0x7FFE00, 0x200000, 0x000000, 0, lfo_init=0x000000)

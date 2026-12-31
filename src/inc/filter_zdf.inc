@@ -293,10 +293,11 @@ fz_od_wrap:
         asr     a
         rts
 
-        ; Shared unity-gain cubic feedback limiter: a = a - 0.25*a^3
+        ; Shared unity-gain cubic feedback limiter: a = sat24(a) - 0.25*sat24(a)^3 (strictly in [-0.75, +0.75])
         ; Used by 24 dB Ladder, 12 dB SVF, and Global Stereo FX Phaser! Preserves y0, y1, r0..r7, n0..n7.
 fz_fb_sat:
         move    a,x0
+        tfr     x0,a
         mpy     x0,x0,b
         move    b,x1
         mpy     x1,x0,b
